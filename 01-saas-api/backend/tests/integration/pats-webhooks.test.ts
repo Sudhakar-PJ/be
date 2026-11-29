@@ -3,7 +3,7 @@ import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { uuidv7 } from "uuidv7";
 import { app } from "../../src/app";
-import { pool } from "../../src/config/database";
+import { pool, withTenantTransaction } from "../../src/config/database";
 import { notificationsQueue, webhooksQueue } from "../../src/jobs/queues";
 import { notificationWorker, webhookWorker } from "../../src/jobs/worker";
 import { verifyWebhookSignature } from "../../src/lib/webhook-signature";
@@ -96,10 +96,12 @@ describe("Milestone 5: PAT Scopes, HMAC Webhooks & Circuit Breaker", { timeout: 
       [tenantId, adminUserId],
     );
 
-    await pool.query(
-      `INSERT INTO projects (id, tenant_id, name, key, created_by) VALUES ($1, $2, 'Platform', 'PLAT', $3)`,
-      [projectId, tenantId, adminUserId],
-    );
+     await withTenantTransaction(tenantId, (client) =>
+   client.query(
+     `INSERT INTO projects (id, tenant_id, name, key, created_by) VALUES ($1, $2, 'Platform', 'PLAT', $3)`,
+     [projectId, tenantId, adminUserId],
+   ),
+ );
   });
 
   beforeEach(() => {

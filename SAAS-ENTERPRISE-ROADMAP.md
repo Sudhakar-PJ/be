@@ -46,10 +46,11 @@
 
 ### Milestone 5.6 Checklist: Security, Concurrency & RLS Hardening
 
-- [ ] **0.1 RLS Enforcement & Dedicated Runtime Role:**
+- [x] **0.1 RLS Enforcement & Dedicated Runtime Role:**
   - Audit revealed `rolbypassrls = true` on the database connection role (Neon/Postgres owner), meaning RLS was never enforced at the database level.
   - Create a dedicated non-superuser role (e.g. `app_runtime`) with `NOBYPASSRLS`.
   - Connect via `app_runtime` and add adversarial tests proving unauthorized cross-tenant queries/inserts without `SET LOCAL app.current_tenant` fail at the DB level.
+  - Coupled PAT lookup fixed via `SECURITY DEFINER` function `resolve_pat_by_hash` and RLS-scoped `last_used_at` update (`withTenantTransaction`).
 - [ ] **0.2 Eliminate Webhook Cross-Tenant IDOR / BOLA:**
   - Audit revealed `webhook.repository.ts` queries (`findById`, `update`, `rotateSecret`, `delete`) only check `WHERE id = $1` without tenant isolation.
   - Fix all webhook queries to strictly enforce `WHERE id = $1 AND tenant_id = $2`.

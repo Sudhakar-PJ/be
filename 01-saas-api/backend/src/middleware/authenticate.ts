@@ -4,7 +4,7 @@ import { verifyAccessToken } from "../lib/crypto";
 import { getRequestContext } from "../lib/context";
 import { TenantRole } from "../types/express";
 import { hashPat, hasRequiredScope, PAT_PREFIX, PatScope } from "../lib/pat";
-import { query } from "../config/database";
+import { query, withTenantTransaction } from "../config/database";
 import { logger } from "../config/logger";
 import { redis } from "../config/redis";
 import { authTokenDenylistHitsTotal } from "../metrics/auth.metrics";
@@ -63,19 +63,15 @@ async function authenticatePat(token: string, req: Request): Promise<void> {
 
   const result = await query<PatLookupRow>(
     `SELECT
-      p.id,
-      p.tenant_id,
-      p.user_id, 
-      p.scopes, 
-      p.expires_at, 
-      p.revoked_at,
-      u.email,
-      tm.role AS tenant_role
-      FROM personal_access_tokens p
-      JOIN users u ON u.id = p.user_id
-      LEFT JOIN tenant_members tm ON tm.tenant_id = p.tenant_id AND tm.user_id = p.user_id
-     WHERE p.token_hash = $1
-     LIMIT 1`,
+      id,
+      tenant_id,
+      user_id,
+      scopes,
+      expires_at,
+      revoked_at,
+      email,
+      tenant_role
+     FROM resolve_pat_by_hash($1)`,
     [tokenHash],
   );
   const pat = result.rows[0];
@@ -95,10 +91,13 @@ async function authenticatePat(token: string, req: Request): Promise<void> {
       "PAT_TENANT_ACCESS_LOST",
     );
 
-  // Non-blocking fire-and-forget audit timestamp update
-  query(`UPDATE personal_access_tokens SET last_used_at = CURRENT_TIMESTAMP WHERE id = $1`, [
-    pat.id,
-  ]).catch((err: unknown) => {
+  // Non-blocking fire-and-forget audit timestamp update (RLS-scoped)
+  withTenantTransaction(pat.tenant_id, (client) =>
+    client.query(
+      `UPDATE personal_access_tokens SET last_used_at = CURRENT_TIMESTAMP WHERE id = $1`,
+      [pat.id],
+    ),
+  ).catch((err: unknown) => {
     logger.error({ err, patId: pat.id }, "Failed to update PAT last_used_at timestamp");
   });
 

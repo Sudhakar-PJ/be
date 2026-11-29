@@ -11,7 +11,7 @@ export const pool = new Pool({
   min: env.DATABASE_POOL_MIN,
   max: env.DATABASE_POOL_MAX,
   idleTimeoutMillis: 30000,
-  connectionTimeoutMillis: 5000,
+  connectionTimeoutMillis: 15000,
   ...(requireSsl && {
     ssl: {
       rejectUnauthorized: true,

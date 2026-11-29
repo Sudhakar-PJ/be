@@ -2,7 +2,7 @@ import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { uuidv7 } from "uuidv7";
 import { app } from "../../src/app";
-import { pool } from "../../src/config/database";
+import { pool, withTenantTransaction } from "../../src/config/database";
 import { redis } from "../../src/config/redis";
 
 describe(
@@ -60,11 +60,13 @@ describe(
         [tenantId, memberId, viewerId],
       );
 
-      // 5. Create a Project in the Tenant
-      await pool.query(
-        `INSERT INTO projects (id, tenant_id, name, key, created_by) VALUES
-       ($1, $2, 'Task Engine Project', 'TASK', $3)`,
-        [projectId, tenantId, memberId],
+      // 5. Create a Project in the Tenant (RLS-scoped)
+      await withTenantTransaction(tenantId, (client) =>
+        client.query(
+          `INSERT INTO projects (id, tenant_id, name, key, created_by) VALUES
+         ($1, $2, 'Task Engine Project', 'TASK', $3)`,
+          [projectId, tenantId, memberId],
+        ),
       );
     }, 30000);
 

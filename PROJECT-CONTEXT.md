@@ -4,7 +4,7 @@
 > **Learner:** PJ Sudhakar  
 > **Status:** Project #1 (Multi-Tenant SaaS API) — Core Infrastructure Complete (57/57 Tests, Full LGTM Stack).  
 > **CURRENT ACTIVE PREREQUISITE:** **Milestone 5.6 (Pre-Sprint Security, Concurrency & RLS Audit Remediation)** detailed below and in Phase 0 of [SAAS-ENTERPRISE-ROADMAP.md](SAAS-ENTERPRISE-ROADMAP.md). Must be 100% completed before Sprint 1 begins.  
-> **Last Updated:** 2026-11-23
+> **Last Updated:** 2026-11-29
 
 > [!IMPORTANT]
 > **DOCUMENT HIERARCHY & INGESTION DIRECTIVE FOR AI ASSISTANTS:**
@@ -303,6 +303,10 @@ MILESTONE 6 EXECUTION ORDER:
 | `Dockerfile`                                          | Multi-stage production container build (node:22-alpine, non-root user, dumb-init PID 1, layer-cached npm ci, ~150MB image)                          |
 | `docker-compose.yml`                                  | Orchestrates full LGTM observability stack (SaaS API, Redis, Prometheus, Tempo OTLP, Loki, Grafana with unified correlation)                        |
 | `tests/load/k6-stress.js`                             | Automated k6 load & stress testing suite (multi-stage ramp-up to 150 VUs, SLA thresholds, rate limiter saturation verification)                       |
+| `migrations/007_rls-runtime-role-and-pat-lookup.up.sql` | Provision `app_runtime` (`NOBYPASSRLS`) role, DML grants, and `SECURITY DEFINER` `resolve_pat_by_hash` lookup function                          |
+| `migrations/007_rls-runtime-role-and-pat-lookup.down.sql` | Revoke `app_runtime` grants and drop `resolve_pat_by_hash` function                                                                             |
+| `vitest.config.ts`                                    | Vitest configuration (`testTimeout: 30000`, `hookTimeout: 30000`, `fileParallelism: false`)                                                      |
+| `tests/integration/rls-enforcement.test.ts`           | Adversarial DB-level RLS verification proving `app_runtime` (`NOBYPASSRLS`) blocks unscoped reads and rejects unscoped inserts (`42501`)          |
 
 ---
 
@@ -316,9 +320,9 @@ MILESTONE 6 EXECUTION ORDER:
 
 ### Milestone 5.6: The Security, Concurrency & RLS Hardening Checklist
 
-1. **0.1 RLS Enforcement via Dedicated Runtime Role:**
+1. **[x] 0.1 RLS Enforcement via Dedicated Runtime Role:**
    - Audit found `rolbypassrls = true` on the Neon/Postgres superuser connection, meaning RLS was never enforced at the DB level; isolation relied solely on application `WHERE tenant_id = $1`.
-   - Fix: Provision `app_runtime` non-superuser role (`NOBYPASSRLS`), connect through it, and verify that missing `SET LOCAL app.current_tenant` queries fail at the DB level.
+   - Fixed (2026-11-29): Provisioned `app_runtime` non-superuser role (`NOBYPASSRLS`) via Migration `007`, separated `MIGRATION_DATABASE_URL` / `DATABASE_URL`, added `SECURITY DEFINER` `resolve_pat_by_hash` + `withTenantTransaction` for PAT `last_used_at`, and verified with `tests/integration/rls-enforcement.test.ts`.
 2. **0.2 Eliminate Webhook Cross-Tenant IDOR/BOLA:**
    - Audit found `webhook.repository.ts` (`findById`, `update`, `rotateSecret`, `delete`) only filters `WHERE id = $1` without `tenant_id`.
    - Fix: Enforce `WHERE id = $1 AND tenant_id = $2` on all webhook repository queries.

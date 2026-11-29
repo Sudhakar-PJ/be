@@ -2,9 +2,10 @@ import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { uuidv7 } from "uuidv7";
 import { app } from "../../src/app";
-import { pool } from "../../src/config/database";
+import { pool, withTenantTransaction } from "../../src/config/database";
 import { redis } from "../../src/config/redis";
 import { auditService, GENESIS_HASH } from "../../src/modules/audit/audit.service";
+import { Client } from "pg";
 
 describe(
   "Milestone 5.5: Security Hardening, Audit Logs & Edge Adversarial Suite",
@@ -186,24 +187,32 @@ describe(
       it("should enforce database-level immutability trigger preventing UPDATE and DELETE", async () => {
         // Attempting to UPDATE an audit record must be rejected by Postgres trigger
         await expect(
-          pool.query("UPDATE audit_logs SET action = 'tampered' WHERE id = $1", [entry1Id]),
+          withTenantTransaction(tenantId, (client) =>
+            client.query("UPDATE audit_logs SET action = 'tampered' WHERE id = $1", [entry1Id]),
+          ),
         ).rejects.toThrow(/immutable and cannot be updated or deleted/);
 
         // Attempting to DELETE an audit record must also be rejected
         await expect(
-          pool.query("DELETE FROM audit_logs WHERE id = $1", [entry1Id]),
+          withTenantTransaction(tenantId, (client) =>
+            client.query("DELETE FROM audit_logs WHERE id = $1", [entry1Id]),
+          ),
         ).rejects.toThrow(/immutable and cannot be updated or deleted/);
       });
 
       it("should detect tampering if a historical record's contents are altered", async () => {
-        const client = await pool.connect();
+        const ownerClient = new Client({
+          connectionString: process.env.MIGRATION_DATABASE_URL,
+          ssl: { rejectUnauthorized: true },
+        });
+        await ownerClient.connect();
         try {
-          // Temporarily bypass trigger to simulate malicious DB alteration
-          await client.query("ALTER TABLE audit_logs DISABLE TRIGGER trg_audit_logs_immutable");
-          await client.query("UPDATE audit_logs SET action = 'tampered.action' WHERE id = $1", [
+          // Temporarily bypass trigger as table owner to simulate malicious DB alteration
+          await ownerClient.query("ALTER TABLE audit_logs DISABLE TRIGGER trg_audit_logs_immutable");
+          await ownerClient.query("UPDATE audit_logs SET action = 'tampered.action' WHERE id = $1", [
             entry2Id,
           ]);
-          await client.query("ALTER TABLE audit_logs ENABLE TRIGGER trg_audit_logs_immutable");
+          await ownerClient.query("ALTER TABLE audit_logs ENABLE TRIGGER trg_audit_logs_immutable");
 
           // Verify chain must immediately flag the tampering
           const verification = await auditService.verifyChain(tenantId);
@@ -212,8 +221,8 @@ describe(
           expect(verification.tamperedLogId).toBe(entry2Id);
           expect(verification.reason).toMatch(/stored current_hash does not match/i);
         } finally {
-          await client.query("ALTER TABLE audit_logs ENABLE TRIGGER trg_audit_logs_immutable");
-          client.release();
+          await ownerClient.query("ALTER TABLE audit_logs ENABLE TRIGGER trg_audit_logs_immutable");
+          await ownerClient.end();
         }
       });
     });
@@ -221,41 +230,37 @@ describe(
     // ===========================================================================
     // 4. Labels, Comments & Trigram Fuzzy Search
     // ===========================================================================
-    describe("Labels, Comments & pg_trgm Fuzzy Search", () => {
+        describe("Labels, Comments & pg_trgm Fuzzy Search", () => {
       it("should support labels, task-label associations, and comments with RLS", async () => {
         const labelId = uuidv7();
         const commentId = uuidv7();
         const projectId = uuidv7();
         const taskId = uuidv7();
 
-        // 1. Create Project & Task
-        await pool.query(
-          `INSERT INTO projects (id, tenant_id, name, key, created_by) VALUES ($1, $2, 'Search Proj', 'SP', $3)`,
-          [projectId, tenantId, userId],
-        );
-        await pool.query(
-          `INSERT INTO tasks (id, tenant_id, project_id, number, title, description, created_by)
-         VALUES ($1, $2, $3, 1, 'Deploy Kubernetes cluster on AWS', 'Production infrastructure setup', $4)`,
-          [taskId, tenantId, projectId, userId],
-        );
-
-        // 2. Create Label
-        await pool.query(
-          `INSERT INTO labels (id, tenant_id, name, color) VALUES ($1, $2, 'DevOps', '#3B82F6')`,
-          [labelId, tenantId],
-        );
-
-        // 3. Attach Label to Task via M:N junction table
-        await pool.query(
-          `INSERT INTO task_labels (task_id, label_id, tenant_id) VALUES ($1, $2, $3)`,
-          [taskId, labelId, tenantId],
-        );
-
-        // 4. Create Comment
-        await pool.query(
-          `INSERT INTO comments (id, tenant_id, task_id, author_id, content) VALUES ($1, $2, $3, $4, 'Cluster deployed successfully')`,
-          [commentId, tenantId, taskId, userId],
-        );
+        // 1–4. Seed Project, Task, Label, Task-Label, and Comment inside an RLS-scoped transaction
+        await withTenantTransaction(tenantId, async (client) => {
+          await client.query(
+            `INSERT INTO projects (id, tenant_id, name, key, created_by) VALUES ($1, $2, 'Search Proj', 'SP', $3)`,
+            [projectId, tenantId, userId],
+          );
+          await client.query(
+            `INSERT INTO tasks (id, tenant_id, project_id, number, title, description, created_by)
+           VALUES ($1, $2, $3, 1, 'Deploy Kubernetes cluster on AWS', 'Production infrastructure setup', $4)`,
+            [taskId, tenantId, projectId, userId],
+          );
+          await client.query(
+            `INSERT INTO labels (id, tenant_id, name, color) VALUES ($1, $2, 'DevOps', '#3B82F6')`,
+            [labelId, tenantId],
+          );
+          await client.query(
+            `INSERT INTO task_labels (task_id, label_id, tenant_id) VALUES ($1, $2, $3)`,
+            [taskId, labelId, tenantId],
+          );
+          await client.query(
+            `INSERT INTO comments (id, tenant_id, task_id, author_id, content) VALUES ($1, $2, $3, $4, 'Cluster deployed successfully')`,
+            [commentId, tenantId, taskId, userId],
+          );
+        });
 
         // 5. Query task list with typo search "Kubrenetes" -> should match via word_similarity
         const searchRes = await request(app)

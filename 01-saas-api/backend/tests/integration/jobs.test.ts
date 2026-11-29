@@ -2,7 +2,7 @@ import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { uuidv7 } from "uuidv7";
 import { app } from "../../src/app";
-import { pool } from "../../src/config/database";
+import { pool, withTenantTransaction } from "../../src/config/database";
 import { emailService } from "../../src/services/email.service";
 import { notificationsQueue } from "../../src/jobs/queues";
 import { notificationWorker } from "../../src/jobs/worker";
@@ -72,11 +72,13 @@ describe(
         [tenantId, memberUserId, assigneeUserId],
       );
 
-      // 5. Create a Project
-      await pool.query(
-        `INSERT INTO projects (id, tenant_id, name, key, created_by) VALUES
-       ($1, $2, 'Core Engine', 'CORE', $3)`,
-        [projectId, tenantId, memberUserId],
+      // 5. Create a Project (RLS-scoped)
+      await withTenantTransaction(tenantId, (client) =>
+        client.query(
+          `INSERT INTO projects (id, tenant_id, name, key, created_by) VALUES
+         ($1, $2, 'Core Engine', 'CORE', $3)`,
+          [projectId, tenantId, memberUserId],
+        ),
       );
     });
 
