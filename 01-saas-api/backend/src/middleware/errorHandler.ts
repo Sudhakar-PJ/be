@@ -47,7 +47,25 @@ export function errorHandler(err: Error, req: Request, res: Response, _next: Nex
     return;
   }
 
-  // 3. Unexpected Programmer Errors
+  // 3. PostgreSQL Unique Constraint Violations (23505) -> RFC 9457 409 Conflict
+  const pgErr = err as { code?: string; detail?: string; constraint?: string };
+  if (pgErr.code === "23505") {
+    logger.warn(
+      { err: pgErr.detail, constraint: pgErr.constraint, correlationId },
+      "Database unique constraint conflict",
+    );
+    sendProblemDetails(res, {
+      title: "Conflict",
+      status: 409,
+      detail: pgErr.detail || "A resource with this unique identifier already exists",
+      instance: req.originalUrl,
+      code: "RESOURCE_CONFLICT",
+      correlationId,
+    });
+    return;
+  }
+
+  // 4. Unexpected Programmer Errors
   logger.error(
     {
       err: {

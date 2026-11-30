@@ -96,12 +96,12 @@ describe("Milestone 5: PAT Scopes, HMAC Webhooks & Circuit Breaker", { timeout: 
       [tenantId, adminUserId],
     );
 
-     await withTenantTransaction(tenantId, (client) =>
-   client.query(
-     `INSERT INTO projects (id, tenant_id, name, key, created_by) VALUES ($1, $2, 'Platform', 'PLAT', $3)`,
-     [projectId, tenantId, adminUserId],
-   ),
- );
+    await withTenantTransaction(tenantId, (client) =>
+      client.query(
+        `INSERT INTO projects (id, tenant_id, name, key, created_by) VALUES ($1, $2, 'Platform', 'PLAT', $3)`,
+        [projectId, tenantId, adminUserId],
+      ),
+    );
   });
 
   beforeEach(() => {
@@ -166,6 +166,97 @@ describe("Milestone 5: PAT Scopes, HMAC Webhooks & Circuit Breaker", { timeout: 
 
       expect(createRes.status).toBe(403);
       expect(createRes.body.code).toBe("INSUFFICIENT_SCOPE");
+    });
+
+    it("should block a webhooks:read PAT from accessing tasks or projects (403 INSUFFICIENT_SCOPE)", async () => {
+      // 1. Attempt reading tasks with a webhooks-scoped PAT
+      const tasksRes = await request(app)
+        .get("/api/v1/tasks")
+        .set("Authorization", `Bearer ${readOnlyRawToken}`);
+
+      expect(tasksRes.status).toBe(403);
+      expect(tasksRes.body.code).toBe("INSUFFICIENT_SCOPE");
+
+      // 2. Attempt reading projects with a webhooks-scoped PAT
+      const projectsRes = await request(app)
+        .get("/api/v1/projects")
+        .set("Authorization", `Bearer ${readOnlyRawToken}`);
+
+      expect(projectsRes.status).toBe(403);
+      expect(projectsRes.body.code).toBe("INSUFFICIENT_SCOPE");
+    });
+
+    it("should enforce read vs write boundaries and write-implies-read for tasks and projects", async () => {
+      // 1. Mint a tasks:read PAT
+      const readPatRes = await request(app)
+        .post("/api/v1/pats")
+        .set("Authorization", `Bearer ${adminToken}`)
+        .set("X-Tenant-ID", tenantId)
+        .send({
+          name: "Tasks Read-Only Token",
+          scopes: ["tasks:read"],
+        });
+
+      expect(readPatRes.status).toBe(201);
+      const tasksReadOnlyToken = readPatRes.body.data.pat.rawToken as string;
+
+      // 2. tasks:read can read tasks
+      const listTasksRes = await request(app)
+        .get("/api/v1/tasks")
+        .set("Authorization", `Bearer ${tasksReadOnlyToken}`);
+
+      expect(listTasksRes.status).toBe(200);
+
+      // 3. tasks:read cannot create a task (403)
+      const createTaskDenied = await request(app)
+        .post("/api/v1/tasks")
+        .set("Authorization", `Bearer ${tasksReadOnlyToken}`)
+        .send({
+          projectId,
+          title: "Unauthorized Task Creation",
+        });
+
+      expect(createTaskDenied.status).toBe(403);
+      expect(createTaskDenied.body.code).toBe("INSUFFICIENT_SCOPE");
+
+      // 4. Mint a tasks:write PAT
+      const writePatRes = await request(app)
+        .post("/api/v1/pats")
+        .set("Authorization", `Bearer ${adminToken}`)
+        .set("X-Tenant-ID", tenantId)
+        .send({
+          name: "Tasks Write Token",
+          scopes: ["tasks:write"],
+        });
+
+      expect(writePatRes.status).toBe(201);
+      const tasksWriteToken = writePatRes.body.data.pat.rawToken as string;
+
+      // 5. tasks:write can create a task
+      const createTaskAllowed = await request(app)
+        .post("/api/v1/tasks")
+        .set("Authorization", `Bearer ${tasksWriteToken}`)
+        .send({
+          projectId,
+          title: "Authorized Task Creation via PAT",
+        });
+
+      expect(createTaskAllowed.status).toBe(201);
+
+      // 6. tasks:write implies tasks:read (can list tasks)
+      const listTasksWithWrite = await request(app)
+        .get("/api/v1/tasks")
+        .set("Authorization", `Bearer ${tasksWriteToken}`);
+
+      expect(listTasksWithWrite.status).toBe(200);
+
+      // 7. tasks:write CANNOT read projects (cross-resource isolation)
+      const projectsDenied = await request(app)
+        .get("/api/v1/projects")
+        .set("Authorization", `Bearer ${tasksWriteToken}`);
+
+      expect(projectsDenied.status).toBe(403);
+      expect(projectsDenied.body.code).toBe("INSUFFICIENT_SCOPE");
     });
 
     it("should block a PAT from minting another PAT via requireUserSession (403 PAT_ACTION_DISALLOWED)", async () => {
@@ -356,6 +447,122 @@ describe("Milestone 5: PAT Scopes, HMAC Webhooks & Circuit Breaker", { timeout: 
       expect(logsRes.status).toBe(200);
       expect(logsRes.body.data.deliveries).toHaveLength(3);
       expect(logsRes.body.data.deliveries[0].responseStatus).toBe(404);
+    });
+  });
+  // ===========================================================================
+  // Cross-Tenant IDOR / BOLA Defense Verification (Milestone 5.6 - Phase 0.2)
+  // ===========================================================================
+  describe("Cross-Tenant IDOR / BOLA Isolation Guards", () => {
+    const tenantBId = uuidv7();
+    let tenantBToken: string;
+    let tenantBUserId: string;
+    let victimSubId: string;
+
+    beforeAll(async () => {
+      // 1. Provision Tenant B
+      await pool.query(`INSERT INTO tenants (id, name, slug) VALUES ($1, 'Tenant B Corp', $2)`, [
+        tenantBId,
+        `tenant-b-${Date.now()}`,
+      ]);
+
+      // 2. Register Tenant B Admin User
+      const signupB = await request(app)
+        .post("/api/v1/auth/signup")
+        .send({
+          email: `tenant_b_admin_${Date.now()}@example.com`,
+          password: "StrongPassword123!",
+          fullName: "Tenant B Admin",
+        });
+
+      tenantBToken = signupB.body.data.accessToken;
+      tenantBUserId = signupB.body.data.user.id;
+
+      await pool.query(
+        `INSERT INTO tenant_members (tenant_id, user_id, role) VALUES ($1, $2, 'ADMIN')`,
+        [tenantBId, tenantBUserId],
+      );
+
+      // 3. Tenant A creates a webhook subscription (the victim resource)
+      const subRes = await request(app)
+        .post("/api/v1/webhooks")
+        .set("Authorization", `Bearer ${adminToken}`)
+        .set("X-Tenant-ID", tenantId)
+        .send({
+          url: "https://example.com/tenant-a-events",
+          events: ["task.created", "project.created"],
+        });
+
+      expect(subRes.status).toBe(201);
+      victimSubId = subRes.body.data.subscription.id;
+    });
+
+    it("should return 404 when Tenant B attempts to read Tenant A's webhook subscription", async () => {
+      const res = await request(app)
+        .get(`/api/v1/webhooks/${victimSubId}`)
+        .set("Authorization", `Bearer ${tenantBToken}`)
+        .set("X-Tenant-ID", tenantBId);
+
+      expect(res.status).toBe(404);
+      expect(res.body.code).toBe("NOT_FOUND");
+    });
+
+    it("should return 404 when Tenant B attempts to update Tenant A's webhook subscription", async () => {
+      const res = await request(app)
+        .patch(`/api/v1/webhooks/${victimSubId}`)
+        .set("Authorization", `Bearer ${tenantBToken}`)
+        .set("X-Tenant-ID", tenantBId)
+        .send({
+          url: "https://attacker.com/intercepted",
+        });
+
+      expect(res.status).toBe(404);
+    });
+
+    it("should return 404 when Tenant B attempts to rotate secret for Tenant A's webhook", async () => {
+      const res = await request(app)
+        .post(`/api/v1/webhooks/${victimSubId}/rotate-secret`)
+        .set("Authorization", `Bearer ${tenantBToken}`)
+        .set("X-Tenant-ID", tenantBId);
+
+      expect(res.status).toBe(404);
+    });
+
+    it("should return 404 when Tenant B attempts to view delivery logs for Tenant A's webhook", async () => {
+      const res = await request(app)
+        .get(`/api/v1/webhooks/${victimSubId}/deliveries`)
+        .set("Authorization", `Bearer ${tenantBToken}`)
+        .set("X-Tenant-ID", tenantBId);
+
+      expect(res.status).toBe(404);
+    });
+
+    it("should return 404 when Tenant B attempts to delete Tenant A's webhook subscription", async () => {
+      const res = await request(app)
+        .delete(`/api/v1/webhooks/${victimSubId}`)
+        .set("Authorization", `Bearer ${tenantBToken}`)
+        .set("X-Tenant-ID", tenantBId);
+
+      expect(res.status).toBe(404);
+
+      // Verify the subscription still exists safely under Tenant A
+      const verifyRes = await request(app)
+        .get(`/api/v1/webhooks/${victimSubId}`)
+        .set("Authorization", `Bearer ${adminToken}`)
+        .set("X-Tenant-ID", tenantId);
+
+      expect(verifyRes.status).toBe(200);
+      expect(verifyRes.body.data.subscription.id).toBe(victimSubId);
+    });
+
+    it("should never include Tenant A's webhook in Tenant B's subscription listing", async () => {
+      const res = await request(app)
+        .get("/api/v1/webhooks")
+        .set("Authorization", `Bearer ${tenantBToken}`)
+        .set("X-Tenant-ID", tenantBId);
+
+      expect(res.status).toBe(200);
+      const subIds = res.body.data.subscriptions.map((s: { id: string }) => s.id);
+      expect(subIds).not.toContain(victimSubId);
     });
   });
 });

@@ -1,3 +1,6 @@
+// Target file: 01-saas-api/backend/src/middleware/rate-limiter.ts
+
+import crypto from "crypto";
 import { Request, Response, NextFunction } from "express";
 import { redis } from "../config/redis";
 import { TooManyRequestsError } from "../lib/apiError";
@@ -65,7 +68,8 @@ export interface RateLimiterOptions {
  * Derives a rate limit key from the incoming request.
  * - Authenticated users are keyed by user ID: 'user:<userId>'
  * - PAT requests are keyed by PAT ID: 'pat:<patId>'
- * - Public/anonymous requests are keyed by IP address: 'ip:<clientIp>'
+ * - If Bearer token is in Authorization header, hash it deterministically
+ * - Public/anonymous requests are keyed strictly by sanitized req.ip (never raw X-Forwarded-For)
  */
 export function defaultKeyGenerator(req: Request): string {
   if (req.user?.id) {
@@ -74,11 +78,19 @@ export function defaultKeyGenerator(req: Request): string {
   if (req.auth?.type === "PAT" && req.auth.patId) {
     return `pat:${req.auth.patId}`;
   }
-  const clientIp =
-    (req.headers["x-forwarded-for"] as string)?.split(",")[0]?.trim() ||
-    req.ip ||
-    req.socket.remoteAddress ||
-    "unknown";
+
+  // If Authorization header is present before authenticate middleware executes
+  const authHeader = req.headers.authorization;
+  if (authHeader?.startsWith("Bearer ")) {
+    const rawToken = authHeader.slice(7).trim();
+    if (rawToken.length > 0) {
+      const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex").slice(0, 16);
+      return rawToken.startsWith("pat_live_") ? `pat:${tokenHash}` : `jwt:${tokenHash}`;
+    }
+  }
+
+  // Safe client IP extraction (Express trust proxy handles X-Forwarded-For securely)
+  const clientIp = req.ip || req.socket.remoteAddress || "unknown";
   return `ip:${clientIp}`;
 }
 
@@ -151,10 +163,20 @@ export const authRateLimiter = rateLimiter({
 });
 
 /**
- * General API Rate Limiter: 100 requests per minute per user/IP.
+ * General API Rate Limiter: 100 requests per minute per user/token/IP.
+ * Exempts internal health probes, metrics, and auth routes (which have authRateLimiter).
  */
 export const apiRateLimiter = rateLimiter({
   windowMs: 60 * 1000, // 1 minute
   limit: 100,
   keyPrefix: "rl:api",
+  skip: (req: Request) => {
+    const path = req.path;
+    return (
+      path.startsWith("/health") ||
+      path.startsWith("/ready") ||
+      path.startsWith("/auth") ||
+      path === "/metrics"
+    );
+  },
 });

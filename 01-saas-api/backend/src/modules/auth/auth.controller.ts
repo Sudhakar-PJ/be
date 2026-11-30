@@ -48,7 +48,6 @@ export class AuthController {
       data: {
         user: result.user,
         accessToken: result.accessToken,
-        refreshToken: result.rawRefreshToken,
       },
     });
   }
@@ -67,7 +66,6 @@ export class AuthController {
       data: {
         user: result.user,
         accessToken: result.accessToken,
-        refreshToken: result.rawRefreshToken,
       },
     });
   }
@@ -87,7 +85,6 @@ export class AuthController {
       status: "success",
       data: {
         accessToken: result.accessToken,
-        refreshToken: result.rawRefreshToken,
       },
     });
   }

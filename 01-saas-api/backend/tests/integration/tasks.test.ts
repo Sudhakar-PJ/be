@@ -286,6 +286,56 @@ describe(
         expect(res.headers["x-cache-lookup"]).toBe("HIT-IDEMPOTENT");
         expect(res.body.data.task.title).toBe("Idempotent Task Creation Test");
       });
+
+      // ===========================================================================
+      // 6. Concurrency & Unique Key Integrity (Milestone 5.6 - Phase 0.5)
+      // ===========================================================================
+      describe("Concurrency Race & Unique Constraint Hardening", () => {
+        it("should handle concurrent task creation without number collisions", async () => {
+          // Fire 5 concurrent task creation requests simultaneously on the same project
+          const concurrentRequests = Array.from({ length: 5 }, (_, i) =>
+            request(app)
+              .post("/api/v1/tasks")
+              .set("Authorization", `Bearer ${memberToken}`)
+              .set("X-Tenant-ID", tenantId)
+              .send({
+                projectId,
+                title: `Concurrent Task ${i + 1}`,
+                priority: "MEDIUM",
+              }),
+          );
+
+          const responses = await Promise.all(concurrentRequests);
+
+          // All 5 must succeed (201 Created)
+          for (const res of responses) {
+            expect(res.status).toBe(201);
+          }
+
+          const taskNumbers = responses.map((r) => r.body.data.task.number as number);
+          // All 5 numbers must be completely unique without collision gaps
+          expect(new Set(taskNumbers).size).toBe(5);
+        });
+
+        it("should return RFC 9457 409 Conflict instead of 500 when PostgreSQL unique constraint (23505) is violated", async () => {
+          // Project with key 'TASK' already exists in this tenant (created in beforeAll).
+          // Attempting to create another project with the same key violates UNIQUE(tenant_id, key).
+          const conflictRes = await request(app)
+            .post("/api/v1/projects")
+            .set("Authorization", `Bearer ${memberToken}`)
+            .set("X-Tenant-ID", tenantId)
+            .send({
+              name: "Duplicate Project Key",
+              key: "TASK",
+            });
+
+          expect(conflictRes.status).toBe(409);
+          expect(["PROJECT_KEY_ALREADY_EXISTS", "RESOURCE_CONFLICT"]).toContain(
+            conflictRes.body.code,
+          );
+          expect(conflictRes.body.title).toBe("Conflict");
+        });
+      });
     });
   },
 );

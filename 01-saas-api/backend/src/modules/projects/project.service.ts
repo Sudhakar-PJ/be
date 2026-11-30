@@ -10,7 +10,9 @@ import {
   webhookDispatcherService,
   WebhookDispatcherService,
 } from "../../services/webhook-dispatcher.service";
+import { auditService } from "../audit/audit.service";
 import { projectsCreatedTotal } from "../../metrics/business.metrics";
+import { logger } from "../../config/logger";
 
 export class ProjectService {
   constructor(
@@ -56,6 +58,19 @@ export class ProjectService {
       event: "project.created",
       data: { ...response },
     });
+
+    auditService
+      .recordEvent({
+        tenantId,
+        actorId: userId,
+        action: "project.created",
+        resourceType: "project",
+        resourceId: record.id,
+        payload: { name: record.name, key: record.key },
+      })
+      .catch((err) => {
+        logger.error({ err, projectId: record.id }, "Failed to record project.created audit log");
+      });
 
     projectsCreatedTotal.inc();
 
@@ -119,6 +134,19 @@ export class ProjectService {
       data: { ...response },
     });
 
+    auditService
+      .recordEvent({
+        tenantId,
+        actorId: null,
+        action: "project.updated",
+        resourceType: "project",
+        resourceId: projectId,
+        payload: { updates: input },
+      })
+      .catch((err) => {
+        logger.error({ err, projectId }, "Failed to record project.updated audit log");
+      });
+
     return response;
   }
 
@@ -138,6 +166,18 @@ export class ProjectService {
       event: "project.deleted",
       data: { id: projectId },
     });
+
+    auditService
+      .recordEvent({
+        tenantId,
+        actorId: null,
+        action: "project.deleted",
+        resourceType: "project",
+        resourceId: projectId,
+      })
+      .catch((err) => {
+        logger.error({ err, projectId: projectId }, "Failed to record project.deleted audit log");
+      });
   }
 }
 

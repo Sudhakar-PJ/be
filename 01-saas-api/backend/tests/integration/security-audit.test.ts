@@ -89,6 +89,53 @@ describe(
       });
     });
 
+    it("should reject IP-spoofing attempts via X-Forwarded-For when exhausting rate limits", async () => {
+      // Clear rate limit keys
+      const keys = await redis.keys("rl:*");
+      if (keys.length > 0) {
+        await redis.del(...keys);
+      }
+
+      const realClientIp = "198.51.100.25";
+
+      // Attacker attempts to evade rate limiting by randomizing the leftmost IP
+      // while the reverse proxy appends the real client IP on each hop
+      for (let i = 1; i <= 20; i++) {
+        const fakeSpoofedIp = `10.0.0.${i}`;
+        await request(app)
+          .post("/api/v1/auth/login")
+          .set("X-Forwarded-For", `${fakeSpoofedIp}, ${realClientIp}`)
+          .send({ email: "invalid@example.com", password: "wrong" });
+      }
+
+      // The 21st request attempts another new fake IP, but Express trust proxy
+      // correctly binds the bucket to realClientIp, rejecting the request with 429
+      const blockedRes = await request(app)
+        .post("/api/v1/auth/login")
+        .set("X-Forwarded-For", `172.16.0.99, ${realClientIp}`)
+        .send({ email: "invalid@example.com", password: "wrong" });
+
+      expect(blockedRes.status).toBe(429);
+      expect(blockedRes.body.code).toBe("RATE_LIMIT_EXCEEDED");
+    });
+
+    it("should mount apiRateLimiter across /api/v1 routes while exempting health probes", async () => {
+      // 1. Health check probes must NOT be rate limited and should omit rate limit headers
+      const healthRes = await request(app).get("/api/v1/health");
+      expect(healthRes.status).toBe(200);
+      expect(healthRes.headers["ratelimit-limit"]).toBeUndefined();
+
+      // 2. Standard API routes under /api/v1 must be protected by the 100 req/min apiRateLimiter
+      const apiRes = await request(app)
+        .get("/api/v1/projects")
+        .set("Authorization", `Bearer ${userToken}`)
+        .set("X-Tenant-ID", tenantId);
+
+      expect(apiRes.status).toBe(200);
+      expect(apiRes.headers["ratelimit-limit"]).toBe("100");
+      expect(apiRes.headers["ratelimit-remaining"]).toBeDefined();
+    });
+
     // ===========================================================================
     // 2. Instant JWT Revocation via Redis Denylist
     // ===========================================================================
@@ -190,14 +237,70 @@ describe(
           withTenantTransaction(tenantId, (client) =>
             client.query("UPDATE audit_logs SET action = 'tampered' WHERE id = $1", [entry1Id]),
           ),
-        ).rejects.toThrow(/immutable and cannot be updated or deleted/);
+        ).rejects.toThrow(/immutable and cannot be updated/);
 
         // Attempting to DELETE an audit record must also be rejected
         await expect(
           withTenantTransaction(tenantId, (client) =>
             client.query("DELETE FROM audit_logs WHERE id = $1", [entry1Id]),
           ),
-        ).rejects.toThrow(/immutable and cannot be updated or deleted/);
+        ).rejects.toThrow(/immutable and cannot be deleted/);
+      });
+
+      it("should unblock GDPR user deletion by setting actor_id to NULL without trigger error", async () => {
+        // 1. Create a user
+        const gdprUserId = uuidv7();
+        await pool.query(
+          `INSERT INTO users (id, email, password_hash, full_name) VALUES ($1, $2, 'dummy_hash', 'GDPR User')`,
+          [gdprUserId, `gdpr_${Date.now()}@example.com`],
+        );
+
+        // 2. Record an audit log for this user
+        const gdprLog = await auditService.recordEvent({
+          tenantId,
+          actorId: gdprUserId,
+          action: "task.created",
+          resourceType: "task",
+          resourceId: "task-gdpr-1",
+          payload: { note: "User will exercise Right to Erasure" },
+        });
+
+        // 3. Delete the user (executes ON DELETE SET NULL on audit_logs.actor_id)
+        await pool.query(`DELETE FROM users WHERE id = $1`, [gdprUserId]);
+
+        // 4. Verify audit log entry still exists, with actor_id set to null (anonymized)
+        const checkRes = await withTenantTransaction(tenantId, (client) =>
+          client.query(`SELECT actor_id, action FROM audit_logs WHERE id = $1`, [gdprLog.id]),
+        );
+        expect(checkRes.rows[0]?.actor_id).toBeNull();
+        expect(checkRes.rows[0]?.action).toBe("task.created");
+      });
+
+      it("should unblock tenant cascade deletion without trigger error", async () => {
+        // 1. Create a disposable tenant
+        const disposableTenantId = uuidv7();
+        await pool.query(
+          `INSERT INTO tenants (id, name, slug) VALUES ($1, 'Disposable Tenant', $2)`,
+          [disposableTenantId, `disp-${Date.now()}`],
+        );
+
+        // 2. Record an audit log under this tenant
+        await auditService.recordEvent({
+          tenantId: disposableTenantId,
+          actorId: null,
+          action: "tenant.provisioned",
+          resourceType: "tenant",
+          resourceId: disposableTenantId,
+        });
+
+        // 3. Delete the tenant (executes ON DELETE CASCADE on audit_logs)
+        await pool.query(`DELETE FROM tenants WHERE id = $1`, [disposableTenantId]);
+
+        // 4. Verify tenant and its audit records were cleanly wiped
+        const tenantRes = await pool.query(`SELECT id FROM tenants WHERE id = $1`, [
+          disposableTenantId,
+        ]);
+        expect(tenantRes.rows).toHaveLength(0);
       });
 
       it("should detect tampering if a historical record's contents are altered", async () => {
@@ -208,10 +311,13 @@ describe(
         await ownerClient.connect();
         try {
           // Temporarily bypass trigger as table owner to simulate malicious DB alteration
-          await ownerClient.query("ALTER TABLE audit_logs DISABLE TRIGGER trg_audit_logs_immutable");
-          await ownerClient.query("UPDATE audit_logs SET action = 'tampered.action' WHERE id = $1", [
-            entry2Id,
-          ]);
+          await ownerClient.query(
+            "ALTER TABLE audit_logs DISABLE TRIGGER trg_audit_logs_immutable",
+          );
+          await ownerClient.query(
+            "UPDATE audit_logs SET action = 'tampered.action' WHERE id = $1",
+            [entry2Id],
+          );
           await ownerClient.query("ALTER TABLE audit_logs ENABLE TRIGGER trg_audit_logs_immutable");
 
           // Verify chain must immediately flag the tampering
@@ -230,7 +336,7 @@ describe(
     // ===========================================================================
     // 4. Labels, Comments & Trigram Fuzzy Search
     // ===========================================================================
-        describe("Labels, Comments & pg_trgm Fuzzy Search", () => {
+    describe("Labels, Comments & pg_trgm Fuzzy Search", () => {
       it("should support labels, task-label associations, and comments with RLS", async () => {
         const labelId = uuidv7();
         const commentId = uuidv7();

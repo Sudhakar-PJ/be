@@ -27,6 +27,9 @@ import {
   authTokenRefreshTotal,
 } from "../../metrics/auth.metrics";
 
+const DUMMY_ARGON2_HASH =
+  "$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHRzb21lc2FsdA$RdescudvJCsgqlqrcCHtcO3qK3FxIj5dSVWZwTQio6I";
+
 export interface RequestMetadata {
   userAgent?: string | null;
   ipAddress?: string | null;
@@ -126,7 +129,13 @@ export class AuthService {
     // 1. Find user by email
     const user = await userRepository.findByEmail(input.email);
     if (!user) {
-      // Use generic message to prevent email enumeration attacks
+      // Run dummy verification to equalize response timing and prevent user enumeration
+      const argonStart = process.hrtime.bigint();
+      await verifyPassword(DUMMY_ARGON2_HASH, input.password).catch(() => false);
+      const argonDurationSeconds = Number(process.hrtime.bigint() - argonStart) / 1e9;
+      authArgon2DurationSeconds.observe(argonDurationSeconds);
+
+      authLoginAttemptsTotal.inc({ status: "failure" });
       throw new UnauthorizedError("Invalid email or password", "INVALID_CREDENTIALS");
     }
 
@@ -221,15 +230,31 @@ export class AuthService {
     const { rawToken: newRawToken, tokenHash: newTokenHash } = generateOpaqueToken();
     const expiresAt = new Date(Date.now() + env.JWT_REFRESH_EXPIRES_IN_DAYS * 24 * 60 * 60 * 1000);
 
-    await sessionRepository.rotate(session.id, {
+    const rotatedSession = await sessionRepository.rotate(session.id, {
       id: newSessionId,
-      userId: session.user_id,
+      userId: user.id,
       tokenHash: newTokenHash,
       familyId: session.family_id,
       expiresAt,
-      userAgent: meta.userAgent ?? session.user_agent,
-      ipAddress: meta.ipAddress ?? session.ip_address,
+      userAgent: meta.userAgent ?? null,
+      ipAddress: meta.ipAddress ?? null,
     });
+
+    if (!rotatedSession) {
+      authTokenRefreshTotal.inc({ status: "replay_detected" });
+
+      logger.warn(
+        { userId: session.user_id, familyId: session.family_id },
+        "🚨 Concurrent refresh token rotation detected! Revoking entire session family.",
+      );
+
+      await sessionRepository.revokeFamily(session.family_id, session.user_id);
+
+      throw new UnauthorizedError(
+        "Refresh token reuse detected. All sessions in this family have been revoked.",
+        "TOKEN_REUSE_DETECTED",
+      );
+    }
 
     // 7. Mint fresh Access Token
     const accessToken = signAccessToken({

@@ -15,8 +15,8 @@
     "format": "prettier --write \"src/**/*.{ts,json}\" \"tests/**/*.{ts,json}\"",
     "format:check": "prettier --check \"src/**/*.{ts,json}\" \"tests/**/*.{ts,json}\"",
     "migrate:create": "node-pg-migrate -m migrations create",
-    "migrate:up": "node-pg-migrate -m migrations --database-url-var MIGRATION_DATABASE_URL --ignore-pattern '.*\\.down\\.sql' up",
-    "migrate:down": "node-pg-migrate -m migrations --database-url-var MIGRATION_DATABASE_URL --ignore-pattern '.*\\.up\\.sql' down"
+    "migrate:up": "node-pg-migrate -m migrations --database-url-var MIGRATION_DATABASE_URL --ignore-pattern \".*\\.down\\..*\" up",
+    "migrate:down": "node-pg-migrate -m migrations --database-url-var MIGRATION_DATABASE_URL --ignore-pattern \".*\\.up\\..*\" down"
   },
   "dependencies": {
     "@opentelemetry/api": "^1.10.0",

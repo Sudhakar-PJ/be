@@ -11,12 +11,14 @@ export const PAT_PREFIX = "pat_live_";
  */
 export const VALID_PAT_SCOPES = [
   "*",
-  "task:read",
-  "task:write",
+  "tasks:read",
+  "tasks:write",
   "projects:read",
   "projects:write",
   "webhooks:read",
   "webhooks:write",
+  "task:read",
+  "task:write",
 ] as const;
 
 export type PatScope = (typeof VALID_PAT_SCOPES)[number];
@@ -69,14 +71,20 @@ export function hasRequiredScope(
   requiredScope: PatScope,
 ): boolean {
   if (tokenScopes.includes("*")) return true;
-
   if (tokenScopes.includes(requiredScope)) return true;
 
-  if (requiredScope.endsWith(":read")) {
-    const resource = requiredScope.split(":")[0];
+  const normalize = (scope: string): string => scope.replace(/^task:/, "tasks:");
+  const normalizedRequired = normalize(requiredScope);
+  const normalizedTokens = tokenScopes.map(normalize);
+
+  if (normalizedTokens.includes(normalizedRequired)) return true;
+
+  if (normalizedRequired.endsWith(":read")) {
+    const resource = normalizedRequired.split(":")[0];
     const writeScope = `${resource}:write`;
 
-    if (tokenScopes.includes(writeScope)) return true;
+    if (normalizedTokens.includes(writeScope)) return true;
   }
+
   return false;
 }

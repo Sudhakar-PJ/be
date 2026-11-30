@@ -1,3 +1,5 @@
+// Target file: 01-saas-api/backend/src/modules/auth/session.repository.ts
+
 import { type PoolClient } from "pg";
 import { pool, withTransaction } from "../../config/database";
 
@@ -23,7 +25,6 @@ export interface CreateSessionInput {
   userAgent?: string | null | undefined;
   ipAddress?: string | null | undefined;
 }
-
 
 export class SessionRepository {
   /**
@@ -69,26 +70,34 @@ export class SessionRepository {
   }
 
   /**
-   * Rotates a session atomically within a transaction:
-   * 1. Marks current session as revoked.
-   * 2. Inserts new session with the same family_id.
+   * Rotates a session atomically within a transaction using conditional update.
+   * Returns null if the session was already revoked concurrently (race condition).
    */
   async rotate(
     currentSessionId: string,
-    newSessionInput: CreateSessionInput
-  ): Promise<SessionRecord> {
-    return withTransaction(async (client) => {
-      // 1. Invalidate consumed session
+    newSessionInput: CreateSessionInput,
+    client?: PoolClient,
+  ): Promise<SessionRecord | null> {
+    const run = async (c: PoolClient): Promise<SessionRecord | null> => {
+      // 1. Atomic conditional invalidation (WHERE is_revoked = FALSE)
       const revokeQuery = `
         UPDATE sessions
         SET is_revoked = TRUE, updated_at = CURRENT_TIMESTAMP
-        WHERE id = $1;
+        WHERE id = $1 AND is_revoked = FALSE
+        RETURNING id;
       `;
-      await client.query(revokeQuery, [currentSessionId]);
+      const revokeResult = await c.query(revokeQuery, [currentSessionId]);
+
+      if ((revokeResult.rowCount ?? 0) === 0) {
+        // Race condition: another concurrent request already consumed this session!
+        return null;
+      }
 
       // 2. Insert child session
-      return this.create(newSessionInput, client);
-    });
+      return this.create(newSessionInput, c);
+    };
+
+    return client ? run(client) : withTransaction(run);
   }
 
   /**
@@ -107,7 +116,7 @@ export class SessionRepository {
   }
 
   /**
-   * Revokes a single session by token hash (used on logout).
+   * Revokes a single session by ID.
    */
   async revokeByTokenHash(tokenHash: string, client?: PoolClient): Promise<boolean> {
     const query = `

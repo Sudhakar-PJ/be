@@ -140,6 +140,6 @@ export async function enqueueWebhookDelivery(
  */
 export async function closeAllQueues(): Promise<void> {
   logger.info("Closing BullMQ queues...");
-  await notificationsQueue.close();
+  await Promise.all([notificationsQueue.close(), webhooksQueue.close()]);
   logger.info("BullMQ queues closed cleanly");
 }

@@ -47,9 +47,7 @@ describe("Milestone 1: Integration & Adversarial Auth Suite", () => {
   // ===========================================================================
   describe("POST /api/v1/auth/signup", () => {
     it("should successfully register a new user with Argon2id and RS256 token", async () => {
-      const res = await request(app)
-        .post("/api/v1/auth/signup")
-        .send(testUser);
+      const res = await request(app).post("/api/v1/auth/signup").send(testUser);
 
       expect(res.status).toBe(201);
       expect(res.body.status).toBe("success");
@@ -68,9 +66,7 @@ describe("Milestone 1: Integration & Adversarial Auth Suite", () => {
     });
 
     it("should reject duplicate email registration with RFC 9457 409 Conflict", async () => {
-      const res = await request(app)
-        .post("/api/v1/auth/signup")
-        .send(testUser);
+      const res = await request(app).post("/api/v1/auth/signup").send(testUser);
 
       expect(res.status).toBe(409);
       expect(res.headers["content-type"]).toMatch(/application\/problem\+json/);
@@ -79,13 +75,11 @@ describe("Milestone 1: Integration & Adversarial Auth Suite", () => {
     });
 
     it("should reject invalid email and short password with RFC 9457 422 Unprocessable Entity", async () => {
-      const res = await request(app)
-        .post("/api/v1/auth/signup")
-        .send({
-          email: "invalid-email",
-          password: "short",
-          fullName: "",
-        });
+      const res = await request(app).post("/api/v1/auth/signup").send({
+        email: "invalid-email",
+        password: "short",
+        fullName: "",
+      });
 
       expect(res.status).toBe(422);
       expect(res.headers["content-type"]).toMatch(/application\/problem\+json/);
@@ -100,12 +94,10 @@ describe("Milestone 1: Integration & Adversarial Auth Suite", () => {
   // ===========================================================================
   describe("POST /api/v1/auth/login", () => {
     it("should authenticate valid credentials and issue a new session family", async () => {
-      const res = await request(app)
-        .post("/api/v1/auth/login")
-        .send({
-          email: testUser.email,
-          password: testUser.password,
-        });
+      const res = await request(app).post("/api/v1/auth/login").send({
+        email: testUser.email,
+        password: testUser.password,
+      });
 
       expect(res.status).toBe(200);
       expect(res.body.data.accessToken).toBeDefined();
@@ -116,24 +108,20 @@ describe("Milestone 1: Integration & Adversarial Auth Suite", () => {
     });
 
     it("should reject wrong password with 401 Unauthorized", async () => {
-      const res = await request(app)
-        .post("/api/v1/auth/login")
-        .send({
-          email: testUser.email,
-          password: "completely-wrong-password",
-        });
+      const res = await request(app).post("/api/v1/auth/login").send({
+        email: testUser.email,
+        password: "completely-wrong-password",
+      });
 
       expect(res.status).toBe(401);
       expect(res.body.code).toBe("INVALID_CREDENTIALS");
     });
 
     it("should reject non-existent user with 401 Unauthorized", async () => {
-      const res = await request(app)
-        .post("/api/v1/auth/login")
-        .send({
-          email: "nonexistent@example.com",
-          password: "any-password",
-        });
+      const res = await request(app).post("/api/v1/auth/login").send({
+        email: "nonexistent@example.com",
+        password: "any-password",
+      });
 
       expect(res.status).toBe(401);
       expect(res.body.code).toBe("INVALID_CREDENTIALS");
@@ -145,9 +133,7 @@ describe("Milestone 1: Integration & Adversarial Auth Suite", () => {
   // ===========================================================================
   describe("POST /api/v1/auth/refresh (Session Rotation)", () => {
     it("should rotate refresh token and issue new access token", async () => {
-      const res = await request(app)
-        .post("/api/v1/auth/refresh")
-        .send({ refreshToken: token1 });
+      const res = await request(app).post("/api/v1/auth/refresh").send({ refreshToken: token1 });
 
       expect(res.status).toBe(200);
       expect(res.body.data.accessToken).toBeDefined();
@@ -165,9 +151,7 @@ describe("Milestone 1: Integration & Adversarial Auth Suite", () => {
   describe("Adversarial Threat: Token Replay & Family Revocation", () => {
     it("should detect replay attack when consumed Token 1 is submitted again", async () => {
       // Attacker submits Token 1 which was ALREADY rotated in the previous test
-      const res = await request(app)
-        .post("/api/v1/auth/refresh")
-        .send({ refreshToken: token1 });
+      const res = await request(app).post("/api/v1/auth/refresh").send({ refreshToken: token1 });
 
       expect(res.status).toBe(401);
       expect(res.body.code).toBe("TOKEN_REUSE_DETECTED");
@@ -177,13 +161,34 @@ describe("Milestone 1: Integration & Adversarial Auth Suite", () => {
     it("should prove Token 2 was also nuked due to family revocation", async () => {
       // Because reuse was detected on Token 1, the entire family was revoked.
       // Even though Token 2 is the legitimate child token, it must now be dead!
-      const res = await request(app)
-        .post("/api/v1/auth/refresh")
-        .send({ refreshToken: token2 });
+      const res = await request(app).post("/api/v1/auth/refresh").send({ refreshToken: token2 });
 
       expect(res.status).toBe(401);
       expect(res.body.code).toBe("TOKEN_REUSE_DETECTED");
     });
+  });
+
+  it("should atomically handle concurrent refresh requests using the same token", async () => {
+    // 1. Login to get a fresh, single-use refresh token
+    const loginRes = await request(app).post("/api/v1/auth/login").send({
+      email: testUser.email,
+      password: testUser.password,
+    });
+
+    const freshToken = loginRes.body.data.refreshToken;
+
+    // 2. Fire two refresh requests simultaneously with the exact same token
+    const [resA, resB] = await Promise.all([
+      request(app).post("/api/v1/auth/refresh").send({ refreshToken: freshToken }),
+      request(app).post("/api/v1/auth/refresh").send({ refreshToken: freshToken }),
+    ]);
+
+    const statuses = [resA.status, resB.status].sort();
+    // Exactly one request must succeed (200), and the other must be rejected (401)
+    expect(statuses).toEqual([200, 401]);
+
+    const rejected = resA.status === 401 ? resA : resB;
+    expect(rejected.body.code).toBe("TOKEN_REUSE_DETECTED");
   });
 
   // ===========================================================================
@@ -192,12 +197,10 @@ describe("Milestone 1: Integration & Adversarial Auth Suite", () => {
   describe("POST /api/v1/auth/logout", () => {
     it("should revoke the session and clear the refreshToken cookie", async () => {
       // Log in fresh to get an active token
-      const loginRes = await request(app)
-        .post("/api/v1/auth/login")
-        .send({
-          email: testUser.email,
-          password: testUser.password,
-        });
+      const loginRes = await request(app).post("/api/v1/auth/login").send({
+        email: testUser.email,
+        password: testUser.password,
+      });
 
       const activeToken = loginRes.body.data.refreshToken;
 

@@ -323,22 +323,22 @@ MILESTONE 6 EXECUTION ORDER:
 1. **[x] 0.1 RLS Enforcement via Dedicated Runtime Role:**
    - Audit found `rolbypassrls = true` on the Neon/Postgres superuser connection, meaning RLS was never enforced at the DB level; isolation relied solely on application `WHERE tenant_id = $1`.
    - Fixed (2026-11-29): Provisioned `app_runtime` non-superuser role (`NOBYPASSRLS`) via Migration `007`, separated `MIGRATION_DATABASE_URL` / `DATABASE_URL`, added `SECURITY DEFINER` `resolve_pat_by_hash` + `withTenantTransaction` for PAT `last_used_at`, and verified with `tests/integration/rls-enforcement.test.ts`.
-2. **0.2 Eliminate Webhook Cross-Tenant IDOR/BOLA:**
+2. **[x] 0.2 Eliminate Webhook Cross-Tenant IDOR/BOLA:**
    - Audit found `webhook.repository.ts` (`findById`, `update`, `rotateSecret`, `delete`) only filters `WHERE id = $1` without `tenant_id`.
-   - Fix: Enforce `WHERE id = $1 AND tenant_id = $2` on all webhook repository queries.
-3. **0.3 Mount PAT Scopes on Tasks & Projects:**
+   - Fixed (2026-11-30): Enforced `WHERE id = $1 AND tenant_id = $2` on all webhook repository queries (`findById`, `findAll`, `findSubscribersForEvent`, `update`, `rotateSecret`, `delete`, `listDeliveries`, `recordDeliverySuccess`, `recordDeliveryFailure`). Verified with 6 adversarial integration tests in `tests/integration/pats-webhooks.test.ts`.
+3. **[x] 0.3 Mount PAT Scopes on Tasks & Projects:**
    - Audit found `requireScope` is only mounted on webhook routes; PATs with any scope can mutate tasks and projects.
-   - Fix: Add `requireScope('tasks:read')` and `requireScope('tasks:write')` to `task.routes.ts` and `project.routes.ts`. Align scope names with enterprise roadmap.
-4. **0.4 Global Rate Limiter & X-Forwarded-For Spoofing Defense:**
+   - Fixed (2026-11-30): Added `requireScope('tasks:read')` and `requireScope('tasks:write')` to `task.routes.ts`, and `requireScope('projects:read')` and `requireScope('projects:write')` to `project.routes.ts`. Standardized plural scope naming in `pat.ts` with backward-compatible aliases and write-implies-read normalization. Verified with 2 new adversarial integration tests in `tests/integration/pats-webhooks.test.ts`.
+4. **[x] 0.4 Global Rate Limiter & X-Forwarded-For Spoofing Defense:**
    - Audit found `apiRateLimiter` is unmounted in `app.ts` (only `/auth` is limited), and it trusts raw `X-Forwarded-For` headers.
-   - Fix: Configure Express `trust proxy` safely, mount `apiRateLimiter` across `/api/v1`, and use safe `req.ip`.
-5. **0.5 Concurrency Race Fixes (Tokens, Task Numbers, Unique Keys):**
+   - Fixed (2026-11-30): Configured Express `app.set('trust proxy', 1)`, safe IP extraction via sanitized `req.ip`, and mounted `apiRateLimiter` across `/api/v1` routes with health and metrics exemptions. Verified with IP-spoofing defense and route limit integration tests in `tests/integration/security-audit.test.ts`.
+5. **[x] 0.5 Concurrency Race Fixes (Tokens, Task Numbers, Unique Keys):**
    - Refresh token race: Use atomic conditional `UPDATE sessions SET is_revoked = TRUE WHERE id = $1 AND is_revoked = FALSE RETURNING id;`. If `rowCount === 0`, trigger `revokeFamily` reuse detection.
-   - Task number race: Fix `MAX(number)+1` race condition using an atomic counter or `INSERT ... ON CONFLICT` retry loop.
-   - Catch Postgres unique constraint violation (`23505`) and return clean RFC 9457 `409 Conflict` instead of `500`.
-6. **0.6 Fix Audit Log Immutability Trigger (Unblock GDPR Erasure) & Wire Service:**
+   - Task number race: Serialized task number allocation per project via row locking (`SELECT id FROM projects WHERE id = $1 AND tenant_id = $2 FOR UPDATE;`) within `withTenantTransaction`.
+   - Catch Postgres unique constraint violation (`23505`) in `errorHandler.ts` and return clean RFC 9457 `409 Conflict` (`RESOURCE_CONFLICT`) instead of `500`. Verified with concurrent task numbering, concurrent token refresh, and unique key conflict tests in `tests/integration/tasks.test.ts` and `auth.test.ts`.
+6. **[x] 0.6 Fix Audit Log Immutability Trigger (Unblock GDPR Erasure) & Wire Service:**
    - Audit found `trg_audit_logs_immutable` catches `ON DELETE CASCADE` and `ON DELETE SET NULL`, making deleting tenants or users impossible (breaking Sprint 14 GDPR).
-   - Fix: Update trigger to allow system/cascade deletions. Wire `auditService` into domain events so it is actively used in production.
+   - Fixed (2026-11-30): Applied Migration 008 upgrading `prevent_audit_log_tampering()` to permit GDPR user anonymization (`actor_id = NULL`) and tenant purge (`ON DELETE CASCADE`), while retaining immutable protections against manual modification. Wired `auditService` into task, project, and webhook domain events. Verified with GDPR erasure and tenant cascade tests in `tests/integration/security-audit.test.ts`.
 7. **0.7 Operational Hygiene & Security Best Practices:**
    - Login timing equalization: Run dummy Argon2id hash when email is not found to prevent user enumeration.
    - Remove refresh token from response JSON body (keep strictly in `HttpOnly` cookie).

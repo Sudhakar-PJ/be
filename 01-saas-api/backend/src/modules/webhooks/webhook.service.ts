@@ -16,6 +16,7 @@ import {
   toWebhookSubscriptionWithSecretResponse,
   toWebhookDeliveryResponse,
 } from "./webhook.repository";
+import { auditService } from "../audit/audit.service";
 
 export const WEBHOOK_SECRET_PREFIX = "whsec_";
 
@@ -97,6 +98,18 @@ export class WebhookService {
       },
       "Webhook subscription created successfully",
     );
+    auditService
+      .recordEvent({
+        tenantId,
+        actorId: userId,
+        action: "webhook.created",
+        resourceType: "webhook",
+        resourceId: subscriptionId,
+        payload: { url: input.url, events: input.events },
+      })
+      .catch((err) => {
+        logger.error({ err, subscriptionId }, "Failed to record webhook.created audit log");
+      });
 
     return toWebhookSubscriptionWithSecretResponse(record);
   }
@@ -155,6 +168,19 @@ export class WebhookService {
       "Webhook subscription updated successfully",
     );
 
+    auditService
+      .recordEvent({
+        tenantId,
+        actorId: null,
+        action: "webhook.updated",
+        resourceType: "webhook",
+        resourceId: id,
+        payload: { updates: input },
+      })
+      .catch((err) => {
+        logger.error({ err, subscriptionId: id }, "Failed to record webhook.updated audit log");
+      });
+
     return toWebhookSubscriptionResponse(updated);
   }
 
@@ -188,6 +214,18 @@ export class WebhookService {
     if (!deleted) {
       throw new NotFoundError(`Webhook subscription with ID '${id}' not found`);
     }
+
+    auditService
+      .recordEvent({
+        tenantId,
+        actorId: null,
+        action: "webhook.deleted",
+        resourceType: "webhook",
+        resourceId: id,
+      })
+      .catch((err) => {
+        logger.error({ err, subscriptionId: id }, "Failed to record webhook.deleted audit log");
+      });
 
     logger.info({ subscriptionId: id, tenantId }, "Webhook subscription deleted successfully");
   }

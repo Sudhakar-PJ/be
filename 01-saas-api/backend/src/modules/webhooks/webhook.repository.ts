@@ -166,7 +166,7 @@ export class WebhookRepository {
   }
 
   /**
-   * Retrieves a single subscription by ID within the tenant scope.
+   * Retrieves a single subscription by ID strictly within the tenant scope.
    */
   async findById(
     tenantId: string,
@@ -187,11 +187,11 @@ export class WebhookRepository {
           created_at,
           updated_at
         FROM webhook_subscriptions
-        WHERE id = $1
+        WHERE id = $1 AND tenant_id = $2
         LIMIT 1;
       `;
 
-      const result = await c.query<WebhookSubscriptionRecord>(sql, [id]);
+      const result = await c.query<WebhookSubscriptionRecord>(sql, [id, tenantId]);
       return result.rows[0] ?? null;
     };
 
@@ -216,10 +216,11 @@ export class WebhookRepository {
           created_at,
           updated_at
         FROM webhook_subscriptions
+        WHERE tenant_id = $1
         ORDER BY created_at DESC;
       `;
 
-      const result = await c.query<WebhookSubscriptionRecord>(sql);
+      const result = await c.query<WebhookSubscriptionRecord>(sql, [tenantId]);
       return result.rows;
     };
 
@@ -248,12 +249,13 @@ export class WebhookRepository {
           created_at,
           updated_at
         FROM webhook_subscriptions
-        WHERE is_active = TRUE
-          AND (events @> ARRAY[$1]::text[] OR '*' = ANY(events))
+        WHERE tenant_id = $1
+          AND is_active = TRUE
+          AND (events @> ARRAY[$2]::text[] OR '*' = ANY(events))
         ORDER BY created_at ASC;
       `;
 
-      const result = await c.query<WebhookSubscriptionRecord>(sql, [event]);
+      const result = await c.query<WebhookSubscriptionRecord>(sql, [tenantId, event]);
       return result.rows;
     };
 
@@ -261,7 +263,7 @@ export class WebhookRepository {
   }
 
   /**
-   * Dynamically updates subscription fields (url, events, isActive).
+   * Dynamically updates subscription fields (url, events, isActive) strictly within tenant scope.
    */
   async update(
     tenantId: string,
@@ -271,8 +273,8 @@ export class WebhookRepository {
   ): Promise<WebhookSubscriptionRecord | null> {
     const run = async (c: PoolClient): Promise<WebhookSubscriptionRecord | null> => {
       const setClauses: string[] = ["updated_at = CURRENT_TIMESTAMP"];
-      const values: unknown[] = [id];
-      let paramIndex = 2;
+      const values: unknown[] = [id, tenantId];
+      let paramIndex = 3;
 
       if (updates.url !== undefined) {
         setClauses.push(`url = $${paramIndex++}`);
@@ -297,7 +299,7 @@ export class WebhookRepository {
       const sql = `
         UPDATE webhook_subscriptions
         SET ${setClauses.join(", ")}
-        WHERE id = $1
+        WHERE id = $1 AND tenant_id = $2
         RETURNING
           id,
           tenant_id,
@@ -319,7 +321,7 @@ export class WebhookRepository {
   }
 
   /**
-   * Rotates the HMAC signing secret for a subscription.
+   * Rotates the HMAC signing secret for a subscription strictly within tenant scope.
    */
   async rotateSecret(
     tenantId: string,
@@ -331,9 +333,9 @@ export class WebhookRepository {
       const sql = `
         UPDATE webhook_subscriptions
         SET
-          secret = $2,
+          secret = $3,
           updated_at = CURRENT_TIMESTAMP
-        WHERE id = $1
+        WHERE id = $1 AND tenant_id = $2
         RETURNING
           id,
           tenant_id,
@@ -347,7 +349,7 @@ export class WebhookRepository {
           updated_at;
       `;
 
-      const result = await c.query<WebhookSubscriptionRecord>(sql, [id, newSecret]);
+      const result = await c.query<WebhookSubscriptionRecord>(sql, [id, tenantId, newSecret]);
       return result.rows[0] ?? null;
     };
 
@@ -355,12 +357,12 @@ export class WebhookRepository {
   }
 
   /**
-   * Permanently deletes a webhook subscription.
+   * Permanently deletes a webhook subscription strictly within tenant scope.
    */
   async delete(tenantId: string, id: string, client?: PoolClient): Promise<boolean> {
     const run = async (c: PoolClient): Promise<boolean> => {
-      const sql = `DELETE FROM webhook_subscriptions WHERE id = $1;`;
-      const result = await c.query(sql, [id]);
+      const sql = `DELETE FROM webhook_subscriptions WHERE id = $1 AND tenant_id = $2;`;
+      const result = await c.query(sql, [id, tenantId]);
       return (result.rowCount ?? 0) > 0;
     };
 
@@ -431,7 +433,7 @@ export class WebhookRepository {
   }
 
   /**
-   * Lists the most recent delivery logs for a specific subscription.
+   * Lists the most recent delivery logs for a specific subscription strictly within tenant scope.
    */
   async listDeliveries(
     tenantId: string,
@@ -455,20 +457,20 @@ export class WebhookRepository {
           attempt_number,
           delivered_at
         FROM webhook_deliveries
-        WHERE subscription_id = $1
+        WHERE subscription_id = $1 AND tenant_id = $2
         ORDER BY delivered_at DESC
-        LIMIT $2;
+        LIMIT $3;
       `;
 
-      const result = await c.query<WebhookDeliveryRecord>(sql, [subscriptionId, limit]);
+      const result = await c.query<WebhookDeliveryRecord>(sql, [subscriptionId, tenantId, limit]);
       return result.rows;
     };
 
     return client ? run(client) : withTenantTransaction(tenantId, run);
   }
+
   /**
-   * Resets consecutive_failures to 0 after a successful delivery.
-   * Uses `AND consecutive_failures > 0` to avoid unnecessary row writes on healthy endpoints.
+   * Resets consecutive_failures to 0 after a successful delivery strictly within tenant scope.
    */
   async recordDeliverySuccess(
     tenantId: string,
@@ -477,20 +479,21 @@ export class WebhookRepository {
   ): Promise<void> {
     const run = async (c: PoolClient): Promise<void> => {
       const sql = `
-      UPDATE webhook_subscriptions
-      SET
-       consecutive_failures = 0,
-       updated_at = CURRENT_TIMESTAMP
-      WHERE id = $1
-       AND consecutive_failures > 0;
+        UPDATE webhook_subscriptions
+        SET
+          consecutive_failures = 0,
+          updated_at = CURRENT_TIMESTAMP
+        WHERE id = $1 AND tenant_id = $2
+          AND consecutive_failures > 0;
       `;
-      await c.query(sql, [subscriptionId]);
+      await c.query(sql, [subscriptionId, tenantId]);
     };
     return client ? run(client) : withTenantTransaction(tenantId, run);
   }
+
   /**
    * Atomically increments consecutive_failures and trips the circuit breaker
-   * (sets is_active = FALSE) if the failure threshold is reached.
+   * strictly within tenant scope.
    */
   async recordDeliveryFailure(
     tenantId: string,
@@ -504,11 +507,11 @@ export class WebhookRepository {
         SET
           consecutive_failures = consecutive_failures + 1,
           is_active = CASE
-            WHEN consecutive_failures + 1 >= $2 THEN FALSE
+            WHEN consecutive_failures + 1 >= $3 THEN FALSE
             ELSE is_active
           END,
           updated_at = CURRENT_TIMESTAMP
-        WHERE id = $1
+        WHERE id = $1 AND tenant_id = $2
         RETURNING
           id,
           tenant_id,
@@ -523,6 +526,7 @@ export class WebhookRepository {
       `;
       const result = await c.query<WebhookSubscriptionRecord>(sql, [
         subscriptionId,
+        tenantId,
         maxFailuresThreshold,
       ]);
       return result.rows[0] ?? null;
