@@ -67,12 +67,12 @@
 - [x] **0.6 Fix Audit Log Immutability Trigger (Unblock GDPR Erasure) & Wire Service:**
   - Audit revealed `trg_audit_logs_immutable` catches `ON DELETE CASCADE` and `ON DELETE SET NULL`, making deleting tenants or users impossible (breaking Sprint 14 GDPR).
   - Fix: Applied Migration 008 updating `prevent_audit_log_tampering()` to permit GDPR user anonymization (`actor_id = NULL` via `ON DELETE SET NULL`) and tenant purge (`ON DELETE CASCADE`), while strictly blocking manual modifications. Wired `auditService.recordEvent` into tasks, projects, and webhook lifecycle events. Verified with GDPR deletion and cascade tests in `tests/integration/security-audit.test.ts`.
-- [ ] **0.7 Operational Hygiene & Security Best Practices:**
-  - Login timing equalization: Run dummy Argon2id hash when user email is not found to prevent user enumeration.
-  - Remove refresh token from response JSON body (keep strictly in `HttpOnly` cookie).
-  - Validate `assigneeId` belongs to `tenant_members` before assigning tasks.
-  - Close webhook queue in worker graceful shutdown (`closeAllQueues`).
-  - Remove leftover debug route `/api/v1/test-error`.
+- [x] **0.7 Operational Hygiene & Security Best Practices:**
+  - Login timing equalization: Implemented dummy Argon2id verification when email is not found to prevent user enumeration.
+  - Removed refresh token from response JSON bodies across signup, login, and refresh (strictly in `HttpOnly` cookie).
+  - Validated `assigneeId` belongs to `tenant_members` in `createTask` and `updateTask`.
+  - Closed `webhooksQueue` in `closeAllQueues`.
+  - Removed leftover debug route `/api/v1/test-error`.
 
 > [!WARNING]
 > **Coupled with 0.1:** `src/middleware/authenticate.ts` looks up `personal_access_tokens` (FORCE RLS) with **no tenant context**. It only works today because the role bypasses RLS. The moment 0.1 lands, every PAT login fails. Fix the PAT lookup in the same change (e.g. a `SECURITY DEFINER` function that resolves `token_hash → (pat_id, tenant_id, user_id, scopes)`, or a non-RLS lookup table), and add a test for it.

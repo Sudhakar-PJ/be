@@ -2,9 +2,9 @@
 
 > **Purpose:** Central living reference and handoff document. Any developer or AI assistant working in this workspace must read this document first before giving any guidance or suggestions.  
 > **Learner:** PJ Sudhakar  
-> **Status:** Project #1 (Multi-Tenant SaaS API) — Core Infrastructure Complete (57/57 Tests, Full LGTM Stack).  
-> **CURRENT ACTIVE PREREQUISITE:** **Milestone 5.6 (Pre-Sprint Security, Concurrency & RLS Audit Remediation)** detailed below and in Phase 0 of [SAAS-ENTERPRISE-ROADMAP.md](SAAS-ENTERPRISE-ROADMAP.md). Must be 100% completed before Sprint 1 begins.  
-> **Last Updated:** 2026-11-29
+> **Status:** Project #1 (Multi-Tenant SaaS API) — Milestone 5.6 Hardening Complete (0.1–0.7 100% Remediated & Verified).  
+> **CURRENT ACTIVE PREREQUISITE:** **Milestone 5.7 & 5.8 (Second Audit Remediation & Hardening, Items 0.8–0.24)** detailed below and in Phase 0 of [SAAS-ENTERPRISE-ROADMAP.md](SAAS-ENTERPRISE-ROADMAP.md). Must be completed before Sprint 1 begins.  
+> **Last Updated:** 2026-11-30
 
 > [!IMPORTANT]
 > **DOCUMENT HIERARCHY & INGESTION DIRECTIVE FOR AI ASSISTANTS:**
@@ -339,12 +339,8 @@ MILESTONE 6 EXECUTION ORDER:
 6. **[x] 0.6 Fix Audit Log Immutability Trigger (Unblock GDPR Erasure) & Wire Service:**
    - Audit found `trg_audit_logs_immutable` catches `ON DELETE CASCADE` and `ON DELETE SET NULL`, making deleting tenants or users impossible (breaking Sprint 14 GDPR).
    - Fixed (2026-11-30): Applied Migration 008 upgrading `prevent_audit_log_tampering()` to permit GDPR user anonymization (`actor_id = NULL`) and tenant purge (`ON DELETE CASCADE`), while retaining immutable protections against manual modification. Wired `auditService` into task, project, and webhook domain events. Verified with GDPR erasure and tenant cascade tests in `tests/integration/security-audit.test.ts`.
-7. **0.7 Operational Hygiene & Security Best Practices:**
-   - Login timing equalization: Run dummy Argon2id hash when email is not found to prevent user enumeration.
-   - Remove refresh token from response JSON body (keep strictly in `HttpOnly` cookie).
-   - Validate `assigneeId` belongs to `tenant_members` before assigning tasks.
-   - Close webhook queue in worker graceful shutdown (`closeAllQueues`).
-   - Remove leftover debug route `/api/v1/test-error`.
+7. **[x] 0.7 Operational Hygiene & Security Best Practices:**
+   - Fixed (2026-11-30): Login timing equalization via dummy Argon2id verification when email is not found to prevent user enumeration. Removed refresh token from response JSON bodies across signup, login, and refresh (strictly in `HttpOnly` cookie). Validated `assigneeId` belongs to `tenant_members` in `createTask` and `updateTask`. Closed `webhooksQueue` in `closeAllQueues`. Removed leftover debug route `/api/v1/test-error`.
 
 ### Milestones 5.7 & 5.8: Second Audit (2026-11-25), also before Sprint 1
 
