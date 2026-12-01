@@ -18,7 +18,9 @@ import {
 } from "./auth.schemas";
 import { sessionRepository } from "./session.repository";
 import { userRepository, type UserRecord } from "./user.repository";
-import { enqueueWelcomeEmail } from "../../jobs/queues";
+import { withTransaction } from "../../config/database";
+import { outboxRepository } from "../outbox/outbox.repository";
+import { outboxRelayService } from "../../services/outbox-relay.service";
 import { getCorrelationId } from "../../lib/context";
 import { redis } from "../../config/redis";
 import {
@@ -68,48 +70,64 @@ export class AuthService {
       throw new ConflictError("A user with this email already exists", "EMAIL_ALREADY_EXISTS");
     }
 
-    // 2. Hash password with memory-hard Argon2id
+    // 2. Hash password with memory-hard Argon2id (outside DB transaction to avoid holding connections)
     const passwordHash = await hashPassword(input.password);
 
-    // 3. Create user in PostgreSQL with UUID v7
     const userId = uuidv7();
-    const user = await userRepository.create({
-      id: userId,
-      email: input.email,
-      password_hash: passwordHash,
-      full_name: input.fullName,
-    });
-
-    // 4. Create root session & token family
     const sessionId = uuidv7();
     const familyId = uuidv7();
     const { rawToken, tokenHash } = generateOpaqueToken();
     const expiresAt = new Date(Date.now() + env.JWT_REFRESH_EXPIRES_IN_DAYS * 24 * 60 * 60 * 1000);
+    const correlationId = getCorrelationId() ?? userId;
+    const enqueuedAt = new Date().toISOString();
 
-    await sessionRepository.create({
-      id: sessionId,
-      userId: user.id,
-      tokenHash,
-      familyId,
-      expiresAt,
-      userAgent: meta.userAgent ?? null,
-      ipAddress: meta.ipAddress ?? null,
+    // 3. Atomically create user + root session + welcome email outbox event
+    const user = await withTransaction(async (client) => {
+      const createdUser = await userRepository.create(
+        {
+          id: userId,
+          email: input.email,
+          password_hash: passwordHash,
+          full_name: input.fullName,
+        },
+        client,
+      );
+
+      await sessionRepository.create(
+        {
+          id: sessionId,
+          userId: createdUser.id,
+          tokenHash,
+          familyId,
+          expiresAt,
+          userAgent: meta.userAgent ?? null,
+          ipAddress: meta.ipAddress ?? null,
+        },
+        client,
+      );
+
+      await outboxRepository.insert(
+        {
+          tenantId: null,
+          eventType: "job.welcome_email",
+          payload: {
+            correlationId,
+            actorId: createdUser.id,
+            enqueuedAt,
+            userId: createdUser.id,
+            email: createdUser.email,
+            name: createdUser.full_name,
+          },
+        },
+        client,
+      );
+
+      return createdUser;
     });
 
-    try {
-      await enqueueWelcomeEmail({
-        correlationId: getCorrelationId() ?? userId,
-        actorId: user.id,
-        enqueuedAt: new Date().toISOString(),
-        userId: user.id,
-        email: user.email,
-        name: user.full_name,
-      });
-    } catch (err) {
-      logger.error({ err, userId: user.id }, "Failed to enqueue email:welcome background job");
-    }
+    outboxRelayService.kick();
 
-    // 5. Mint stateless RS256 Access Token
+    // 4. Mint stateless RS256 Access Token
     const accessToken = signAccessToken({
       sub: user.id,
       email: user.email,

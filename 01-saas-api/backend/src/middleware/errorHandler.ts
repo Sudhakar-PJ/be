@@ -5,6 +5,73 @@ import { logger } from "../config/logger";
 import { getCorrelationId } from "../lib/context";
 import { env } from "../config/env";
 
+interface PgErrorMapping {
+  status: number;
+  title: string;
+  code: string;
+  detail: string;
+  retryAfterSeconds?: number;
+}
+
+const PG_ERROR_MAP = new Map<string, PgErrorMapping>([
+  [
+    "22P02",
+    {
+      status: 400,
+      title: "Bad Request",
+      code: "INVALID_INPUT_SYNTAX",
+      detail: "One or more input parameters have an invalid format",
+    },
+  ],
+  [
+    "23503",
+    {
+      status: 400,
+      title: "Bad Request",
+      code: "INVALID_REFERENCE",
+      detail: "The referenced resource does not exist or is not accessible in this workspace",
+    },
+  ],
+  [
+    "23505",
+    {
+      status: 409,
+      title: "Conflict",
+      code: "RESOURCE_CONFLICT",
+      detail: "A resource with this unique identifier already exists",
+    },
+  ],
+  [
+    "23514",
+    {
+      status: 422,
+      title: "Unprocessable Entity",
+      code: "CONSTRAINT_VIOLATION",
+      detail: "The request violates a domain constraint",
+    },
+  ],
+  [
+    "40001",
+    {
+      status: 409,
+      title: "Conflict",
+      code: "TRANSACTION_CONFLICT",
+      detail: "The request conflicted with a concurrent transaction. Please retry.",
+      retryAfterSeconds: 1,
+    },
+  ],
+  [
+    "40P01",
+    {
+      status: 409,
+      title: "Conflict",
+      code: "DEADLOCK_DETECTED",
+      detail: "The request could not complete due to concurrent lock contention. Please retry.",
+      retryAfterSeconds: 1,
+    },
+  ],
+]);
+
 export function errorHandler(err: Error, req: Request, res: Response, _next: NextFunction): void {
   const correlationId = getCorrelationId() || "unknown";
 
@@ -47,19 +114,25 @@ export function errorHandler(err: Error, req: Request, res: Response, _next: Nex
     return;
   }
 
-  // 3. PostgreSQL Unique Constraint Violations (23505) -> RFC 9457 409 Conflict
-  const pgErr = err as { code?: string; detail?: string; constraint?: string };
-  if (pgErr.code === "23505") {
+  // 3. Known PostgreSQL SQLSTATE Errors -> Safe RFC 9457 Responses
+  const pgErr = err as { code?: unknown; constraint?: string };
+  const pgMapping = typeof pgErr.code === "string" ? PG_ERROR_MAP.get(pgErr.code) : undefined;
+  if (pgMapping) {
     logger.warn(
-      { err: pgErr.detail, constraint: pgErr.constraint, correlationId },
-      "Database unique constraint conflict",
+      { pgCode: pgErr.code, constraint: pgErr.constraint, correlationId },
+      "Database constraint or concurrency error mapped to RFC 9457 response",
     );
+
+    if (pgMapping.retryAfterSeconds !== undefined) {
+      res.setHeader("Retry-After", String(pgMapping.retryAfterSeconds));
+    }
+
     sendProblemDetails(res, {
-      title: "Conflict",
-      status: 409,
-      detail: pgErr.detail || "A resource with this unique identifier already exists",
+      title: pgMapping.title,
+      status: pgMapping.status,
+      detail: pgMapping.detail,
       instance: req.originalUrl,
-      code: "RESOURCE_CONFLICT",
+      code: pgMapping.code,
       correlationId,
     });
     return;

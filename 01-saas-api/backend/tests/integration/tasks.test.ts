@@ -183,6 +183,67 @@ describe(
         expect(res.status).toBe(400);
         expect(res.body.code).toBe("INVALID_PAGINATION_CURSOR");
       });
+      it("should paginate all 50 same-timestamp rows with limit=7 without skipping same-millisecond rows", async () => {
+        const bulkProjectId = uuidv7();
+
+        await withTenantTransaction(tenantId, async (client) => {
+          const creatorRes = await client.query<{ created_by: string }>(
+            `SELECT created_by FROM projects WHERE id = $1`,
+            [projectId],
+          );
+          const creatorId = creatorRes.rows[0]!.created_by;
+
+          await client.query(
+            `INSERT INTO projects (id, tenant_id, name, key, created_by)
+             VALUES ($1, $2, 'Bulk Precision Proj', 'BULK', $3)`,
+            [bulkProjectId, tenantId, creatorId],
+          );
+
+          // Single SQL statement -> every row gets the EXACT same microsecond created_at
+          const ids = Array.from({ length: 50 }, () => uuidv7());
+          await client.query(
+            `INSERT INTO tasks (id, tenant_id, project_id, number, title, created_by)
+             SELECT
+               unnest($1::uuid[]),
+               $2,
+               $3,
+               generate_series(1, 50),
+               'Bulk Task ' || generate_series(1, 50),
+               $4`,
+            [ids, tenantId, bulkProjectId, creatorId],
+          );
+        });
+
+        const seenIds: string[] = [];
+        let cursor: string | null = null;
+        let pageCount = 0;
+
+        do {
+          const queryUrl: string = cursor
+            ? `/api/v1/tasks?projectId=${bulkProjectId}&limit=7&cursor=${cursor}`
+            : `/api/v1/tasks?projectId=${bulkProjectId}&limit=7`;
+
+          const pageRes = await request(app)
+            .get(queryUrl)
+            .set("Authorization", `Bearer ${viewerToken}`)
+            .set("X-Tenant-ID", tenantId);
+
+          expect(pageRes.status).toBe(200);
+          for (const item of pageRes.body.data.items as Array<{ id: string }>) {
+            seenIds.push(item.id);
+          }
+
+          cursor = pageRes.body.data.pageInfo.hasNextPage
+            ? (pageRes.body.data.pageInfo.endCursor as string)
+            : null;
+          pageCount++;
+        } while (cursor);
+
+        // 50 items / 7 per page = 8 pages (7*7 + 1)
+        expect(pageCount).toBe(8);
+        expect(seenIds).toHaveLength(50);
+        expect(new Set(seenIds).size).toBe(50);
+      });
     });
 
     // ===========================================================================
@@ -287,54 +348,337 @@ describe(
         expect(res.body.data.task.title).toBe("Idempotent Task Creation Test");
       });
 
-      // ===========================================================================
-      // 6. Concurrency & Unique Key Integrity (Milestone 5.6 - Phase 0.5)
-      // ===========================================================================
-      describe("Concurrency Race & Unique Constraint Hardening", () => {
-        it("should handle concurrent task creation without number collisions", async () => {
-          // Fire 5 concurrent task creation requests simultaneously on the same project
-          const concurrentRequests = Array.from({ length: 5 }, (_, i) =>
-            request(app)
-              .post("/api/v1/tasks")
-              .set("Authorization", `Bearer ${memberToken}`)
-              .set("X-Tenant-ID", tenantId)
-              .send({
-                projectId,
-                title: `Concurrent Task ${i + 1}`,
-                priority: "MEDIUM",
-              }),
-          );
+      it("should replay cached response even when JSON keys are serialized in a different order", async () => {
+        const res = await request(app)
+          .post("/api/v1/tasks")
+          .set("Authorization", `Bearer ${memberToken}`)
+          .set("X-Tenant-ID", tenantId)
+          .set("Idempotency-Key", idempotencyKey)
+          .send({
+            priority: "LOW",
+            title: "Idempotent Task Creation Test",
+            projectId,
+          });
 
-          const responses = await Promise.all(concurrentRequests);
+        expect(res.status).toBe(201);
+        expect(res.headers["x-cache-lookup"]).toBe("HIT-IDEMPOTENT");
+      });
 
-          // All 5 must succeed (201 Created)
-          for (const res of responses) {
-            expect(res.status).toBe(201);
-          }
+      it("should return 422 Unprocessable Entity when reusing an Idempotency-Key with a different payload", async () => {
+        const res = await request(app)
+          .post("/api/v1/tasks")
+          .set("Authorization", `Bearer ${memberToken}`)
+          .set("X-Tenant-ID", tenantId)
+          .set("Idempotency-Key", idempotencyKey)
+          .send({
+            projectId,
+            title: "Completely Different Task Title",
+            priority: "URGENT",
+          });
 
-          const taskNumbers = responses.map((r) => r.body.data.task.number as number);
-          // All 5 numbers must be completely unique without collision gaps
-          expect(new Set(taskNumbers).size).toBe(5);
-        });
+        expect(res.status).toBe(422);
+        expect(res.body.code).toBe("IDEMPOTENCY_KEY_PAYLOAD_MISMATCH");
+      });
 
-        it("should return RFC 9457 409 Conflict instead of 500 when PostgreSQL unique constraint (23505) is violated", async () => {
-          // Project with key 'TASK' already exists in this tenant (created in beforeAll).
-          // Attempting to create another project with the same key violates UNIQUE(tenant_id, key).
-          const conflictRes = await request(app)
-            .post("/api/v1/projects")
+      it("should scope Idempotency-Key per user so another tenant member does not hit the first user's cache", async () => {
+        const secondUserRes = await request(app)
+          .post("/api/v1/auth/signup")
+          .send({
+            email: `idemp_member2_${Date.now()}@example.com`,
+            password: "StrongPassword123!",
+            fullName: "Second Member",
+          });
+
+        const secondMemberToken = secondUserRes.body.data.accessToken as string;
+        const secondMemberId = secondUserRes.body.data.user.id as string;
+
+        await pool.query(
+          `INSERT INTO tenant_members (tenant_id, user_id, role) VALUES ($1, $2, 'MEMBER')`,
+          [tenantId, secondMemberId],
+        );
+
+        const res = await request(app)
+          .post("/api/v1/tasks")
+          .set("Authorization", `Bearer ${secondMemberToken}`)
+          .set("X-Tenant-ID", tenantId)
+          .set("Idempotency-Key", idempotencyKey)
+          .send({
+            projectId,
+            title: "Idempotent Task Creation Test",
+            priority: "LOW",
+          });
+
+        expect(res.status).toBe(201);
+        expect(res.headers["x-cache-lookup"]).toBeUndefined();
+      });
+    });
+
+    // ===========================================================================
+    // 6. Concurrency, Unique Key & Assignee Integrity (Milestone 5.6 - Phase 0.5 & 0.7)
+    // ===========================================================================
+    describe("Concurrency Race & Unique Constraint Hardening", () => {
+      it("should handle concurrent task creation without number collisions", async () => {
+        // Fire 5 concurrent task creation requests simultaneously on the same project
+        const concurrentRequests = Array.from({ length: 5 }, (_, i) =>
+          request(app)
+            .post("/api/v1/tasks")
             .set("Authorization", `Bearer ${memberToken}`)
             .set("X-Tenant-ID", tenantId)
             .send({
-              name: "Duplicate Project Key",
-              key: "TASK",
-            });
+              projectId,
+              title: `Concurrent Task ${i + 1}`,
+              priority: "MEDIUM",
+            }),
+        );
 
-          expect(conflictRes.status).toBe(409);
-          expect(["PROJECT_KEY_ALREADY_EXISTS", "RESOURCE_CONFLICT"]).toContain(
-            conflictRes.body.code,
-          );
-          expect(conflictRes.body.title).toBe("Conflict");
-        });
+        const responses = await Promise.all(concurrentRequests);
+
+        // All 5 must succeed (201 Created)
+        for (const res of responses) {
+          expect(res.status).toBe(201);
+        }
+
+        const taskNumbers = responses.map((r) => r.body.data.task.number as number);
+        // All 5 numbers must be completely unique without collision gaps
+        expect(new Set(taskNumbers).size).toBe(5);
+      });
+
+      it("should return RFC 9457 409 Conflict instead of 500 when PostgreSQL unique constraint (23505) is violated", async () => {
+        // Project with key 'TASK' already exists in this tenant (created in beforeAll).
+        // Attempting to create another project with the same key violates UNIQUE(tenant_id, key).
+        const conflictRes = await request(app)
+          .post("/api/v1/projects")
+          .set("Authorization", `Bearer ${memberToken}`)
+          .set("X-Tenant-ID", tenantId)
+          .send({
+            name: "Duplicate Project Key",
+            key: "TASK",
+          });
+
+        expect(conflictRes.status).toBe(409);
+        expect(["PROJECT_KEY_ALREADY_EXISTS", "RESOURCE_CONFLICT"]).toContain(
+          conflictRes.body.code,
+        );
+        expect(conflictRes.body.title).toBe("Conflict");
+      });
+
+      it("should reject assigning a task to a non-member on create and update (400 INVALID_ASSIGNEE)", async () => {
+        const foreignUserId = uuidv7();
+
+        const createRes = await request(app)
+          .post("/api/v1/tasks")
+          .set("Authorization", `Bearer ${memberToken}`)
+          .set("X-Tenant-ID", tenantId)
+          .send({
+            projectId,
+            title: "Foreign Assignee Create Attempt",
+            assigneeId: foreignUserId,
+          });
+
+        expect(createRes.status).toBe(400);
+        expect(createRes.body.code).toBe("INVALID_ASSIGNEE");
+
+        const updateRes = await request(app)
+          .patch(`/api/v1/tasks/${createdTaskId}`)
+          .set("Authorization", `Bearer ${memberToken}`)
+          .set("X-Tenant-ID", tenantId)
+          .send({
+            version: 2,
+            assigneeId: foreignUserId,
+          });
+
+        expect(updateRes.status).toBe(400);
+        expect(updateRes.body.code).toBe("INVALID_ASSIGNEE");
+      });
+    });
+    // ===========================================================================
+    // 7. Task Update & Delete Event Correctness (Phase 0.16)
+    // ===========================================================================
+    describe("Task Update Event Correctness (Phase 0.16)", () => {
+      async function waitForAuditActions(
+        resourceId: string,
+        action: string,
+        expectedCount: number,
+      ): Promise<Array<{ actor_id: string | null }>> {
+        for (let attempt = 0; attempt < 40; attempt++) {
+          const rows = await withTenantTransaction(tenantId, async (client) => {
+            const res = await client.query<{ actor_id: string | null }>(
+              `SELECT actor_id
+               FROM audit_logs
+               WHERE tenant_id = $1 AND resource_type = 'task' AND resource_id = $2 AND action = $3
+               ORDER BY created_at ASC`,
+              [tenantId, resourceId, action],
+            );
+            return res.rows;
+          });
+
+          if (rows.length >= expectedCount) {
+            return rows;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+
+        throw new Error(`Timed out waiting for ${expectedCount} '${action}' audit log rows`);
+      }
+
+      it("should emit job.task_assigned only when assignee changes and attribute the real actor across outbox and audit logs", async () => {
+        // Create two additional workspace members: Editor (actor) and Assignee
+        const suffix = Date.now();
+        const [editorSignup, assigneeSignup] = await Promise.all([
+          request(app)
+            .post("/api/v1/auth/signup")
+            .send({
+              email: `task_editor_${suffix}@example.com`,
+              password: "StrongPassword123!",
+              fullName: "Task Editor",
+            }),
+          request(app)
+            .post("/api/v1/auth/signup")
+            .send({
+              email: `task_assignee_${suffix}@example.com`,
+              password: "StrongPassword123!",
+              fullName: "Task Assignee",
+            }),
+        ]);
+
+        const editorToken = editorSignup.body.data.accessToken as string;
+        const editorId = editorSignup.body.data.user.id as string;
+        const assigneeId = assigneeSignup.body.data.user.id as string;
+
+        await pool.query(
+          `INSERT INTO tenant_members (tenant_id, user_id, role) VALUES ($1, $2, 'ADMIN'), ($1, $3, 'MEMBER')`,
+          [tenantId, editorId, assigneeId],
+        );
+
+        // 1. Original creator (memberToken) creates an unassigned task
+        const createRes = await request(app)
+          .post("/api/v1/tasks")
+          .set("Authorization", `Bearer ${memberToken}`)
+          .set("X-Tenant-ID", tenantId)
+          .send({
+            projectId,
+            title: "Event Correctness Task",
+            priority: "MEDIUM",
+          });
+
+        expect(createRes.status).toBe(201);
+        const taskId = createRes.body.data.task.id as string;
+        const creatorId = createRes.body.data.task.createdBy as string;
+        expect(creatorId).not.toBe(editorId);
+
+        // 2. Editor assigns the task (null -> assigneeId): MUST fire job.task_assigned with editorId
+        const assignRes = await request(app)
+          .patch(`/api/v1/tasks/${taskId}`)
+          .set("Authorization", `Bearer ${editorToken}`)
+          .set("X-Tenant-ID", tenantId)
+          .send({
+            version: 1,
+            assigneeId,
+          });
+
+        expect(assignRes.status).toBe(200);
+        expect(assignRes.body.data.task.version).toBe(2);
+
+        // 3. Editor updates title while re-sending the SAME assigneeId: must NOT emit a duplicate email
+        const sameAssigneePatchRes = await request(app)
+          .patch(`/api/v1/tasks/${taskId}`)
+          .set("Authorization", `Bearer ${editorToken}`)
+          .set("X-Tenant-ID", tenantId)
+          .send({
+            version: 2,
+            title: "Event Correctness Task Renamed",
+            assigneeId,
+          });
+
+        expect(sameAssigneePatchRes.status).toBe(200);
+        expect(sameAssigneePatchRes.body.data.task.version).toBe(3);
+
+        const assignEventsAfterNoOp = await pool.query<{ payload: Record<string, unknown> }>(
+          `SELECT payload
+           FROM outbox_events
+           WHERE tenant_id = $1
+             AND event_type = 'job.task_assigned'
+             AND payload->>'taskId' = $2
+           ORDER BY created_at ASC`,
+          [tenantId, taskId],
+        );
+
+        expect(assignEventsAfterNoOp.rows).toHaveLength(1);
+        expect(assignEventsAfterNoOp.rows[0]?.payload.actorId).toBe(editorId);
+        expect(assignEventsAfterNoOp.rows[0]?.payload.actorId).not.toBe(creatorId);
+        expect(assignEventsAfterNoOp.rows[0]?.payload.assignerName).toBe("Task Editor");
+        expect(assignEventsAfterNoOp.rows[0]?.payload.assigneeId).toBe(assigneeId);
+
+        const updateWebhooks = await pool.query<{ payload: Record<string, unknown> }>(
+          `SELECT payload
+           FROM outbox_events
+           WHERE tenant_id = $1
+             AND event_type = 'webhook.fanout'
+             AND payload->>'event' = 'task.updated'
+             AND payload->'data'->>'id' = $2
+           ORDER BY created_at ASC`,
+          [tenantId, taskId],
+        );
+
+        expect(updateWebhooks.rows).toHaveLength(2);
+        for (const row of updateWebhooks.rows) {
+          expect(row.payload.actorId).toBe(editorId);
+        }
+
+        const updateAudits = await waitForAuditActions(taskId, "task.updated", 2);
+        for (const row of updateAudits) {
+          expect(row.actor_id).toBe(editorId);
+        }
+
+        // 4. Editor reassigns task to creatorId (assigneeId -> creatorId): MUST emit a 2nd assignment event
+        const reassignRes = await request(app)
+          .patch(`/api/v1/tasks/${taskId}`)
+          .set("Authorization", `Bearer ${editorToken}`)
+          .set("X-Tenant-ID", tenantId)
+          .send({
+            version: 3,
+            assigneeId: creatorId,
+          });
+
+        expect(reassignRes.status).toBe(200);
+
+        const assignEventsAfterReassign = await pool.query<{ payload: Record<string, unknown> }>(
+          `SELECT payload
+           FROM outbox_events
+           WHERE tenant_id = $1
+             AND event_type = 'job.task_assigned'
+             AND payload->>'taskId' = $2
+           ORDER BY created_at ASC`,
+          [tenantId, taskId],
+        );
+
+        expect(assignEventsAfterReassign.rows).toHaveLength(2);
+        expect(assignEventsAfterReassign.rows[1]?.payload.assigneeId).toBe(creatorId);
+        expect(assignEventsAfterReassign.rows[1]?.payload.actorId).toBe(editorId);
+
+        // 5. Editor deletes task: task.deleted webhook + audit log must carry editorId
+        const deleteRes = await request(app)
+          .delete(`/api/v1/tasks/${taskId}`)
+          .set("Authorization", `Bearer ${editorToken}`)
+          .set("X-Tenant-ID", tenantId);
+
+        expect(deleteRes.status).toBe(204);
+
+        const deleteWebhooks = await pool.query<{ payload: Record<string, unknown> }>(
+          `SELECT payload
+           FROM outbox_events
+           WHERE tenant_id = $1
+             AND event_type = 'webhook.fanout'
+             AND payload->>'event' = 'task.deleted'
+             AND payload->'data'->>'id' = $2`,
+          [tenantId, taskId],
+        );
+
+        expect(deleteWebhooks.rows).toHaveLength(1);
+        expect(deleteWebhooks.rows[0]?.payload.actorId).toBe(editorId);
+
+        const deleteAudits = await waitForAuditActions(taskId, "task.deleted", 1);
+        expect(deleteAudits[0]?.actor_id).toBe(editorId);
       });
     });
   },

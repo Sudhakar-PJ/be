@@ -14,6 +14,7 @@ import {
   WebhookDeliveryPayload,
   WebhookDeliveryPayloadSchema,
 } from "./contracts";
+import { outboxRelayService } from "../services/outbox-relay.service";
 import { bullmqJobDurationSeconds } from "../metrics/queue.metrics";
 
 /**
@@ -182,12 +183,17 @@ for (const [name, worker] of [
  * Standalone Worker Process Runner & Graceful Shutdown
  */
 export async function startWorker(): Promise<void> {
-  logger.info("🚀 Background Worker processes initialized (notifications + webhooks)...");
+  logger.info("🚀 Background Worker processes initialized (notifications + webhooks + outbox)...");
+  outboxRelayService.startPolling(1000);
 
   const shutdown = async (signal: string) => {
     logger.info({ signal }, "Shutting down workers gracefully...");
     try {
-      await Promise.all([notificationWorker.close(), webhookWorker.close()]);
+      await Promise.all([
+        outboxRelayService.stopPolling(),
+        notificationWorker.close(),
+        webhookWorker.close(),
+      ]);
       logger.info("All workers closed cleanly");
       process.exit(0);
     } catch (err) {

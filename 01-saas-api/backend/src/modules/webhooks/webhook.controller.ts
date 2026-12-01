@@ -1,4 +1,5 @@
 import { type Request, type Response } from "express";
+import { type PaginationQuery } from "../../lib/pagination";
 import {
   type CreateWebhookSubscriptionInput,
   type UpdateWebhookSubscriptionInput,
@@ -27,16 +28,20 @@ export class WebhookController {
 
   /**
    * GET /api/v1/webhooks
-   * Lists all webhook subscriptions for the tenant (omitting secrets).
+   * Lists webhook subscriptions for the tenant using bounded keyset pagination (omitting secrets).
    */
   async listSubscriptions(req: Request, res: Response): Promise<void> {
     const tenantId = req.tenant!.id;
+    const { cursor, limit } = req.query as unknown as PaginationQuery;
 
-    const subscriptions = await this.service.listSubscriptions(tenantId);
+    const result = await this.service.listSubscriptions(tenantId, { cursor, limit });
 
     res.status(200).json({
       status: "success",
-      data: { subscriptions },
+      data: {
+        subscriptions: result.items,
+        pageInfo: result.pageInfo,
+      },
     });
   }
 
@@ -104,18 +109,21 @@ export class WebhookController {
 
   /**
    * GET /api/v1/webhooks/:id/deliveries
-   * Lists recent delivery audit logs for a subscription.
+   * Lists delivery audit logs for a subscription using bounded keyset pagination.
    */
   async listDeliveries(req: Request, res: Response): Promise<void> {
     const tenantId = req.tenant!.id;
     const id = req.params.id as string;
-    const limit = req.query.limit ? parseInt(req.query.limit as string, 10) : 20;
+    const { cursor, limit } = req.query as unknown as PaginationQuery;
 
-    const deliveries = await this.service.listDeliveries(tenantId, id, limit);
+    const result = await this.service.listDeliveries(tenantId, id, { cursor, limit });
 
     res.status(200).json({
       status: "success",
-      data: { deliveries },
+      data: {
+        deliveries: result.items,
+        pageInfo: result.pageInfo,
+      },
     });
   }
 }

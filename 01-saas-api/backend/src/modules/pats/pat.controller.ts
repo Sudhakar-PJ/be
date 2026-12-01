@@ -1,6 +1,7 @@
 import { type Request, type Response } from "express";
 import { type CreatePatInput } from "./pat.schema";
 import { patService, PatService } from "./pat.service";
+import { type PaginationQuery } from "../../lib/pagination";
 
 export class PatController {
   constructor(private readonly service: PatService = patService) {}
@@ -30,12 +31,16 @@ export class PatController {
     const tenantId = req.tenant!.id;
     const userId = req.user!.id;
     const userRole = req.tenant!.role;
+    const { cursor, limit } = req.query as unknown as PaginationQuery;
 
-    const pats = await this.service.listPats(tenantId, userId, userRole);
+    const result = await this.service.listPats(tenantId, userId, userRole, { cursor, limit });
 
     res.status(200).json({
       status: "success",
-      data: { pats },
+      data: {
+        pats: result.items,
+        pageInfo: result.pageInfo,
+      },
     });
   }
 

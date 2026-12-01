@@ -1,8 +1,9 @@
 import request from "supertest";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { app } from "../../src/app";
 import { pool } from "../../src/config/database";
 import { redis } from "../../src/config/redis";
+import { sessionRepository } from "../../src/modules/auth/session.repository";
 
 describe("Milestone 1: Integration & Adversarial Auth Suite", () => {
   const testUser = {
@@ -13,6 +14,24 @@ describe("Milestone 1: Integration & Adversarial Auth Suite", () => {
 
   let token1: string;
   let token2: string;
+
+  function extractRefreshTokenCookie(res: { headers: Record<string, unknown> }): string {
+    const setCookie = res.headers["set-cookie"];
+    const cookies = Array.isArray(setCookie)
+      ? (setCookie as string[])
+      : typeof setCookie === "string"
+        ? [setCookie]
+        : [];
+
+    for (const cookie of cookies) {
+      const match = cookie.match(/^refreshToken=([^;]+)/);
+      if (match?.[1]) {
+        return decodeURIComponent(match[1]);
+      }
+    }
+
+    throw new Error("Missing refreshToken in Set-Cookie header");
+  }
 
   // Ensure database pool and redis connection close cleanly after tests finish
   afterAll(async () => {
@@ -54,9 +73,10 @@ describe("Milestone 1: Integration & Adversarial Auth Suite", () => {
       expect(res.body.data.user.email).toBe(testUser.email.toLowerCase());
       expect(res.body.data.user.fullName).toBe(testUser.fullName);
       expect(res.body.data.user.isVerified).toBe(false);
-      // Security Check: password_hash must NEVER be exposed
+      // Security Check: password_hash and refreshToken must NEVER be exposed in JSON
       expect(res.body.data.user).not.toHaveProperty("password_hash");
       expect(res.body.data.accessToken).toBeDefined();
+      expect(res.body.data.refreshToken).toBeUndefined();
 
       // Verify HttpOnly cookie header
       const cookie = (res.headers["set-cookie"] ?? [])[0] ?? "";
@@ -87,6 +107,35 @@ describe("Milestone 1: Integration & Adversarial Auth Suite", () => {
       expect(res.body.errors).toBeInstanceOf(Array);
       expect(res.body.errors.length).toBeGreaterThanOrEqual(2);
     });
+
+    it("should roll back user creation atomically if session insertion fails (no orphan users)", async () => {
+      const atomicEmail = `atomic_${Date.now()}@example.com`;
+      const sessionSpy = vi
+        .spyOn(sessionRepository, "create")
+        .mockRejectedValueOnce(new Error("Simulated session insert failure"));
+
+      try {
+        const failRes = await request(app).post("/api/v1/auth/signup").send({
+          email: atomicEmail,
+          password: "StrongPassword123!",
+          fullName: "Atomic Rollback Tester",
+        });
+
+        expect(failRes.status).toBe(500);
+      } finally {
+        sessionSpy.mockRestore();
+      }
+
+      // User row must have been rolled back so retrying with the exact same email succeeds
+      const retryRes = await request(app).post("/api/v1/auth/signup").send({
+        email: atomicEmail,
+        password: "StrongPassword123!",
+        fullName: "Atomic Rollback Tester",
+      });
+
+      expect(retryRes.status).toBe(201);
+      expect(retryRes.body.data.user.email).toBe(atomicEmail);
+    });
   });
 
   // ===========================================================================
@@ -101,10 +150,10 @@ describe("Milestone 1: Integration & Adversarial Auth Suite", () => {
 
       expect(res.status).toBe(200);
       expect(res.body.data.accessToken).toBeDefined();
-      expect(res.body.data.refreshToken).toBeDefined();
+      expect(res.body.data.refreshToken).toBeUndefined();
 
-      // Store Token 1 for rotation and replay attack tests
-      token1 = res.body.data.refreshToken;
+      // Store Token 1 from HttpOnly Set-Cookie header
+      token1 = extractRefreshTokenCookie(res);
     });
 
     it("should reject wrong password with 401 Unauthorized", async () => {
@@ -133,15 +182,17 @@ describe("Milestone 1: Integration & Adversarial Auth Suite", () => {
   // ===========================================================================
   describe("POST /api/v1/auth/refresh (Session Rotation)", () => {
     it("should rotate refresh token and issue new access token", async () => {
-      const res = await request(app).post("/api/v1/auth/refresh").send({ refreshToken: token1 });
+      const res = await request(app)
+        .post("/api/v1/auth/refresh")
+        .set("Cookie", [`refreshToken=${token1}`])
+        .send();
 
       expect(res.status).toBe(200);
       expect(res.body.data.accessToken).toBeDefined();
-      expect(res.body.data.refreshToken).toBeDefined();
-      expect(res.body.data.refreshToken).not.toBe(token1);
+      expect(res.body.data.refreshToken).toBeUndefined();
 
-      // Store Token 2
-      token2 = res.body.data.refreshToken;
+      token2 = extractRefreshTokenCookie(res);
+      expect(token2).not.toBe(token1);
     });
   });
 
@@ -151,7 +202,10 @@ describe("Milestone 1: Integration & Adversarial Auth Suite", () => {
   describe("Adversarial Threat: Token Replay & Family Revocation", () => {
     it("should detect replay attack when consumed Token 1 is submitted again", async () => {
       // Attacker submits Token 1 which was ALREADY rotated in the previous test
-      const res = await request(app).post("/api/v1/auth/refresh").send({ refreshToken: token1 });
+      const res = await request(app)
+        .post("/api/v1/auth/refresh")
+        .set("Cookie", [`refreshToken=${token1}`])
+        .send();
 
       expect(res.status).toBe(401);
       expect(res.body.code).toBe("TOKEN_REUSE_DETECTED");
@@ -161,34 +215,43 @@ describe("Milestone 1: Integration & Adversarial Auth Suite", () => {
     it("should prove Token 2 was also nuked due to family revocation", async () => {
       // Because reuse was detected on Token 1, the entire family was revoked.
       // Even though Token 2 is the legitimate child token, it must now be dead!
-      const res = await request(app).post("/api/v1/auth/refresh").send({ refreshToken: token2 });
+      const res = await request(app)
+        .post("/api/v1/auth/refresh")
+        .set("Cookie", [`refreshToken=${token2}`])
+        .send();
 
       expect(res.status).toBe(401);
       expect(res.body.code).toBe("TOKEN_REUSE_DETECTED");
     });
-  });
 
-  it("should atomically handle concurrent refresh requests using the same token", async () => {
-    // 1. Login to get a fresh, single-use refresh token
-    const loginRes = await request(app).post("/api/v1/auth/login").send({
-      email: testUser.email,
-      password: testUser.password,
+    it("should atomically handle concurrent refresh requests using the same token", async () => {
+      // 1. Login to get a fresh, single-use refresh token
+      const loginRes = await request(app).post("/api/v1/auth/login").send({
+        email: testUser.email,
+        password: testUser.password,
+      });
+
+      const freshToken = extractRefreshTokenCookie(loginRes);
+
+      // 2. Fire two refresh requests simultaneously with the exact same token
+      const [resA, resB] = await Promise.all([
+        request(app)
+          .post("/api/v1/auth/refresh")
+          .set("Cookie", [`refreshToken=${freshToken}`])
+          .send(),
+        request(app)
+          .post("/api/v1/auth/refresh")
+          .set("Cookie", [`refreshToken=${freshToken}`])
+          .send(),
+      ]);
+
+      const statuses = [resA.status, resB.status].sort();
+      // Exactly one request must succeed (200), and the other must be rejected (401)
+      expect(statuses).toEqual([200, 401]);
+
+      const rejected = resA.status === 401 ? resA : resB;
+      expect(rejected.body.code).toBe("TOKEN_REUSE_DETECTED");
     });
-
-    const freshToken = loginRes.body.data.refreshToken;
-
-    // 2. Fire two refresh requests simultaneously with the exact same token
-    const [resA, resB] = await Promise.all([
-      request(app).post("/api/v1/auth/refresh").send({ refreshToken: freshToken }),
-      request(app).post("/api/v1/auth/refresh").send({ refreshToken: freshToken }),
-    ]);
-
-    const statuses = [resA.status, resB.status].sort();
-    // Exactly one request must succeed (200), and the other must be rejected (401)
-    expect(statuses).toEqual([200, 401]);
-
-    const rejected = resA.status === 401 ? resA : resB;
-    expect(rejected.body.code).toBe("TOKEN_REUSE_DETECTED");
   });
 
   // ===========================================================================
@@ -202,7 +265,7 @@ describe("Milestone 1: Integration & Adversarial Auth Suite", () => {
         password: testUser.password,
       });
 
-      const activeToken = loginRes.body.data.refreshToken;
+      const activeToken = extractRefreshTokenCookie(loginRes);
 
       // Logout with that token
       const logoutRes = await request(app)

@@ -3,8 +3,8 @@
 > **Purpose:** Central living reference and handoff document. Any developer or AI assistant working in this workspace must read this document first before giving any guidance or suggestions.  
 > **Learner:** PJ Sudhakar  
 > **Status:** Project #1 (Multi-Tenant SaaS API) — Milestone 5.6 Hardening Complete (0.1–0.7 100% Remediated & Verified).  
-> **CURRENT ACTIVE PREREQUISITE:** **Milestone 5.7 & 5.8 (Second Audit Remediation & Hardening, Items 0.8–0.24)** detailed below and in Phase 0 of [SAAS-ENTERPRISE-ROADMAP.md](SAAS-ENTERPRISE-ROADMAP.md). Must be completed before Sprint 1 begins.  
-> **Last Updated:** 2026-11-30
+> **CURRENT ACTIVE PREREQUISITE:** **Milestone 5.7 & 5.8 (Second Audit Remediation & Hardening, Items 0.8–0.24)** detailed below and in Phase 0 of [SAAS-ENTERPRISE-ROADMAP.md](SAAS-ENTERPRISE-ROADMAP.md). Items 0.8–0.14 complete (2026-12-01); next up: **0.15 Tenant-Safe Foreign Keys & FK Indexes**.  
+> **Last Updated:** 2026-12-01
 
 > [!IMPORTANT]
 > **DOCUMENT HIERARCHY & INGESTION DIRECTIVE FOR AI ASSISTANTS:**
@@ -346,7 +346,7 @@ MILESTONE 6 EXECUTION ORDER:
 
 A second audit added items **0.8–0.24** to Phase 0 in [SAAS-ENTERPRISE-ROADMAP.md](SAAS-ENTERPRISE-ROADMAP.md). Key points:
 - **Do 0.1 together with the PAT lookup fix:** `authenticate.ts` queries `personal_access_tokens` (FORCE RLS) without tenant context, so PAT auth breaks the moment RLS is enforced.
-- 0.8 Redis outage hangs requests (`maxRetriesPerRequest: null` on the app client) · 0.9 transactional outbox (dual-write loss) · 0.10 atomic signup · 0.11 keyset cursor precision · 0.12 idempotency scoping · 0.13 bounded queries · 0.14 pool timeouts/rollback/param logging · 0.15 tenant-safe composite FKs + FK indexes · 0.16 task event correctness · 0.17 PG error mapping · 0.18 CI + isolated test DB + unit tests · 0.19 server timeouts, `/metrics` exposure, SSRF · 0.20 finish observability (alerts, dashboards, SLOs, worker metrics).
+- [x] **0.8 Redis outage hangs requests** · [x] **0.9 transactional outbox** · [x] **0.10 atomic signup** · [x] **0.11 keyset cursor precision** · [x] **0.12 idempotency scoping** · [x] **0.13 bounded queries** · [x] **0.14 pool timeouts/rollback/param logging** · [x] **0.15 tenant-safe composite FKs + FK indexes** · [x] **0.16 task event correctness** · [x] **0.17 PG error mapping** (all verified 2026-12-01) · **0.18 CI + isolated test DB + unit tests [NEXT]** · 0.19 server timeouts, `/metrics` exposure, SSRF · 0.20 finish observability (alerts, dashboards, SLOs, worker metrics).
 - 0.21–0.24 (foundational skills): cache-aside, JWT `kid`/JWKS rotation, envelope encryption for secrets, ETag/If-Match.
 - The roadmap now also has a **Scope Recommendation** table (defer sprints 7, 8, 10, 11, 12, 13) and a proposed **OAuth2/OIDC sprint**. The series-level curriculum review is in [docs/00-master-roadmap.md](docs/00-master-roadmap.md); each project doc has a "Review Addendum" section.
 

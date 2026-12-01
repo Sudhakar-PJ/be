@@ -56,6 +56,7 @@ export interface ListTasksFilter {
 
 export interface UpdateTaskResult {
   record: TaskRecord | null;
+  previousAssigneeId: string | null;
   concurrencyConflict: boolean;
 }
 
@@ -169,6 +170,10 @@ export class TaskRepository {
     filter: ListTasksFilter,
     client?: PoolClient,
   ): Promise<PaginatedTasksResponse> {
+    interface TaskKeysetRow extends TaskRecord {
+      created_at_cursor: string;
+    }
+
     const run = async (c: PoolClient): Promise<PaginatedTasksResponse> => {
       const conditions: string[] = ["tenant_id = $1"];
       const values: unknown[] = [tenantId];
@@ -204,29 +209,38 @@ export class TaskRepository {
 
       // Keyset cursor condition: WHERE (created_at, id) < ($cursorCreatedAt, $cursorId)
       if (filter.cursorPayload) {
-        conditions.push(`(created_at, id) < ($${paramIndex++}, $${paramIndex++})`);
+        conditions.push(
+          `(created_at, id) < ($${paramIndex++}::timestamptz, $${paramIndex++}::uuid)`,
+        );
         values.push(filter.cursorPayload.createdAt);
         values.push(filter.cursorPayload.id);
       }
 
       // Request (limit + 1) rows
-      // Ensure limit is always a valid integer
       const safeLimit = filter.limit && !isNaN(filter.limit) ? filter.limit : 20;
       const fetchLimit = safeLimit + 1;
       values.push(fetchLimit);
 
       const sql = `
-        SELECT id, tenant_id, project_id, number, title, description, status, priority, assignee_id, created_by, version, created_at, updated_at
+        SELECT
+          id, tenant_id, project_id, number, title, description, status, priority,
+          assignee_id, created_by, version, created_at, updated_at,
+          to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_cursor
         FROM tasks
         WHERE ${conditions.join(" AND ")}
         ORDER BY created_at DESC, id DESC
         LIMIT $${paramIndex};
       `;
 
-      const result = await c.query<TaskRecord>(sql, values);
+      const result = await c.query<TaskKeysetRow>(sql, values);
       const responses = result.rows.map(toTaskResponse);
+      const lastIndex = Math.min(result.rows.length, safeLimit) - 1;
+      const lastRecord = lastIndex >= 0 ? result.rows[lastIndex] : undefined;
 
-      return buildPaginatedResult(responses, filter.limit);
+      return buildPaginatedResult(responses, safeLimit, (lastItem) => ({
+        createdAt: lastRecord?.created_at_cursor ?? lastItem.createdAt,
+        id: lastItem.id,
+      }));
     };
 
     return client ? run(client) : withTenantTransaction(tenantId, run);
@@ -242,6 +256,10 @@ export class TaskRepository {
     input: UpdateTaskRepoInput,
     client?: PoolClient,
   ): Promise<UpdateTaskResult> {
+    interface UpdatedTaskRow extends TaskRecord {
+      previous_assignee_id: string | null;
+    }
+
     const run = async (c: PoolClient): Promise<UpdateTaskResult> => {
       const updates: string[] = ["version = version + 1", "updated_at = CURRENT_TIMESTAMP"];
       const values: unknown[] = [tenantId, id, input.version];
@@ -273,27 +291,43 @@ export class TaskRepository {
       }
 
       const sql = `
-        UPDATE tasks
+        WITH previous AS (
+          SELECT tenant_id, id, assignee_id
+          FROM tasks
+          WHERE tenant_id = $1 AND id = $2 AND version = $3
+          FOR UPDATE
+        )
+        UPDATE tasks AS t
         SET ${updates.join(", ")}
-        WHERE tenant_id = $1 AND id = $2 AND version = $3
-        RETURNING id, tenant_id, project_id, number, title, description, status, priority, assignee_id, created_by, version, created_at, updated_at;
+        FROM previous AS p
+        WHERE t.tenant_id = p.tenant_id AND t.id = p.id
+        RETURNING
+          t.id, t.tenant_id, t.project_id, t.number, t.title, t.description,
+          t.status, t.priority, t.assignee_id, t.created_by, t.version,
+          t.created_at, t.updated_at,
+          p.assignee_id AS previous_assignee_id;
       `;
 
-      const result = await c.query<TaskRecord>(sql, values);
+      const result = await c.query<UpdatedTaskRow>(sql, values);
       const updatedRow = result.rows[0];
 
       if (updatedRow) {
-        return { record: updatedRow, concurrencyConflict: false };
+        const { previous_assignee_id, ...taskRecord } = updatedRow;
+        return {
+          record: taskRecord,
+          previousAssigneeId: previous_assignee_id,
+          concurrencyConflict: false,
+        };
       }
 
       // If no row was updated, check whether the task actually exists with an outdated version
       const existing = await this.findById(tenantId, id, c);
       if (!existing) {
-        return { record: null, concurrencyConflict: false };
+        return { record: null, previousAssigneeId: null, concurrencyConflict: false };
       }
 
       // Row exists but version was different -> Concurrency conflict!
-      return { record: null, concurrencyConflict: true };
+      return { record: null, previousAssigneeId: null, concurrencyConflict: true };
     };
 
     return client ? run(client) : withTenantTransaction(tenantId, run);

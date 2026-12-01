@@ -128,3 +128,13 @@ export class InternalServerError extends ApiError {
     super(500, "Internal Server Error", detail, code, false);
   }
 }
+
+// 503 Service Unavailable (downstream dependency outage / fail-closed guard)
+export class ServiceUnavailableError extends ApiError {
+  constructor(
+    detail = "A required service dependency is temporarily unavailable",
+    code = "SERVICE_UNAVAILABLE",
+  ) {
+    super(503, "Service Unavailable", detail, code, true);
+  }
+}

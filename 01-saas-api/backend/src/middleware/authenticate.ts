@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction } from "express";
-import { ForbiddenError, UnauthorizedError } from "../lib/apiError";
+import { ForbiddenError, ServiceUnavailableError, UnauthorizedError } from "../lib/apiError";
 import { verifyAccessToken } from "../lib/crypto";
 import { getRequestContext } from "../lib/context";
 import { TenantRole } from "../types/express";
@@ -131,7 +131,20 @@ async function authenticateJwt(token: string, req: Request): Promise<void> {
   const decoded = verifyAccessToken(token);
 
   if (decoded.jti) {
-    const isRevoked = await redis.exists(`denylist:jwt:${decoded.jti}`);
+    let isRevoked: number;
+    try {
+      isRevoked = await redis.exists(`denylist:jwt:${decoded.jti}`);
+    } catch (err) {
+      logger.error(
+        { err: err instanceof Error ? err.message : String(err), jti: decoded.jti },
+        "Redis unavailable during JWT revocation denylist check — failing closed",
+      );
+      throw new ServiceUnavailableError(
+        "Authentication revocation service is temporarily unavailable",
+        "AUTH_REVOCATION_UNAVAILABLE",
+      );
+    }
+
     if (isRevoked === 1) {
       authTokenDenylistHitsTotal.inc();
       throw new UnauthorizedError("Access token has been revoked", "TOKEN_REVOKED");

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { paginationQueryFields } from "../../lib/pagination";
 
 /**
  * Platform Event Catalog.
@@ -163,4 +164,9 @@ export const updateWebhookRequestSchema = z.object({
 
 export const webhookIdParamRequestSchema = z.object({
   params: webhookIdParamSchema,
+});
+
+export const listWebhookDeliveriesRequestSchema = z.object({
+  params: webhookIdParamSchema,
+  query: z.object(paginationQueryFields),
 });

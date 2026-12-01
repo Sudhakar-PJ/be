@@ -1,63 +1,86 @@
 import { uuidv7 } from "uuidv7";
+import { withTenantTransaction } from "../../config/database";
+import { logger } from "../../config/logger";
 import { ConflictError, NotFoundError } from "../../lib/apiError";
+import { getCorrelationId } from "../../lib/context";
+import { projectsCreatedTotal } from "../../metrics/business.metrics";
+import { outboxRelayService, OutboxRelayService } from "../../services/outbox-relay.service";
+import { auditService } from "../audit/audit.service";
+import { outboxRepository, OutboxRepository } from "../outbox/outbox.repository";
+import { ProjectRepository, projectRepository, toProjectResponse } from "./project.repository";
 import {
   type CreateProjectInput,
   type ProjectResponse,
   type UpdateProjectInput,
 } from "./project.schema";
-import { ProjectRepository, projectRepository, toProjectResponse } from "./project.repository";
-import {
-  webhookDispatcherService,
-  WebhookDispatcherService,
-} from "../../services/webhook-dispatcher.service";
-import { auditService } from "../audit/audit.service";
-import { projectsCreatedTotal } from "../../metrics/business.metrics";
-import { logger } from "../../config/logger";
+import { type KeysetOptions, type PaginatedResult } from "../../lib/pagination";
 
 export class ProjectService {
   constructor(
     private readonly projectRepo: ProjectRepository = projectRepository,
-    private readonly webhookDispatcher: WebhookDispatcherService = webhookDispatcherService,
+    private readonly outboxRepo: OutboxRepository = outboxRepository,
+    private readonly outboxRelay: OutboxRelayService = outboxRelayService,
   ) {}
 
   /**
-   * Creates a new project in the active tenant workspace.
-   * Enforces key uniqueness per tenant.
+   * Creates a new project and atomically writes its webhook.fanout outbox event
+   * inside the same PostgreSQL transaction.
    */
   async createProject(
     tenantId: string,
     userId: string,
     input: CreateProjectInput,
   ): Promise<ProjectResponse> {
-    // 1. Verify key uniqueness in this tenant
-    const existing = await this.projectRepo.findByKey(tenantId, input.key);
-    if (existing) {
-      throw new ConflictError(
-        `A project with key '${input.key}' already exists in this workspace`,
-        "PROJECT_KEY_ALREADY_EXISTS",
-      );
-    }
-
-    // 2. Generate time-ordered UUID v7
     const projectId = uuidv7();
+    const correlationId = getCorrelationId() ?? projectId;
+    const occurredAt = new Date().toISOString();
 
-    // 3. Persist project via repository
-    const record = await this.projectRepo.create(tenantId, {
-      id: projectId,
-      name: input.name,
-      key: input.key,
-      description: input.description,
-      createdBy: userId,
+    const { record, response } = await withTenantTransaction(tenantId, async (client) => {
+      // 1. Verify key uniqueness in this tenant
+      const existing = await this.projectRepo.findByKey(tenantId, input.key, client);
+      if (existing) {
+        throw new ConflictError(
+          `A project with key '${input.key}' already exists in this workspace`,
+          "PROJECT_KEY_ALREADY_EXISTS",
+        );
+      }
+
+      // 2. Persist project
+      const created = await this.projectRepo.create(
+        tenantId,
+        {
+          id: projectId,
+          name: input.name,
+          key: input.key,
+          description: input.description,
+          createdBy: userId,
+        },
+        client,
+      );
+
+      const dto = toProjectResponse(created);
+
+      // 3. Persist outbox event in the exact same ACID transaction
+      await this.outboxRepo.insert(
+        {
+          tenantId,
+          eventType: "webhook.fanout",
+          payload: {
+            tenantId,
+            actorId: userId,
+            event: "project.created",
+            data: { ...dto },
+            correlationId,
+            occurredAt,
+          },
+        },
+        client,
+      );
+
+      return { record: created, response: dto };
     });
 
-    const response = toProjectResponse(record);
-
-    await this.webhookDispatcher.dispatch({
-      tenantId,
-      actorId: userId,
-      event: "project.created",
-      data: { ...response },
-    });
+    this.outboxRelay.kick();
 
     auditService
       .recordEvent({
@@ -80,9 +103,11 @@ export class ProjectService {
   /**
    * Retrieves all projects within the tenant workspace.
    */
-  async listProjects(tenantId: string): Promise<ProjectResponse[]> {
-    const records = await this.projectRepo.findAllByTenant(tenantId);
-    return records.map(toProjectResponse);
+  async listProjects(
+    tenantId: string,
+    options: KeysetOptions = {},
+  ): Promise<PaginatedResult<ProjectResponse>> {
+    return this.projectRepo.findAllByTenant(tenantId, options);
   }
 
   /**
@@ -101,38 +126,54 @@ export class ProjectService {
   }
 
   /**
-   * Updates an existing project in the tenant workspace.
+   * Updates an existing project and atomically writes its outbox event.
    */
   async updateProject(
     tenantId: string,
     projectId: string,
     input: UpdateProjectInput,
   ): Promise<ProjectResponse> {
-    // 1. Verify project exists
-    const existing = await this.projectRepo.findById(tenantId, projectId);
-    if (!existing) {
-      throw new NotFoundError(
-        `Project with ID '${projectId}' was not found in this workspace`,
-        "PROJECT_NOT_FOUND",
+    const correlationId = getCorrelationId() ?? projectId;
+    const occurredAt = new Date().toISOString();
+
+    const response = await withTenantTransaction(tenantId, async (client) => {
+      const existing = await this.projectRepo.findById(tenantId, projectId, client);
+      if (!existing) {
+        throw new NotFoundError(
+          `Project with ID '${projectId}' was not found in this workspace`,
+          "PROJECT_NOT_FOUND",
+        );
+      }
+
+      const updated = await this.projectRepo.update(tenantId, projectId, input, client);
+      if (!updated) {
+        throw new NotFoundError(
+          `Project with ID '${projectId}' was not found in this workspace`,
+          "PROJECT_NOT_FOUND",
+        );
+      }
+
+      const dto = toProjectResponse(updated);
+
+      await this.outboxRepo.insert(
+        {
+          tenantId,
+          eventType: "webhook.fanout",
+          payload: {
+            tenantId,
+            event: "project.updated",
+            data: { ...dto },
+            correlationId,
+            occurredAt,
+          },
+        },
+        client,
       );
-    }
 
-    // 2. Execute update
-    const updated = await this.projectRepo.update(tenantId, projectId, input);
-    if (!updated) {
-      throw new NotFoundError(
-        `Project with ID '${projectId}' was not found in this workspace`,
-        "PROJECT_NOT_FOUND",
-      );
-    }
-
-    const response = toProjectResponse(updated);
-
-    await this.webhookDispatcher.dispatch({
-      tenantId,
-      event: "project.updated",
-      data: { ...response },
+      return dto;
     });
+
+    this.outboxRelay.kick();
 
     auditService
       .recordEvent({
@@ -151,21 +192,38 @@ export class ProjectService {
   }
 
   /**
-   * Deletes a project by ID from the tenant workspace.
+   * Deletes a project and atomically writes its outbox event.
    */
   async deleteProject(tenantId: string, projectId: string): Promise<void> {
-    const deleted = await this.projectRepo.delete(tenantId, projectId);
-    if (!deleted) {
-      throw new NotFoundError(
-        `Project with ID '${projectId}' was not found in this workspace`,
-        "PROJECT_NOT_FOUND",
+    const correlationId = getCorrelationId() ?? projectId;
+    const occurredAt = new Date().toISOString();
+
+    await withTenantTransaction(tenantId, async (client) => {
+      const deleted = await this.projectRepo.delete(tenantId, projectId, client);
+      if (!deleted) {
+        throw new NotFoundError(
+          `Project with ID '${projectId}' was not found in this workspace`,
+          "PROJECT_NOT_FOUND",
+        );
+      }
+
+      await this.outboxRepo.insert(
+        {
+          tenantId,
+          eventType: "webhook.fanout",
+          payload: {
+            tenantId,
+            event: "project.deleted",
+            data: { id: projectId },
+            correlationId,
+            occurredAt,
+          },
+        },
+        client,
       );
-    }
-    await this.webhookDispatcher.dispatch({
-      tenantId,
-      event: "project.deleted",
-      data: { id: projectId },
     });
+
+    this.outboxRelay.kick();
 
     auditService
       .recordEvent({
@@ -176,7 +234,7 @@ export class ProjectService {
         resourceId: projectId,
       })
       .catch((err) => {
-        logger.error({ err, projectId: projectId }, "Failed to record project.deleted audit log");
+        logger.error({ err, projectId }, "Failed to record project.deleted audit log");
       });
   }
 }

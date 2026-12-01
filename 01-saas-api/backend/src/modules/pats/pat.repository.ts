@@ -2,6 +2,12 @@ import { type PoolClient } from "pg";
 import { withTenantTransaction } from "../../config/database";
 import { type PatScope } from "../../lib/pat";
 import { type PatSummaryResponse } from "./pat.schema";
+import {
+  buildKeysetPage,
+  resolveKeysetParams,
+  type KeysetOptions,
+  type PaginatedResult,
+} from "../../lib/pagination";
 
 export interface PatRecord {
   id: string;
@@ -112,31 +118,47 @@ export class PatRepository {
   async findAll(
     tenantId: string,
     userId?: string,
+    options: KeysetOptions = {},
     client?: PoolClient,
-  ): Promise<PatRecord[]> {
-    const run = async (c: PoolClient): Promise<PatRecord[]> => {
+  ): Promise<PaginatedResult<PatSummaryResponse>> {
+    interface PatKeysetRow extends PatRecord {
+      cursor_ts: string;
+    }
+
+    const { cursorPayload, limit, fetchLimit } = resolveKeysetParams(options);
+
+    const run = async (c: PoolClient): Promise<PaginatedResult<PatSummaryResponse>> => {
+      const conditions: string[] = ["tenant_id = $1"];
+      const values: unknown[] = [tenantId];
+      let paramIndex = 2;
+
+      if (userId) {
+        conditions.push(`user_id = $${paramIndex++}`);
+        values.push(userId);
+      }
+
+      if (cursorPayload) {
+        conditions.push(
+          `(created_at, id) < ($${paramIndex++}::timestamptz, $${paramIndex++}::uuid)`,
+        );
+        values.push(cursorPayload.createdAt, cursorPayload.id);
+      }
+
+      values.push(fetchLimit);
+
       const sql = `
         SELECT
-          id,
-          tenant_id,
-          user_id,
-          name,
-          token_hash,
-          token_preview,
-          scopes,
-          expires_at,
-          last_used_at,
-          revoked_at,
-          created_at,
-          updated_at
+          id, tenant_id, user_id, name, token_hash, token_preview, scopes,
+          expires_at, last_used_at, revoked_at, created_at, updated_at,
+          to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_ts
         FROM personal_access_tokens
-        WHERE tenant_id = $1
-          AND ($2::UUID IS NULL OR user_id = $2)
-        ORDER BY created_at DESC;
+        WHERE ${conditions.join(" AND ")}
+        ORDER BY created_at DESC, id DESC
+        LIMIT $${paramIndex};
       `;
 
-      const result = await c.query<PatRecord>(sql, [tenantId, userId ?? null]);
-      return result.rows;
+      const result = await c.query<PatKeysetRow>(sql, values);
+      return buildKeysetPage(result.rows, limit, toPatSummaryResponse);
     };
 
     return client ? run(client) : withTenantTransaction(tenantId, run);
@@ -145,11 +167,7 @@ export class PatRepository {
   /**
    * Retrieves a single token by its UUID within the tenant.
    */
-  async findById(
-    tenantId: string,
-    id: string,
-    client?: PoolClient,
-  ): Promise<PatRecord | null> {
+  async findById(tenantId: string, id: string, client?: PoolClient): Promise<PatRecord | null> {
     const run = async (c: PoolClient): Promise<PatRecord | null> => {
       const sql = `
         SELECT
@@ -181,11 +199,7 @@ export class PatRepository {
    * Atomically marks a token as revoked.
    * Idempotent: If already revoked, leaves original revoked_at timestamp intact.
    */
-  async revoke(
-    tenantId: string,
-    id: string,
-    client?: PoolClient,
-  ): Promise<PatRecord | null> {
+  async revoke(tenantId: string, id: string, client?: PoolClient): Promise<PatRecord | null> {
     const run = async (c: PoolClient): Promise<PatRecord | null> => {
       const sql = `
         UPDATE personal_access_tokens

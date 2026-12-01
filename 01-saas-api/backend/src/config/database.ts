@@ -12,6 +12,9 @@ export const pool = new Pool({
   max: env.DATABASE_POOL_MAX,
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: 15000,
+  statement_timeout: 10000,
+  idle_in_transaction_session_timeout: 15000,
+  query_timeout: 15000,
   ...(requireSsl && {
     ssl: {
       rejectUnauthorized: true,
@@ -31,21 +34,20 @@ export async function query<T extends QueryResultRow = QueryResultRow>(
   params?: unknown[],
 ): Promise<QueryResult<T>> {
   const queryStartTime = process.hrtime.bigint();
-  // Extract operation (first word: SELECT, INSERT, UPDATE, DELETE, etc.)
   const operation = text.trim().split(/\s+/)[0]?.toUpperCase() || "UNKNOWN";
+  const paramCount = params?.length ?? 0;
 
   try {
     const result = await pool.query<T>(text, params);
     const durationNs = process.hrtime.bigint() - queryStartTime;
     const durationSeconds = Number(durationNs) / 1e9;
 
-    // Record Prometheus Histogram
     dbQueryDurationSeconds.observe({ operation }, durationSeconds);
 
     logger.debug(
       {
         query: text,
-        params,
+        paramCount,
         durationMs: Math.round(durationSeconds * 1000),
         rowCount: result.rowCount,
       },
@@ -55,54 +57,79 @@ export async function query<T extends QueryResultRow = QueryResultRow>(
   } catch (error) {
     const durationNs = process.hrtime.bigint() - queryStartTime;
     const durationSeconds = Number(durationNs) / 1e9;
+    const errorCode = (error as { code?: string })?.code || "UNKNOWN";
 
-    // Record Prometheus Error Counter
-    dbErrorsTotal.inc({ error_type: (error as { code?: string })?.code || "UNKNOWN" });
+    dbErrorsTotal.inc({ error_type: errorCode });
 
     logger.error(
       {
         query: text,
-        params,
+        paramCount,
         durationMs: Math.round(durationSeconds * 1000),
-        error,
+        errorCode,
       },
       "SQL query failed",
     );
     throw error;
   }
 }
-export async function withTransaction<T>(callback: (client: PoolClient) => Promise<T>): Promise<T> {
+
+async function executeInTransaction<T>(
+  callback: (client: PoolClient) => Promise<T>,
+  tenantId?: string,
+): Promise<T> {
   const client = await pool.connect();
+  let releaseError: Error | boolean | undefined;
+
   try {
     await client.query("BEGIN");
+    // Enforce transaction-local timeouts (works even behind PgBouncer/Neon pooler)
+    if (tenantId !== undefined) {
+      await client.query(
+        `SELECT
+          set_config('statement_timeout', '10000', true),
+          set_config('idle_in_transaction_session_timeout', '15000', true),
+          set_config('app.current_tenant', $1, true)`,
+        [tenantId],
+      );
+    } else {
+      await client.query(
+        `SELECT
+          set_config('statement_timeout', '10000', true),
+          set_config('idle_in_transaction_session_timeout', '15000', true)`,
+      );
+    }
     const result = await callback(client);
     await client.query("COMMIT");
     return result;
   } catch (error) {
-    await client.query("ROLLBACK");
+    try {
+      await client.query("ROLLBACK");
+    } catch (rollbackError) {
+      releaseError = rollbackError instanceof Error ? rollbackError : true;
+      logger.error(
+        {
+          err: rollbackError instanceof Error ? rollbackError.message : String(rollbackError),
+          tenantId,
+        },
+        "PostgreSQL ROLLBACK failed; discarding broken client from pool",
+      );
+    }
     throw error;
   } finally {
-    client.release();
+    client.release(releaseError);
   }
+}
+
+export async function withTransaction<T>(callback: (client: PoolClient) => Promise<T>): Promise<T> {
+  return executeInTransaction(callback);
 }
 
 export async function withTenantTransaction<T>(
   tenantId: string,
-  callback: (Client: PoolClient) => Promise<T>,
+  callback: (client: PoolClient) => Promise<T>,
 ): Promise<T> {
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
-    await client.query("SELECT set_config('app.current_tenant', $1, true)", [tenantId]);
-    const result = await callback(client);
-    await client.query("COMMIT");
-    return result;
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  } finally {
-    client.release();
-  }
+  return executeInTransaction(callback, tenantId);
 }
 
 export async function checkDatabaseHealth(): Promise<boolean> {

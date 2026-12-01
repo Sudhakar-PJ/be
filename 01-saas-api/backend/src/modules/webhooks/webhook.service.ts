@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { uuidv7 } from "uuidv7";
 import { logger } from "../../config/logger";
 import { BadRequestError, NotFoundError } from "../../lib/apiError";
+import { type KeysetOptions, type PaginatedResult } from "../../lib/pagination";
 import {
   type CreateWebhookSubscriptionInput,
   type UpdateWebhookSubscriptionInput,
@@ -14,7 +15,6 @@ import {
   webhookRepository,
   toWebhookSubscriptionResponse,
   toWebhookSubscriptionWithSecretResponse,
-  toWebhookDeliveryResponse,
 } from "./webhook.repository";
 import { auditService } from "../audit/audit.service";
 
@@ -128,11 +128,13 @@ export class WebhookService {
   }
 
   /**
-   * Lists all subscriptions registered for the tenant.
+   * Lists subscriptions registered for the tenant using bounded keyset pagination.
    */
-  async listSubscriptions(tenantId: string): Promise<WebhookSubscriptionResponse[]> {
-    const records = await this.repo.findAll(tenantId);
-    return records.map(toWebhookSubscriptionResponse);
+  async listSubscriptions(
+    tenantId: string,
+    options: KeysetOptions = {},
+  ): Promise<PaginatedResult<WebhookSubscriptionResponse>> {
+    return this.repo.findAll(tenantId, options);
   }
 
   /**
@@ -231,21 +233,20 @@ export class WebhookService {
   }
 
   /**
-   * Lists recent delivery audit logs for a subscription.
+   * Lists delivery audit logs for a subscription using bounded keyset pagination.
    */
   async listDeliveries(
     tenantId: string,
     subscriptionId: string,
-    limit = 20,
-  ): Promise<WebhookDeliveryResponse[]> {
+    options: KeysetOptions = {},
+  ): Promise<PaginatedResult<WebhookDeliveryResponse>> {
     // Verify subscription belongs to this tenant
     const existing = await this.repo.findById(tenantId, subscriptionId);
     if (!existing) {
       throw new NotFoundError(`Webhook subscription with ID '${subscriptionId}' not found`);
     }
 
-    const records = await this.repo.listDeliveries(tenantId, subscriptionId, limit);
-    return records.map(toWebhookDeliveryResponse);
+    return this.repo.listDeliveries(tenantId, subscriptionId, options);
   }
 }
 

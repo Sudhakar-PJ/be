@@ -1,6 +1,8 @@
 import { type Request, type Response, type NextFunction } from "express";
 import { redis } from "../config/redis";
-import { ConflictError, BadRequestError } from "../lib/apiError";
+import { ApiError, ConflictError, BadRequestError, ServiceUnavailableError } from "../lib/apiError";
+import crypto from "crypto";
+import { canonicalizeJson } from "../modules/audit/audit.service";
 
 const IDEMPOTENCY_HEADER = "idempotency-key";
 const IN_FLIGHT_TTL_SECONDS = 120; // 2 minutes lock
@@ -8,10 +10,15 @@ const CACHE_TTL_SECONDS = 86400; // 24 hours response cache
 
 interface IdempotencyRecord {
   status: "PROCESSING" | "COMPLETED";
+  requestHash: string;
   statusCode?: number;
   body?: unknown;
 }
 
+function hashRequestBody(body: unknown): string {
+  const canonical = canonicalizeJson(body ?? {});
+  return crypto.createHash("sha256").update(canonical).digest("hex");
+}
 /**
  * Ensures mutations (POST, PUT, PATCH) are executed exactly once per Idempotency-Key.
  * Replays cached response on duplicate submissions without touching controllers or DB.
@@ -39,25 +46,51 @@ export function idempotency(options: { required?: boolean } = { required: false 
         return next();
       }
 
-      const redisKey = `idempotency:${tenantId}:${idempotencyKey}`;
+      const actorId = req.user?.id ?? "anon";
+      const normalizedRoute = `${req.baseUrl}${req.path}`.replace(/\/+$/, "") || "";
+      const redisKey = `idempotency:${tenantId}:${actorId}:${req.method.toUpperCase()}:${normalizedRoute}::${idempotencyKey}`;
+      const requestHash = hashRequestBody(req.body);
 
       // 2. Attempt atomic lock acquisition with SET NX (Not Exists)
-      const acquired = await redis.set(
-        redisKey,
-        JSON.stringify({ status: "PROCESSING" }),
-        "EX",
-        IN_FLIGHT_TTL_SECONDS,
-        "NX",
-      );
+      let acquired: string | null;
+      let existingRaw: string | null = null;
+      try {
+        // 2. Attempt atomic lock acquisition with SET NX (Not Exists)
+        acquired = await redis.set(
+          redisKey,
+          JSON.stringify({ status: "PROCESSING" }),
+          "EX",
+          IN_FLIGHT_TTL_SECONDS,
+          "NX",
+        );
+
+        if (!acquired) {
+          existingRaw = await redis.get(redisKey);
+        }
+      } catch {
+        throw new ServiceUnavailableError(
+          "Idempotency store is temporarily unavailable",
+          "IDEMPOTENCY_UNAVAILABLE",
+        );
+      }
 
       if (!acquired) {
-        // Key already exists! Check its current state
-        const existingRaw = await redis.get(redisKey);
         if (!existingRaw) {
           return next();
         }
 
         const existingRecord: IdempotencyRecord = JSON.parse(existingRaw);
+
+        // Enforce Stripe semantics: reusing an Idempotency-Key with a different payload -> 422
+        if (existingRecord.requestHash !== requestHash) {
+          throw new ApiError(
+            422,
+            "Unprocessable Entity",
+            "This Idempotency-Key has already been used with a different request payload",
+            "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH",
+            true,
+          );
+        }
 
         if (existingRecord.status === "PROCESSING") {
           throw new ConflictError(
@@ -92,6 +125,7 @@ export function idempotency(options: { required?: boolean } = { required: false 
 
           const cacheRecord: IdempotencyRecord = {
             status: "COMPLETED",
+            requestHash,
             statusCode: res.statusCode,
             body: parsedBody,
           };

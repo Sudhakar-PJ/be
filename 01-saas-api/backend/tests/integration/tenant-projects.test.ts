@@ -4,6 +4,7 @@ import { uuidv7 } from "uuidv7";
 import { app } from "../../src/app";
 import { pool } from "../../src/config/database";
 import { redis } from "../../src/config/redis";
+import { outboxRelayService } from "../../src/services/outbox-relay.service";
 
 describe(
   "Milestone 2: Multi-Tenancy & Row-Level Security Adversarial Suite",
@@ -86,6 +87,7 @@ describe(
     }, 30000);
 
     afterAll(async () => {
+      await outboxRelayService.stopPolling();
       // Clean up test data
       await pool.query(`DELETE FROM tenants WHERE id IN ($1, $2)`, [tenantAlphaId, tenantBetaId]);
       await pool.end();
@@ -300,6 +302,108 @@ describe(
           .set("X-Tenant-ID", tenantAlphaId);
 
         expect(verifyRes.status).toBe(404);
+      });
+    });
+
+    // ===========================================================================
+    // 5. Bounded Keyset Pagination & Project Idempotency (Phase 0.12 & 0.13)
+    // ===========================================================================
+    describe("Bounded Keyset Pagination & Project Idempotency", () => {
+      it("should reject invalid limit query parameters on GET /api/v1/projects with 422", async () => {
+        for (const badLimit of ["abc", "0", "101"]) {
+          const res = await request(app)
+            .get(`/api/v1/projects?limit=${badLimit}`)
+            .set("Authorization", `Bearer ${userViewerToken}`)
+            .set("X-Tenant-ID", tenantAlphaId);
+
+          expect(res.status).toBe(422);
+          expect(res.body.code).toBe("VALIDATION_ERROR");
+        }
+      });
+
+      it("should enforce Idempotency-Key on POST /api/v1/projects and paginate with keyset cursors", async () => {
+        const projectIdemKey = uuidv7();
+
+        const create1 = await request(app)
+          .post("/api/v1/projects")
+          .set("Authorization", `Bearer ${userMemberToken}`)
+          .set("X-Tenant-ID", tenantAlphaId)
+          .set("Idempotency-Key", projectIdemKey)
+          .send({
+            name: "Idempotent Project 1",
+            key: "IDEM1",
+          });
+
+        expect(create1.status).toBe(201);
+        const idemProject1Id = create1.body.data.project.id as string;
+
+        // Exact retry -> replays cached 201 instead of 409 PROJECT_KEY_ALREADY_EXISTS
+        const createRetry = await request(app)
+          .post("/api/v1/projects")
+          .set("Authorization", `Bearer ${userMemberToken}`)
+          .set("X-Tenant-ID", tenantAlphaId)
+          .set("Idempotency-Key", projectIdemKey)
+          .send({
+            key: "IDEM1",
+            name: "Idempotent Project 1",
+          });
+
+        expect(createRetry.status).toBe(201);
+        expect(createRetry.headers["x-cache-lookup"]).toBe("HIT-IDEMPOTENT");
+        expect(createRetry.body.data.project.id).toBe(idemProject1Id);
+
+        // Payload mismatch -> 422
+        const mismatchRes = await request(app)
+          .post("/api/v1/projects")
+          .set("Authorization", `Bearer ${userMemberToken}`)
+          .set("X-Tenant-ID", tenantAlphaId)
+          .set("Idempotency-Key", projectIdemKey)
+          .send({
+            name: "Different Project",
+            key: "IDEM9",
+          });
+
+        expect(mismatchRes.status).toBe(422);
+        expect(mismatchRes.body.code).toBe("IDEMPOTENCY_KEY_PAYLOAD_MISMATCH");
+
+        // Create a second project so there are >= 2 projects to paginate across with limit=1
+        const create2 = await request(app)
+          .post("/api/v1/projects")
+          .set("Authorization", `Bearer ${userMemberToken}`)
+          .set("X-Tenant-ID", tenantAlphaId)
+          .send({
+            name: "Paginated Project 2",
+            key: "IDEM2",
+          });
+
+        expect(create2.status).toBe(201);
+        const idemProject2Id = create2.body.data.project.id as string;
+
+        const seenIds: string[] = [];
+        let cursor: string | null = null;
+        do {
+          const url: string = cursor
+            ? `/api/v1/projects?limit=1&cursor=${cursor}`
+            : "/api/v1/projects?limit=1";
+          const pageRes = await request(app)
+            .get(url)
+            .set("Authorization", `Bearer ${userViewerToken}`)
+            .set("X-Tenant-ID", tenantAlphaId);
+
+          expect(pageRes.status).toBe(200);
+          expect(pageRes.body.data.projects.length).toBeLessThanOrEqual(1);
+          for (const proj of pageRes.body.data.projects as Array<{ id: string }>) {
+            seenIds.push(proj.id);
+          }
+
+          cursor = pageRes.body.data.pageInfo.hasNextPage
+            ? (pageRes.body.data.pageInfo.endCursor as string)
+            : null;
+        } while (cursor);
+
+        expect(seenIds).toContain(idemProject1Id);
+        expect(seenIds).toContain(idemProject2Id);
+        expect(new Set(seenIds).size).toBe(seenIds.length);
       });
     });
   },

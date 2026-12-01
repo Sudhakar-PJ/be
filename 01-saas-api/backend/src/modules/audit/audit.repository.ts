@@ -1,4 +1,10 @@
 import { PoolClient } from "pg";
+import {
+  buildKeysetPage,
+  resolveKeysetParams,
+  type KeysetOptions,
+  type PaginatedResult,
+} from "../../lib/pagination";
 import { AuditLogRecord } from "./audit.types";
 
 export class AuditRepository {
@@ -93,26 +99,43 @@ export class AuditRepository {
   }
 
   /**
-   * Paginated list of audit logs for a tenant (newest first).
+   * Keyset-paginated list of audit logs for a tenant (newest first, zero OFFSET).
    */
   async listForTenant(
     client: PoolClient,
     tenantId: string,
-    limit: number = 50,
-    offset: number = 0,
-  ): Promise<AuditLogRecord[]> {
-    const result = await client.query<AuditLogRecord>(
+    options: KeysetOptions = {},
+  ): Promise<PaginatedResult<AuditLogRecord>> {
+    interface AuditKeysetRow extends AuditLogRecord {
+      cursor_ts: string;
+    }
+
+    const { cursorPayload, limit, fetchLimit } = resolveKeysetParams(options);
+    const conditions: string[] = ["tenant_id = $1"];
+    const values: unknown[] = [tenantId];
+    let paramIndex = 2;
+
+    if (cursorPayload) {
+      conditions.push(`(created_at, id) < ($${paramIndex++}::timestamptz, $${paramIndex++}::uuid)`);
+      values.push(cursorPayload.createdAt, cursorPayload.id);
+    }
+
+    values.push(fetchLimit);
+
+    const result = await client.query<AuditKeysetRow>(
       `SELECT
         id, tenant_id, actor_id, actor_type, action,
         resource_type, resource_id, payload, ip_address,
-        user_agent, previous_hash, current_hash, created_at
+        user_agent, previous_hash, current_hash, created_at,
+        to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_ts
       FROM audit_logs
-      WHERE tenant_id = $1
+      WHERE ${conditions.join(" AND ")}
       ORDER BY created_at DESC, id DESC
-      LIMIT $2 OFFSET $3`,
-      [tenantId, limit, offset],
+      LIMIT $${paramIndex}`,
+      values,
     );
-    return result.rows;
+
+    return buildKeysetPage(result.rows, limit, (row) => row);
   }
 }
 export const auditRepository = new AuditRepository();

@@ -1,23 +1,35 @@
+// Target file: 01-saas-api/backend/src/config/redis.ts
+
 import Redis, { RedisOptions } from "ioredis";
 import { env } from "./env";
 import { logger } from "./logger";
 import { redisConnectedStatus } from "../metrics/redis.metrics";
 
+// BullMQ requires maxRetriesPerRequest: null so blocking worker commands wait across reconnects
 export const redisConnectionOptions: RedisOptions = {
   maxRetriesPerRequest: null,
-  enableReadyCheck: false, // Recommended false for BullMQ to avoid connection race conditions
+  enableReadyCheck: false,
   retryStrategy(times: number) {
     const delay = Math.min(times * 100, 3000);
-    logger.warn({ attempt: times, delayMs: delay }, "Reconnecting to Redis...");
+    logger.warn({ attempt: times, delayMs: delay }, "Reconnecting BullMQ Redis client...");
     return delay;
   },
 };
 
-// Application-level Redis client (used for caching, rate limits, idempotency keys)
-export const redis = new Redis(env.REDIS_URL, {
-  ...redisConnectionOptions,
+// Application-level Redis client (HTTP path: fail fast within 500ms rather than hanging requests)
+export const appRedisOptions: RedisOptions = {
+  maxRetriesPerRequest: 1,
+  connectTimeout: 2000,
+  commandTimeout: 500,
   enableReadyCheck: true,
-});
+  retryStrategy(times: number) {
+    const delay = Math.min(times * 100, 3000);
+    logger.warn({ attempt: times, delayMs: delay }, "Reconnecting app Redis client...");
+    return delay;
+  },
+};
+
+export const redis = new Redis(env.REDIS_URL, appRedisOptions);
 
 redis.on("connect", () => {
   logger.debug("Redis socket connection initiated");

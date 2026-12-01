@@ -1,6 +1,12 @@
 import { type PoolClient } from "pg";
 import { withTenantTransaction } from "../../config/database";
 import {
+  buildKeysetPage,
+  resolveKeysetParams,
+  type KeysetOptions,
+  type PaginatedResult,
+} from "../../lib/pagination";
+import {
   type WebhookSubscriptionResponse,
   type WebhookSubscriptionWithSecretResponse,
   type WebhookDeliveryResponse,
@@ -199,10 +205,31 @@ export class WebhookRepository {
   }
 
   /**
-   * Lists all webhook subscriptions registered for a tenant.
+   * Lists webhook subscriptions registered for a tenant using bounded keyset pagination.
    */
-  async findAll(tenantId: string, client?: PoolClient): Promise<WebhookSubscriptionRecord[]> {
-    const run = async (c: PoolClient): Promise<WebhookSubscriptionRecord[]> => {
+  async findAll(
+    tenantId: string,
+    options: KeysetOptions = {},
+    client?: PoolClient,
+  ): Promise<PaginatedResult<WebhookSubscriptionResponse>> {
+    interface WebhookKeysetRow extends WebhookSubscriptionRecord {
+      cursor_ts: string;
+    }
+
+    const { cursorPayload, limit, fetchLimit } = resolveKeysetParams(options);
+
+    const run = async (c: PoolClient): Promise<PaginatedResult<WebhookSubscriptionResponse>> => {
+      const conditions: string[] = ["tenant_id = $1"];
+      const values: unknown[] = [tenantId];
+      let paramIndex = 2;
+
+      if (cursorPayload) {
+        conditions.push(`(created_at, id) < ($${paramIndex++}::timestamptz, $${paramIndex++}::uuid)`);
+        values.push(cursorPayload.createdAt, cursorPayload.id);
+      }
+
+      values.push(fetchLimit);
+
       const sql = `
         SELECT
           id,
@@ -214,14 +241,16 @@ export class WebhookRepository {
           is_active,
           consecutive_failures,
           created_at,
-          updated_at
+          updated_at,
+          to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_ts
         FROM webhook_subscriptions
-        WHERE tenant_id = $1
-        ORDER BY created_at DESC;
+        WHERE ${conditions.join(" AND ")}
+        ORDER BY created_at DESC, id DESC
+        LIMIT $${paramIndex};
       `;
 
-      const result = await c.query<WebhookSubscriptionRecord>(sql, [tenantId]);
-      return result.rows;
+      const result = await c.query<WebhookKeysetRow>(sql, values);
+      return buildKeysetPage(result.rows, limit, toWebhookSubscriptionResponse);
     };
 
     return client ? run(client) : withTenantTransaction(tenantId, run);
@@ -433,15 +462,34 @@ export class WebhookRepository {
   }
 
   /**
-   * Lists the most recent delivery logs for a specific subscription strictly within tenant scope.
+   * Lists delivery audit logs for a specific subscription using bounded keyset pagination.
    */
   async listDeliveries(
     tenantId: string,
     subscriptionId: string,
-    limit = 20,
+    options: KeysetOptions = {},
     client?: PoolClient,
-  ): Promise<WebhookDeliveryRecord[]> {
-    const run = async (c: PoolClient): Promise<WebhookDeliveryRecord[]> => {
+  ): Promise<PaginatedResult<WebhookDeliveryResponse>> {
+    interface DeliveryKeysetRow extends WebhookDeliveryRecord {
+      cursor_ts: string;
+    }
+
+    const { cursorPayload, limit, fetchLimit } = resolveKeysetParams(options);
+
+    const run = async (c: PoolClient): Promise<PaginatedResult<WebhookDeliveryResponse>> => {
+      const conditions: string[] = ["subscription_id = $1", "tenant_id = $2"];
+      const values: unknown[] = [subscriptionId, tenantId];
+      let paramIndex = 3;
+
+      if (cursorPayload) {
+        conditions.push(
+          `(delivered_at, id) < ($${paramIndex++}::timestamptz, $${paramIndex++}::uuid)`,
+        );
+        values.push(cursorPayload.createdAt, cursorPayload.id);
+      }
+
+      values.push(fetchLimit);
+
       const sql = `
         SELECT
           id,
@@ -455,15 +503,16 @@ export class WebhookRepository {
           error_message,
           duration_ms,
           attempt_number,
-          delivered_at
+          delivered_at,
+          to_char(delivered_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_ts
         FROM webhook_deliveries
-        WHERE subscription_id = $1 AND tenant_id = $2
-        ORDER BY delivered_at DESC
-        LIMIT $3;
+        WHERE ${conditions.join(" AND ")}
+        ORDER BY delivered_at DESC, id DESC
+        LIMIT $${paramIndex};
       `;
 
-      const result = await c.query<WebhookDeliveryRecord>(sql, [subscriptionId, tenantId, limit]);
-      return result.rows;
+      const result = await c.query<DeliveryKeysetRow>(sql, values);
+      return buildKeysetPage(result.rows, limit, toWebhookDeliveryResponse);
     };
 
     return client ? run(client) : withTenantTransaction(tenantId, run);

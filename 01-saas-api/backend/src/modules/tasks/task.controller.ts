@@ -55,12 +55,16 @@ export class TaskController {
   /**
    * PATCH /api/v1/tasks/:id
    */
+  /**
+   * PATCH /api/v1/tasks/:id
+   */
   async updateTask(req: Request, res: Response): Promise<void> {
     const tenantId = req.tenant!.id;
+    const userId = req.user!.id;
     const taskId = req.params.id as string;
     const body = req.body as UpdateTaskInput;
 
-    const task = await this.service.updateTask(tenantId, taskId, body);
+    const task = await this.service.updateTask(tenantId, userId, taskId, body);
 
     res.status(200).json({
       status: "success",
@@ -73,9 +77,10 @@ export class TaskController {
    */
   async deleteTask(req: Request, res: Response): Promise<void> {
     const tenantId = req.tenant!.id;
+    const userId = req.user!.id;
     const taskId = req.params.id as string;
 
-    await this.service.deleteTask(tenantId, taskId);
+    await this.service.deleteTask(tenantId, userId, taskId);
 
     res.status(204).send();
   }

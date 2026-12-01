@@ -1,11 +1,34 @@
+// Target file: 01-saas-api/backend/tests/integration/security-audit.test.ts
+
+import net from "net";
+import Redis from "ioredis";
 import request from "supertest";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { uuidv7 } from "uuidv7";
 import { app } from "../../src/app";
 import { pool, withTenantTransaction } from "../../src/config/database";
-import { redis } from "../../src/config/redis";
+import { appRedisOptions, redis } from "../../src/config/redis";
+import { auditRepository } from "../../src/modules/audit/audit.repository";
 import { auditService, GENESIS_HASH } from "../../src/modules/audit/audit.service";
 import { Client } from "pg";
+
+function extractRefreshTokenCookie(res: { headers: Record<string, unknown> }): string {
+  const setCookie = res.headers["set-cookie"];
+  const cookies = Array.isArray(setCookie)
+    ? (setCookie as string[])
+    : typeof setCookie === "string"
+      ? [setCookie]
+      : [];
+
+  for (const cookie of cookies) {
+    const match = cookie.match(/^refreshToken=([^;]+)/);
+    if (match?.[1]) {
+      return decodeURIComponent(match[1]);
+    }
+  }
+
+  throw new Error("Missing refreshToken in Set-Cookie header");
+}
 
 describe(
   "Milestone 5.5: Security Hardening, Audit Logs & Edge Adversarial Suite",
@@ -156,7 +179,8 @@ describe(
             password: "StrongPassword123!",
           });
         const freshAccessToken = loginRes.body.data.accessToken;
-        const refreshToken = loginRes.body.data.refreshToken;
+        expect(loginRes.body.data.refreshToken).toBeUndefined();
+        const refreshToken = extractRefreshTokenCookie(loginRes);
 
         // 2. Verify token works before logout
         const beforeLogout = await request(app)
@@ -165,11 +189,12 @@ describe(
           .set("X-Tenant-ID", tenantId);
         expect(beforeLogout.status).toBe(200);
 
-        // 3. Logout providing the Bearer token
+        // 3. Logout providing the Bearer token and HttpOnly refresh cookie
         const logoutRes = await request(app)
           .post("/api/v1/auth/logout")
           .set("Authorization", `Bearer ${freshAccessToken}`)
-          .send({ refreshToken });
+          .set("Cookie", [`refreshToken=${refreshToken}`])
+          .send();
         expect(logoutRes.status).toBe(200);
 
         // 4. Immediately attempt to use that same access token
@@ -229,6 +254,28 @@ describe(
         const verifyResult = await auditService.verifyChain(tenantId);
         expect(verifyResult.isValid).toBe(true);
         expect(verifyResult.totalEntries).toBe(3);
+
+        // Verify bounded keyset pagination on auditRepository.listForTenant (no OFFSET)
+        const auditPage1 = await withTenantTransaction(tenantId, (client) =>
+          auditRepository.listForTenant(client, tenantId, { limit: 2 }),
+        );
+        expect(auditPage1.items).toHaveLength(2);
+        expect(auditPage1.pageInfo.hasNextPage).toBe(true);
+        expect(auditPage1.pageInfo.endCursor).toBeTruthy();
+
+        const auditPage2 = await withTenantTransaction(tenantId, (client) =>
+          auditRepository.listForTenant(client, tenantId, {
+            limit: 2,
+            cursor: auditPage1.pageInfo.endCursor ?? undefined,
+          }),
+        );
+        expect(auditPage2.items).toHaveLength(1);
+        expect(auditPage2.pageInfo.hasNextPage).toBe(false);
+        const seenAuditIds = [
+          ...auditPage1.items.map((a) => a.id),
+          ...auditPage2.items.map((a) => a.id),
+        ];
+        expect(new Set(seenAuditIds).size).toBe(3);
       });
 
       it("should enforce database-level immutability trigger preventing UPDATE and DELETE", async () => {
@@ -377,6 +424,125 @@ describe(
         expect(searchRes.status).toBe(200);
         expect(searchRes.body.data.items.length).toBeGreaterThanOrEqual(1);
         expect(searchRes.body.data.items[0].title).toBe("Deploy Kubernetes cluster on AWS");
+      });
+    });
+
+    // ===========================================================================
+    // 5. Redis Outage Resilience (Milestone 5.7 - Phase 0.8)
+    // ===========================================================================
+    describe("Redis Outage Resilience & Fail-Open / Fail-Closed Boundaries", () => {
+      it("should fail fast under commandTimeout instead of hanging when Redis stops responding", async () => {
+        // Spin up a frozen TCP server that accepts sockets but never sends a Redis reply
+        const activeSockets = new Set<net.Socket>();
+        const blackholeServer = net.createServer((socket) => {
+          activeSockets.add(socket);
+          socket.on("close", () => activeSockets.delete(socket));
+          // Intentionally ignore incoming bytes
+        });
+
+        await new Promise<void>((resolve) => {
+          blackholeServer.listen(0, "127.0.0.1", () => resolve());
+        });
+
+        const address = blackholeServer.address();
+        if (!address || typeof address === "string") {
+          throw new Error("Failed to bind blackhole TCP server");
+        }
+
+        const outageClient = new Redis({
+          ...appRedisOptions,
+          host: "127.0.0.1",
+          port: address.port,
+          retryStrategy: () => null, // Do not keep reconnecting after test failure
+        });
+        outageClient.on("error", () => {
+          // Suppress expected connection/timeout errors in test runner
+        });
+
+        try {
+          const startedAt = Date.now();
+          await expect(outageClient.exists("denylist:jwt:outage-check")).rejects.toThrow(
+            /timed out|connection is closed/i,
+          );
+          const elapsedMs = Date.now() - startedAt;
+
+          // Must reject quickly (commandTimeout: 500ms) rather than hanging indefinitely
+          expect(elapsedMs).toBeLessThan(1500);
+        } finally {
+          outageClient.disconnect(false);
+          for (const socket of activeSockets) {
+            socket.destroy();
+          }
+          await new Promise<void>((resolve) => blackholeServer.close(() => resolve()));
+        }
+      });
+
+      it("should fail open on rate limiter when Redis errors so public login stays available", async () => {
+        const evalSpy = vi
+          .spyOn(redis, "eval")
+          .mockRejectedValueOnce(new Error("Command timed out"));
+
+        try {
+          const res = await request(app).post("/api/v1/auth/login").send({
+            email: "nonexistent@example.com",
+            password: "wrong-password",
+          });
+
+          // Rate limiter failed open -> request reached auth controller (401, not 500/503)
+          expect(res.status).toBe(401);
+          expect(res.body.code).toBe("INVALID_CREDENTIALS");
+        } finally {
+          evalSpy.mockRestore();
+        }
+      });
+
+      it("should fail closed with 503 on JWT denylist check when Redis errors", async () => {
+        const evalSpy = vi
+          .spyOn(redis, "eval")
+          .mockRejectedValueOnce(new Error("Command timed out"));
+        const existsSpy = vi
+          .spyOn(redis, "exists")
+          .mockRejectedValueOnce(new Error("Command timed out"));
+
+        try {
+          const res = await request(app)
+            .get("/api/v1/projects")
+            .set("Authorization", `Bearer ${userToken}`)
+            .set("X-Tenant-ID", tenantId);
+
+          expect(res.status).toBe(503);
+          expect(res.body.code).toBe("AUTH_REVOCATION_UNAVAILABLE");
+        } finally {
+          evalSpy.mockRestore();
+          existsSpy.mockRestore();
+        }
+      });
+
+      it("should fail closed with 503 on Idempotency-Key when Redis errors", async () => {
+        const evalSpy = vi
+          .spyOn(redis, "eval")
+          .mockRejectedValueOnce(new Error("Command timed out"));
+        const existsSpy = vi.spyOn(redis, "exists").mockResolvedValueOnce(0);
+        const setSpy = vi.spyOn(redis, "set").mockRejectedValueOnce(new Error("Command timed out"));
+
+        try {
+          const res = await request(app)
+            .post("/api/v1/tasks")
+            .set("Authorization", `Bearer ${userToken}`)
+            .set("X-Tenant-ID", tenantId)
+            .set("Idempotency-Key", uuidv7())
+            .send({
+              projectId: uuidv7(),
+              title: "Should Fail Closed Under Outage",
+            });
+
+          expect(res.status).toBe(503);
+          expect(res.body.code).toBe("IDEMPOTENCY_UNAVAILABLE");
+        } finally {
+          evalSpy.mockRestore();
+          existsSpy.mockRestore();
+          setSpy.mockRestore();
+        }
       });
     });
   },

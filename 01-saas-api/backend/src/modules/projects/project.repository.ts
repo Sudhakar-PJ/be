@@ -1,6 +1,12 @@
 import { type PoolClient } from "pg";
 import { withTenantTransaction } from "../../config/database";
 import { type ProjectResponse } from "./project.schema";
+import {
+  buildKeysetPage,
+  resolveKeysetParams,
+  type KeysetOptions,
+  type PaginatedResult,
+} from "../../lib/pagination";
 
 export interface ProjectRecord {
   id: string;
@@ -81,16 +87,43 @@ export class ProjectRepository {
    * Lists all projects belonging to the active tenant, ordered newest first.
    * Leverages composite index: idx_projects_tenant_created (tenant_id, created_at DESC).
    */
-  async findAllByTenant(tenantId: string, client?: PoolClient): Promise<ProjectRecord[]> {
-    const run = async (c: PoolClient): Promise<ProjectRecord[]> => {
+  async findAllByTenant(
+    tenantId: string,
+    options: KeysetOptions = {},
+    client?: PoolClient,
+  ): Promise<PaginatedResult<ProjectResponse>> {
+    interface ProjectKeysetRow extends ProjectRecord {
+      cursor_ts: string;
+    }
+
+    const { cursorPayload, limit, fetchLimit } = resolveKeysetParams(options);
+
+    const run = async (c: PoolClient): Promise<PaginatedResult<ProjectResponse>> => {
+      const conditions: string[] = ["tenant_id = $1"];
+      const values: unknown[] = [tenantId];
+      let paramIndex = 2;
+
+      if (cursorPayload) {
+        conditions.push(
+          `(created_at, id) < ($${paramIndex++}::timestamptz, $${paramIndex++}::uuid)`,
+        );
+        values.push(cursorPayload.createdAt, cursorPayload.id);
+      }
+
+      values.push(fetchLimit);
+
       const sql = `
-        SELECT id, tenant_id, name, key, description, created_by, created_at, updated_at
+        SELECT
+          id, tenant_id, name, key, description, created_by, created_at, updated_at,
+          to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_ts
         FROM projects
-        WHERE tenant_id = $1
-        ORDER BY created_at DESC;
+        WHERE ${conditions.join(" AND ")}
+        ORDER BY created_at DESC, id DESC
+        LIMIT $${paramIndex};
       `;
-      const result = await c.query<ProjectRecord>(sql, [tenantId]);
-      return result.rows;
+
+      const result = await c.query<ProjectKeysetRow>(sql, values);
+      return buildKeysetPage(result.rows, limit, toProjectResponse);
     };
 
     return client ? run(client) : withTenantTransaction(tenantId, run);

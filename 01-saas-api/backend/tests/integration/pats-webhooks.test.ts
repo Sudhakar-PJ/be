@@ -1,6 +1,6 @@
 import http from "http";
 import request from "supertest";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { uuidv7 } from "uuidv7";
 import { app } from "../../src/app";
 import { pool, withTenantTransaction } from "../../src/config/database";
@@ -9,6 +9,7 @@ import { notificationWorker, webhookWorker } from "../../src/jobs/worker";
 import { verifyWebhookSignature } from "../../src/lib/webhook-signature";
 import { webhookRepository } from "../../src/modules/webhooks/webhook.repository";
 import { WebhookDeliveryService } from "../../src/services/webhook-delivery.service";
+import { outboxRelayService } from "../../src/services/outbox-relay.service";
 
 interface CapturedWebhookRequest {
   headers: http.IncomingHttpHeaders;
@@ -447,6 +448,48 @@ describe("Milestone 5: PAT Scopes, HMAC Webhooks & Circuit Breaker", { timeout: 
       expect(logsRes.status).toBe(200);
       expect(logsRes.body.data.deliveries).toHaveLength(3);
       expect(logsRes.body.data.deliveries[0].responseStatus).toBe(404);
+      expect(logsRes.body.data.pageInfo).toEqual({
+        hasNextPage: false,
+        endCursor: expect.any(String),
+      });
+
+      // Bounded query validation on deliveries
+      for (const badLimit of ["abc", "0", "101"]) {
+        const invalidRes = await request(app)
+          .get(`/api/v1/webhooks/${brokenSubId}/deliveries?limit=${badLimit}`)
+          .set("Authorization", `Bearer ${adminToken}`)
+          .set("X-Tenant-ID", tenantId);
+
+        expect(invalidRes.status).toBe(422);
+        expect(invalidRes.body.code).toBe("VALIDATION_ERROR");
+      }
+
+      // Keyset pagination across all 3 deliveries with limit=2
+      const page1 = await request(app)
+        .get(`/api/v1/webhooks/${brokenSubId}/deliveries?limit=2`)
+        .set("Authorization", `Bearer ${adminToken}`)
+        .set("X-Tenant-ID", tenantId);
+
+      expect(page1.status).toBe(200);
+      expect(page1.body.data.deliveries).toHaveLength(2);
+      expect(page1.body.data.pageInfo.hasNextPage).toBe(true);
+
+      const page2 = await request(app)
+        .get(
+          `/api/v1/webhooks/${brokenSubId}/deliveries?limit=2&cursor=${page1.body.data.pageInfo.endCursor}`,
+        )
+        .set("Authorization", `Bearer ${adminToken}`)
+        .set("X-Tenant-ID", tenantId);
+
+      expect(page2.status).toBe(200);
+      expect(page2.body.data.deliveries).toHaveLength(1);
+      expect(page2.body.data.pageInfo.hasNextPage).toBe(false);
+
+      const seenDeliveryIds = [
+        ...(page1.body.data.deliveries as Array<{ id: string }>).map((d) => d.id),
+        ...(page2.body.data.deliveries as Array<{ id: string }>).map((d) => d.id),
+      ];
+      expect(new Set(seenDeliveryIds).size).toBe(3);
     });
   });
   // ===========================================================================
@@ -563,6 +606,348 @@ describe("Milestone 5: PAT Scopes, HMAC Webhooks & Circuit Breaker", { timeout: 
       expect(res.status).toBe(200);
       const subIds = res.body.data.subscriptions.map((s: { id: string }) => s.id);
       expect(subIds).not.toContain(victimSubId);
+    });
+    describe("Transactional Outbox Crash-Recovery & Retry Guarantees", () => {
+      const outboxTenantId = uuidv7();
+      const outboxProjectId = uuidv7();
+      let outboxToken: string;
+
+      beforeAll(async () => {
+        await pool.query(`INSERT INTO tenants (id, name, slug) VALUES ($1, 'Outbox Corp', $2)`, [
+          outboxTenantId,
+          `outbox-corp-${Date.now()}`,
+        ]);
+
+        const signupRes = await request(app)
+          .post("/api/v1/auth/signup")
+          .send({
+            email: `outbox_admin_${Date.now()}@example.com`,
+            password: "StrongPassword123!",
+            fullName: "Outbox Admin",
+          });
+
+        outboxToken = signupRes.body.data.accessToken;
+        const outboxUserId = signupRes.body.data.user.id;
+
+        await pool.query(
+          `INSERT INTO tenant_members (tenant_id, user_id, role) VALUES ($1, $2, 'ADMIN')`,
+          [outboxTenantId, outboxUserId],
+        );
+
+        await withTenantTransaction(outboxTenantId, (client) =>
+          client.query(
+            `INSERT INTO projects (id, tenant_id, name, key, created_by) VALUES ($1, $2, 'Outbox Proj', 'OUT', $3)`,
+            [outboxProjectId, outboxTenantId, outboxUserId],
+          ),
+        );
+
+        const subRes = await request(app)
+          .post("/api/v1/webhooks")
+          .set("Authorization", `Bearer ${outboxToken}`)
+          .set("X-Tenant-ID", outboxTenantId)
+          .send({
+            url: receiverUrl,
+            events: ["task.created"],
+          });
+
+        expect(subRes.status).toBe(201);
+      });
+
+      it("should still deliver webhook after simulated crash between DB commit and BullMQ enqueue", async () => {
+        // Simulate process crash right after DB commit (trigger never executes)
+        const triggerSpy = vi.spyOn(outboxRelayService, "trigger").mockResolvedValueOnce();
+
+        let createdTaskId: string;
+        try {
+          const taskRes = await request(app)
+            .post("/api/v1/tasks")
+            .set("Authorization", `Bearer ${outboxToken}`)
+            .set("X-Tenant-ID", outboxTenantId)
+            .send({
+              projectId: outboxProjectId,
+              title: "Crash Between Commit And Enqueue",
+              priority: "URGENT",
+            });
+
+          expect(taskRes.status).toBe(201);
+          createdTaskId = taskRes.body.data.task.id;
+        } finally {
+          triggerSpy.mockRestore();
+        }
+
+        // Immediately after crash: zero webhooks sent, but outbox row is durably PENDING
+        expect(receivedRequests).toHaveLength(0);
+        const pendingRes = await pool.query<{ id: string; status: string }>(
+          `SELECT id, status FROM outbox_events WHERE tenant_id = $1 AND event_type = 'webhook.fanout'`,
+          [outboxTenantId],
+        );
+        expect(pendingRes.rows).toHaveLength(1);
+        expect(pendingRes.rows[0]?.status).toBe("PENDING");
+        const outboxId = pendingRes.rows[0]!.id;
+
+        // Simulate worker restart polling the outbox
+        const relayed = await outboxRelayService.processBatch();
+        expect(relayed).toBeGreaterThanOrEqual(1);
+
+        await waitFor(() => receivedRequests.length === 1);
+        expect(receivedRequests[0]?.body.event).toBe("task.created");
+        expect((receivedRequests[0]?.body.data as { id: string }).id).toBe(createdTaskId);
+
+        const processedRes = await pool.query<{ status: string }>(
+          `SELECT status FROM outbox_events WHERE id = $1`,
+          [outboxId],
+        );
+        expect(processedRes.rows[0]?.status).toBe("PROCESSED");
+      });
+
+      it("should reclaim stale PROCESSING outbox leases if a relay worker crashes mid-batch", async () => {
+        const staleId = uuidv7();
+        const staleTaskId = uuidv7();
+        await pool.query(
+          `INSERT INTO outbox_events (id, tenant_id, event_type, payload, status, updated_at)
+         VALUES ($1, $2, 'webhook.fanout', $3, 'PROCESSING', CURRENT_TIMESTAMP - INTERVAL '60 seconds')`,
+          [
+            staleId,
+            outboxTenantId,
+            JSON.stringify({
+              tenantId: outboxTenantId,
+              event: "task.created",
+              data: { id: staleTaskId, title: "Stale Lease Task" },
+              correlationId: uuidv7(),
+              occurredAt: new Date().toISOString(),
+            }),
+          ],
+        );
+
+        await outboxRelayService.processBatch();
+
+        await waitFor(() => receivedRequests.length === 1);
+        expect((receivedRequests[0]?.body.data as { id: string }).id).toBe(staleTaskId);
+
+        const checkRes = await pool.query<{ status: string }>(
+          `SELECT status FROM outbox_events WHERE id = $1`,
+          [staleId],
+        );
+        expect(checkRes.rows[0]?.status).toBe("PROCESSED");
+      });
+
+      it("should retry outbox event with backoff if Redis/BullMQ fails during relay", async () => {
+        const triggerSpy = vi.spyOn(outboxRelayService, "trigger").mockResolvedValueOnce();
+        let retryTaskId: string;
+
+        try {
+          const taskRes = await request(app)
+            .post("/api/v1/tasks")
+            .set("Authorization", `Bearer ${outboxToken}`)
+            .set("X-Tenant-ID", outboxTenantId)
+            .send({
+              projectId: outboxProjectId,
+              title: "Outbox Retry On Redis Outage",
+            });
+          expect(taskRes.status).toBe(201);
+          retryTaskId = taskRes.body.data.task.id;
+        } finally {
+          triggerSpy.mockRestore();
+        }
+
+        // Force BullMQ enqueue to fail during first relay attempt
+        const addSpy = vi
+          .spyOn(webhooksQueue, "add")
+          .mockRejectedValueOnce(new Error("Simulated Redis ECONNREFUSED"));
+
+        try {
+          await outboxRelayService.processBatch();
+        } finally {
+          addSpy.mockRestore();
+        }
+
+        const retryRowRes = await pool.query<{
+          id: string;
+          status: string;
+          attempts: number;
+          last_error: string | null;
+        }>(
+          `SELECT id, status, attempts, last_error
+         FROM outbox_events
+         WHERE tenant_id = $1 AND status = 'PENDING'
+         ORDER BY created_at DESC
+         LIMIT 1`,
+          [outboxTenantId],
+        );
+
+        expect(retryRowRes.rows[0]?.status).toBe("PENDING");
+        expect(retryRowRes.rows[0]?.attempts).toBe(1);
+        expect(retryRowRes.rows[0]?.last_error).toMatch(/ECONNREFUSED/);
+
+        // Fast-forward next_attempt_at so test doesn't sleep 2s for exponential backoff
+        const retryOutboxId = retryRowRes.rows[0]!.id;
+        await pool.query(
+          `UPDATE outbox_events SET next_attempt_at = CURRENT_TIMESTAMP WHERE id = $1`,
+          [retryOutboxId],
+        );
+
+        await outboxRelayService.processBatch();
+        await waitFor(() => receivedRequests.length === 1);
+        expect((receivedRequests[0]?.body.data as { id: string }).id).toBe(retryTaskId);
+      });
+
+      it("should roll back outbox events when the business transaction fails", async () => {
+        const countBefore = await pool.query<{ count: string }>(
+          `SELECT COUNT(*)::text AS count FROM outbox_events WHERE tenant_id = $1`,
+          [outboxTenantId],
+        );
+
+        const failedRes = await request(app)
+          .post("/api/v1/tasks")
+          .set("Authorization", `Bearer ${outboxToken}`)
+          .set("X-Tenant-ID", outboxTenantId)
+          .send({
+            projectId: outboxProjectId,
+            title: "Should Rollback Together",
+            assigneeId: uuidv7(), // Not a tenant member -> throws 400 INVALID_ASSIGNEE
+          });
+
+        expect(failedRes.status).toBe(400);
+
+        const countAfter = await pool.query<{ count: string }>(
+          `SELECT COUNT(*)::text AS count FROM outbox_events WHERE tenant_id = $1`,
+          [outboxTenantId],
+        );
+        expect(countAfter.rows[0]?.count).toBe(countBefore.rows[0]?.count);
+      });
+    });
+  });
+
+  describe("Bounded Queries, Keyset Pagination & Cross-Route Idempotency", () => {
+    it("should reject invalid pagination limits on GET /api/v1/pats and GET /api/v1/webhooks", async () => {
+      for (const badLimit of ["abc", "-5", "101"]) {
+        const patRes = await request(app)
+          .get(`/api/v1/pats?limit=${badLimit}`)
+          .set("Authorization", `Bearer ${adminToken}`)
+          .set("X-Tenant-ID", tenantId);
+
+        expect(patRes.status).toBe(422);
+        expect(patRes.body.code).toBe("VALIDATION_ERROR");
+
+        const whRes = await request(app)
+          .get(`/api/v1/webhooks?limit=${badLimit}`)
+          .set("Authorization", `Bearer ${adminToken}`)
+          .set("X-Tenant-ID", tenantId);
+
+        expect(whRes.status).toBe(422);
+        expect(whRes.body.code).toBe("VALIDATION_ERROR");
+      }
+    });
+
+    it("should enforce Idempotency-Key on POST /api/v1/pats and POST /api/v1/webhooks without cross-route collision", async () => {
+      const sharedIdempotencyKey = uuidv7();
+
+      // 1. Mint PAT with Idempotency-Key -> 201 Created
+      const patCreate1 = await request(app)
+        .post("/api/v1/pats")
+        .set("Authorization", `Bearer ${adminToken}`)
+        .set("X-Tenant-ID", tenantId)
+        .set("Idempotency-Key", sharedIdempotencyKey)
+        .send({ name: "Idempotent CI Token", scopes: ["tasks:read"] });
+
+      expect(patCreate1.status).toBe(201);
+      expect(patCreate1.headers["x-cache-lookup"]).toBeUndefined();
+
+      // 2. Retry exact same PAT request -> replays cached 201 with HIT-IDEMPOTENT
+      const patCreate2 = await request(app)
+        .post("/api/v1/pats")
+        .set("Authorization", `Bearer ${adminToken}`)
+        .set("X-Tenant-ID", tenantId)
+        .set("Idempotency-Key", sharedIdempotencyKey)
+        .send({ scopes: ["tasks:read"], name: "Idempotent CI Token" });
+
+      expect(patCreate2.status).toBe(201);
+      expect(patCreate2.headers["x-cache-lookup"]).toBe("HIT-IDEMPOTENT");
+      expect(patCreate2.body.data.pat.id).toBe(patCreate1.body.data.pat.id);
+
+      // 3. Reusing same key with different PAT payload -> 422 payload mismatch
+      const patMismatch = await request(app)
+        .post("/api/v1/pats")
+        .set("Authorization", `Bearer ${adminToken}`)
+        .set("X-Tenant-ID", tenantId)
+        .set("Idempotency-Key", sharedIdempotencyKey)
+        .send({ name: "Different Token Name", scopes: ["tasks:write"] });
+
+      expect(patMismatch.status).toBe(422);
+      expect(patMismatch.body.code).toBe("IDEMPOTENCY_KEY_PAYLOAD_MISMATCH");
+
+      // 4. Reusing the exact same Idempotency-Key on POST /api/v1/webhooks must NOT collide
+      const whCreate1 = await request(app)
+        .post("/api/v1/webhooks")
+        .set("Authorization", `Bearer ${adminToken}`)
+        .set("X-Tenant-ID", tenantId)
+        .set("Idempotency-Key", sharedIdempotencyKey)
+        .send({ url: "https://example.com/idempotent-hook", events: ["task.created"] });
+
+      expect(whCreate1.status).toBe(201);
+      expect(whCreate1.headers["x-cache-lookup"]).toBeUndefined();
+
+      // 5. Retry webhook creation -> replays cached 201
+      const whCreate2 = await request(app)
+        .post("/api/v1/webhooks")
+        .set("Authorization", `Bearer ${adminToken}`)
+        .set("X-Tenant-ID", tenantId)
+        .set("Idempotency-Key", sharedIdempotencyKey)
+        .send({ events: ["task.created"], url: "https://example.com/idempotent-hook" });
+
+      expect(whCreate2.status).toBe(201);
+      expect(whCreate2.headers["x-cache-lookup"]).toBe("HIT-IDEMPOTENT");
+      expect(whCreate2.body.data.subscription.id).toBe(whCreate1.body.data.subscription.id);
+    });
+
+    it("should paginate GET /api/v1/pats and GET /api/v1/webhooks using keyset cursors", async () => {
+      const seenPatIds: string[] = [];
+      let patCursor: string | null = null;
+      do {
+        const url: string = patCursor
+          ? `/api/v1/pats?limit=1&cursor=${patCursor}`
+          : "/api/v1/pats?limit=1";
+        const res = await request(app)
+          .get(url)
+          .set("Authorization", `Bearer ${adminToken}`)
+          .set("X-Tenant-ID", tenantId);
+
+        expect(res.status).toBe(200);
+        expect(res.body.data.pats.length).toBeLessThanOrEqual(1);
+        for (const pat of res.body.data.pats as Array<{ id: string }>) {
+          seenPatIds.push(pat.id);
+        }
+        patCursor = res.body.data.pageInfo.hasNextPage
+          ? (res.body.data.pageInfo.endCursor as string)
+          : null;
+      } while (patCursor);
+
+      expect(seenPatIds.length).toBeGreaterThanOrEqual(2);
+      expect(new Set(seenPatIds).size).toBe(seenPatIds.length);
+
+      const seenWebhookIds: string[] = [];
+      let whCursor: string | null = null;
+      do {
+        const url: string = whCursor
+          ? `/api/v1/webhooks?limit=1&cursor=${whCursor}`
+          : "/api/v1/webhooks?limit=1";
+        const res = await request(app)
+          .get(url)
+          .set("Authorization", `Bearer ${adminToken}`)
+          .set("X-Tenant-ID", tenantId);
+
+        expect(res.status).toBe(200);
+        expect(res.body.data.subscriptions.length).toBeLessThanOrEqual(1);
+        for (const sub of res.body.data.subscriptions as Array<{ id: string }>) {
+          seenWebhookIds.push(sub.id);
+        }
+        whCursor = res.body.data.pageInfo.hasNextPage
+          ? (res.body.data.pageInfo.endCursor as string)
+          : null;
+      } while (whCursor);
+
+      expect(seenWebhookIds.length).toBeGreaterThanOrEqual(2);
+      expect(new Set(seenWebhookIds).size).toBe(seenWebhookIds.length);
     });
   });
 });

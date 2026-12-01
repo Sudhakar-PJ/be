@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { uuidv7 } from "uuidv7";
 import { logger } from "../config/logger";
 import { enqueueWebhookDelivery } from "../jobs/queues";
@@ -15,6 +16,25 @@ export interface DispatchWebhookEventInput {
   actorId?: string | undefined;
   event: DispatchableWebhookEvent;
   data: Record<string, unknown>;
+  correlationId?: string | undefined;
+  occurredAt?: string | undefined;
+  outboxEventId?: string | undefined;
+  throwOnFailure?: boolean | undefined;
+}
+
+/**
+ * Derives a deterministic RFC 4122 UUID from a seed string so retried outbox
+ * fan-outs produce identical BullMQ jobIds and never enqueue duplicates.
+ */
+function deterministicUuid(seed: string): string {
+  const hex = crypto.createHash("sha256").update(seed).digest("hex");
+  const part1 = hex.slice(0, 8);
+  const part2 = hex.slice(8, 12);
+  const part3 = `4${hex.slice(13, 16)}`;
+  const variantNibble = ((parseInt(hex.slice(16, 17), 16) & 0x3) | 0x8).toString(16);
+  const part4 = `${variantNibble}${hex.slice(17, 20)}`;
+  const part5 = hex.slice(20, 32);
+  return `${part1}-${part2}-${part3}-${part4}-${part5}`;
 }
 
 export class WebhookDispatcherService {
@@ -23,9 +43,6 @@ export class WebhookDispatcherService {
   /**
    * Queries active tenant subscriptions matching `event` (or '*') and
    * fans out one independent BullMQ delivery job per matching subscription.
-   *
-   * Never throws into the caller's HTTP transaction: failures are logged
-   * with correlation context so primary API mutations stay resilient.
    */
   async dispatch(input: DispatchWebhookEventInput): Promise<void> {
     try {
@@ -35,12 +52,15 @@ export class WebhookDispatcherService {
         return;
       }
 
-      const correlationId = getCorrelationId() ?? uuidv7();
-      const occurredAt = new Date().toISOString();
+      const correlationId = input.correlationId ?? getCorrelationId() ?? uuidv7();
+      const occurredAt = input.occurredAt ?? new Date().toISOString();
 
       const results = await Promise.allSettled(
         subscribers.map(async (sub) => {
-          const deliveryId = uuidv7();
+          const deliveryId = input.outboxEventId
+            ? deterministicUuid(`${input.outboxEventId}:${sub.id}`)
+            : uuidv7();
+
           const payload: Record<string, unknown> = {
             id: deliveryId,
             event: input.event,
@@ -62,17 +82,24 @@ export class WebhookDispatcherService {
         }),
       );
 
-      const failedCount = results.filter((r) => r.status === "rejected").length;
-      if (failedCount > 0) {
+      const rejected = results.filter((r): r is PromiseRejectedResult => r.status === "rejected");
+      if (rejected.length > 0) {
         logger.error(
           {
             tenantId: input.tenantId,
             event: input.event,
             totalSubscribers: subscribers.length,
-            failedCount,
+            failedCount: rejected.length,
           },
           "One or more webhook delivery jobs failed to enqueue",
         );
+
+        if (input.throwOnFailure) {
+          const firstReason = rejected[0]?.reason;
+          throw firstReason instanceof Error
+            ? firstReason
+            : new Error(String(firstReason ?? "Webhook enqueue failed"));
+        }
       } else {
         logger.debug(
           {
@@ -92,6 +119,9 @@ export class WebhookDispatcherService {
         },
         "Failed to dispatch webhook event",
       );
+      if (input.throwOnFailure) {
+        throw err;
+      }
     }
   }
 }

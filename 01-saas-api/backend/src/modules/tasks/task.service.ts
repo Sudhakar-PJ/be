@@ -1,7 +1,16 @@
 import { uuidv7 } from "uuidv7";
-import { ConflictError, NotFoundError, BadRequestError } from "../../lib/apiError";
+import { withTenantTransaction } from "../../config/database";
+import { logger } from "../../config/logger";
+import { BadRequestError, ConflictError, NotFoundError } from "../../lib/apiError";
+import { getCorrelationId } from "../../lib/context";
 import { decodeCursor } from "../../lib/pagination";
+import { tasksCreatedTotal } from "../../metrics/business.metrics";
+import { outboxRelayService, OutboxRelayService } from "../../services/outbox-relay.service";
+import { auditService } from "../audit/audit.service";
+import { userRepository, UserRepository } from "../auth/user.repository";
+import { outboxRepository, OutboxRepository } from "../outbox/outbox.repository";
 import { projectRepository, ProjectRepository } from "../projects/project.repository";
+import { taskRepository, TaskRepository, toTaskResponse } from "./task.repository";
 import {
   type CreateTaskInput,
   type ListTasksQuery,
@@ -9,42 +18,19 @@ import {
   type TaskResponse,
   type UpdateTaskInput,
 } from "./task.schema";
-import { taskRepository, TaskRepository, toTaskResponse } from "./task.repository";
-import { userRepository, UserRepository } from "../auth/user.repository";
-import { enqueueTaskAssignedNotification } from "../../jobs/queues";
-import { getCorrelationId } from "../../lib/context";
-import { logger } from "../../config/logger";
-import {
-  webhookDispatcherService,
-  WebhookDispatcherService,
-} from "../../services/webhook-dispatcher.service";
-import { pool, withTenantTransaction } from "../../config/database";
-import { tasksCreatedTotal } from "../../metrics/business.metrics";
-import { auditService } from "../audit/audit.service";
 
 export class TaskService {
   constructor(
     private readonly taskRepo: TaskRepository = taskRepository,
-    private readonly projectRepo: ProjectRepository = projectRepository,
+    private readonly _projectRepo: ProjectRepository = projectRepository,
     private readonly userRepo: UserRepository = userRepository,
-    private readonly webhookDispatcher: WebhookDispatcherService = webhookDispatcherService,
+    private readonly outboxRepo: OutboxRepository = outboxRepository,
+    private readonly outboxRelay: OutboxRelayService = outboxRelayService,
   ) {}
 
   /**
-   * Creates a new task within a project.
-   * Resolves the next sequential project number and generates a UUID v7 ID.
-   */
-  // Target file: 01-saas-api/backend/src/modules/tasks/task.service.ts
-
-  /**
-   * Creates a new task within a project.
-   * Serializes task numbering per project via row-level locking to prevent race condition collisions.
-   */
-  // Target file: 01-saas-api/backend/src/modules/tasks/task.service.ts
-
-  /**
-   * Creates a new task within a project.
-   * Serializes task numbering per project via row-level locking to prevent race condition collisions.
+   * Creates a new task within a project and atomically records all downstream
+   * notification and webhook outbox events inside the same PostgreSQL transaction.
    */
   async createTask(
     tenantId: string,
@@ -52,8 +38,10 @@ export class TaskService {
     input: CreateTaskInput,
   ): Promise<TaskResponse> {
     const taskId = uuidv7();
+    const correlationId = getCorrelationId() ?? taskId;
+    const occurredAt = new Date().toISOString();
 
-    const record = await withTenantTransaction(tenantId, async (client) => {
+    const { record, response } = await withTenantTransaction(tenantId, async (client) => {
       // 1. Lock the project row for update: serializes task numbering within this project
       const projectRes = await client.query(
         `SELECT id FROM projects WHERE id = $1 AND tenant_id = $2 FOR UPDATE;`,
@@ -67,7 +55,7 @@ export class TaskService {
         );
       }
 
-      // Verify assignee belongs to this workspace if assigned
+      // 2. Verify assignee belongs to this workspace if assigned
       if (input.assigneeId) {
         const memberCheck = await client.query(
           `SELECT 1 FROM tenant_members WHERE tenant_id = $1 AND user_id = $2;`,
@@ -81,11 +69,11 @@ export class TaskService {
         }
       }
 
-      // 2. Resolve next sequential task number safely under the project row lock
+      // 3. Resolve next sequential task number safely under the project row lock
       const nextNumber = await this.taskRepo.getNextTaskNumber(tenantId, input.projectId, client);
 
-      // 3. Persist task record
-      return this.taskRepo.create(
+      // 4. Persist task record
+      const created = await this.taskRepo.create(
         tenantId,
         {
           id: taskId,
@@ -100,44 +88,60 @@ export class TaskService {
         },
         client,
       );
-    });
 
-    // 4. Asynchronously notify assignee if assigned
-    if (record.assignee_id) {
-      try {
+      // 5. Enqueue assignment email into outbox inside the same transaction
+      if (created.assignee_id) {
         const [assignee, assigner] = await Promise.all([
-          this.userRepo.findById(record.assignee_id),
-          this.userRepo.findById(userId),
+          this.userRepo.findById(created.assignee_id, client),
+          this.userRepo.findById(userId, client),
         ]);
         if (assignee) {
-          await enqueueTaskAssignedNotification({
-            correlationId: getCorrelationId() ?? taskId,
+          await this.outboxRepo.insert(
+            {
+              tenantId,
+              eventType: "job.task_assigned",
+              payload: {
+                correlationId,
+                tenantId,
+                actorId: userId,
+                enqueuedAt: occurredAt,
+                taskId: created.id,
+                taskNumber: created.number,
+                taskTitle: created.title,
+                projectId: created.project_id,
+                assigneeId: assignee.id,
+                assigneeEmail: assignee.email,
+                assignerName: assigner?.full_name ?? "Workspace Admin",
+              },
+            },
+            client,
+          );
+        }
+      }
+
+      const dto = toTaskResponse(created);
+
+      // 6. Enqueue webhook fan-out into outbox inside the same transaction
+      await this.outboxRepo.insert(
+        {
+          tenantId,
+          eventType: "webhook.fanout",
+          payload: {
             tenantId,
             actorId: userId,
-            enqueuedAt: new Date().toISOString(),
-            taskId: record.id,
-            taskNumber: record.number,
-            taskTitle: record.title,
-            projectId: record.project_id,
-            assigneeId: assignee.id,
-            assigneeEmail: assignee.email,
-            assignerName: assigner?.full_name ?? "Workspace Admin",
-          });
-        }
-      } catch (err) {
-        logger.error({ err, taskId: record.id }, "Failed to enqueue task assignment notification");
-      }
-    }
+            event: "task.created",
+            data: { ...dto },
+            correlationId,
+            occurredAt,
+          },
+        },
+        client,
+      );
 
-    const response = toTaskResponse(record);
-
-    // 5. Fan out task.created webhook event
-    await this.webhookDispatcher.dispatch({
-      tenantId,
-      actorId: userId,
-      event: "task.created",
-      data: { ...response },
+      return { record: created, response: dto };
     });
+
+    this.outboxRelay.kick();
 
     auditService
       .recordEvent({
@@ -166,7 +170,6 @@ export class TaskService {
    * Lists tasks using cursor-based keyset pagination, filters, and full-text search.
    */
   async listTasks(tenantId: string, query: ListTasksQuery): Promise<PaginatedTasksResponse> {
-    // Decode cursor if provided
     const cursorPayload = query.cursor ? decodeCursor(query.cursor) : undefined;
     const limit = query.limit ? Number(query.limit) : 20;
     return this.taskRepo.listWithKeyset(tenantId, {
@@ -195,93 +198,128 @@ export class TaskService {
   }
 
   /**
-   * Updates an existing task with Optimistic Concurrency Control.
-   * Throws 409 Conflict if another user/process updated the version concurrently.
+   * Updates an existing task with Optimistic Concurrency Control and writes
+   * downstream outbox events atomically inside the same transaction.
    */
   async updateTask(
     tenantId: string,
+    userId: string,
     taskId: string,
     input: UpdateTaskInput,
   ): Promise<TaskResponse> {
-    // 1. Verify assignee belongs to this workspace if being updated
-    if (input.assigneeId) {
-      const memberCheck = await pool.query(
-        `SELECT 1 FROM tenant_members WHERE tenant_id = $1 AND user_id = $2;`,
-        [tenantId, input.assigneeId],
+    const correlationId = getCorrelationId() ?? taskId;
+    const occurredAt = new Date().toISOString();
+
+    const { record, response } = await withTenantTransaction(tenantId, async (client) => {
+      // 1. Verify assignee belongs to this workspace if being updated
+      if (input.assigneeId) {
+        const memberCheck = await client.query(
+          `SELECT 1 FROM tenant_members WHERE tenant_id = $1 AND user_id = $2;`,
+          [tenantId, input.assigneeId],
+        );
+        if (memberCheck.rows.length === 0) {
+          throw new BadRequestError(
+            `Assignee with ID '${input.assigneeId}' is not an active member of this workspace`,
+            "INVALID_ASSIGNEE",
+          );
+        }
+      }
+
+      // 2. Execute OCC update and capture pre-update assignee atomically
+      const {
+        record: updated,
+        previousAssigneeId,
+        concurrencyConflict,
+      } = await this.taskRepo.updateWithOCC(
+        tenantId,
+        taskId,
+        {
+          version: input.version,
+          title: input.title,
+          description: input.description,
+          status: input.status,
+          priority: input.priority,
+          assigneeId: input.assigneeId,
+        },
+        client,
       );
-      if (memberCheck.rows.length === 0) {
-        throw new BadRequestError(
-          `Assignee with ID '${input.assigneeId}' is not an active member of this workspace`,
-          "INVALID_ASSIGNEE",
+
+      if (concurrencyConflict) {
+        throw new ConflictError(
+          `This task was modified by another transaction. Please refresh and try again.`,
+          "TASK_CONCURRENCY_CONFLICT",
         );
       }
-    }
 
-    // 2. Execute OCC update
-    const { record, concurrencyConflict } = await this.taskRepo.updateWithOCC(tenantId, taskId, {
-      version: input.version,
-      title: input.title,
-      description: input.description,
-      status: input.status,
-      priority: input.priority,
-      assigneeId: input.assigneeId,
-    });
+      if (!updated) {
+        throw new NotFoundError(
+          `Task with ID '${taskId}' was not found in this workspace`,
+          "TASK_NOT_FOUND",
+        );
+      }
 
-    if (concurrencyConflict) {
-      throw new ConflictError(
-        `This task was modified by another transaction. Please refresh and try again.`,
-        "TASK_CONCURRENCY_CONFLICT",
-      );
-    }
-
-    if (!record) {
-      throw new NotFoundError(
-        `Task with ID '${taskId}' was not found in this workspace`,
-        "TASK_NOT_FOUND",
-      );
-    }
-
-    if (input.assigneeId && record.assignee_id === input.assigneeId) {
-      try {
+      // 3. Outbox notification only when assignee actually changed to a new non-null user
+      if (
+        input.assigneeId &&
+        updated.assignee_id === input.assigneeId &&
+        previousAssigneeId !== updated.assignee_id
+      ) {
         const [assignee, assigner] = await Promise.all([
-          this.userRepo.findById(input.assigneeId),
-          this.userRepo.findById(record.created_by),
+          this.userRepo.findById(input.assigneeId, client),
+          this.userRepo.findById(userId, client),
         ]);
         if (assignee) {
-          await enqueueTaskAssignedNotification({
-            correlationId: getCorrelationId() ?? taskId,
-            tenantId,
-            actorId: record.created_by,
-            enqueuedAt: new Date().toISOString(),
-            taskId: record.id,
-            taskNumber: record.number,
-            taskTitle: record.title,
-            projectId: record.project_id,
-            assigneeId: assignee.id,
-            assigneeEmail: assignee.email,
-            assignerName: assigner?.full_name ?? "A team member",
-          });
+          await this.outboxRepo.insert(
+            {
+              tenantId,
+              eventType: "job.task_assigned",
+              payload: {
+                correlationId,
+                tenantId,
+                actorId: userId,
+                enqueuedAt: occurredAt,
+                taskId: updated.id,
+                taskNumber: updated.number,
+                taskTitle: updated.title,
+                projectId: updated.project_id,
+                assigneeId: assignee.id,
+                assigneeEmail: assignee.email,
+                assignerName: assigner?.full_name ?? "Workspace Admin",
+              },
+            },
+            client,
+          );
         }
-      } catch (err) {
-        logger.error(
-          { err, taskId: record.id },
-          "Failed to enqueue task:assigned notification on update",
-        );
       }
-    }
 
-    const response = toTaskResponse(record);
+      const dto = toTaskResponse(updated);
 
-    await this.webhookDispatcher.dispatch({
-      tenantId,
-      event: "task.updated",
-      data: { ...response },
+      // 4. Outbox webhook event with real actorId
+      await this.outboxRepo.insert(
+        {
+          tenantId,
+          eventType: "webhook.fanout",
+          payload: {
+            tenantId,
+            actorId: userId,
+            event: "task.updated",
+            data: { ...dto },
+            correlationId,
+            occurredAt,
+          },
+        },
+        client,
+      );
+
+      return { record: updated, response: dto };
     });
+
+    this.outboxRelay.kick();
 
     auditService
       .recordEvent({
         tenantId,
-        actorId: null,
+        actorId: userId,
         action: "task.updated",
         resourceType: "task",
         resourceId: record.id,
@@ -295,33 +333,51 @@ export class TaskService {
   }
 
   /**
-   * Deletes a task by UUID from the tenant workspace.
+   * Deletes a task by UUID and atomically records its webhook.fanout outbox event.
    */
-  async deleteTask(tenantId: string, taskId: string): Promise<void> {
-    const deleted = await this.taskRepo.delete(tenantId, taskId);
-    if (!deleted) {
-      throw new NotFoundError(
-        `Task with ID '${taskId}' was not found in this workspace`,
-        "TASK_NOT_FOUND",
+  async deleteTask(tenantId: string, userId: string, taskId: string): Promise<void> {
+    const correlationId = getCorrelationId() ?? taskId;
+    const occurredAt = new Date().toISOString();
+
+    await withTenantTransaction(tenantId, async (client) => {
+      const deleted = await this.taskRepo.delete(tenantId, taskId, client);
+      if (!deleted) {
+        throw new NotFoundError(
+          `Task with ID '${taskId}' was not found in this workspace`,
+          "TASK_NOT_FOUND",
+        );
+      }
+
+      await this.outboxRepo.insert(
+        {
+          tenantId,
+          eventType: "webhook.fanout",
+          payload: {
+            tenantId,
+            actorId: userId,
+            event: "task.deleted",
+            data: { id: taskId },
+            correlationId,
+            occurredAt,
+          },
+        },
+        client,
       );
-    }
+    });
+
+    this.outboxRelay.kick();
+
     auditService
       .recordEvent({
         tenantId,
-        actorId: null,
+        actorId: userId,
         action: "task.deleted",
         resourceType: "task",
         resourceId: taskId,
       })
       .catch((err) => {
-        logger.error({ err, taskId: taskId }, "Failed to record task.deleted audit log");
+        logger.error({ err, taskId }, "Failed to record task.deleted audit log");
       });
-
-    await this.webhookDispatcher.dispatch({
-      tenantId,
-      event: "task.deleted",
-      data: { id: taskId },
-    });
   }
 }
 

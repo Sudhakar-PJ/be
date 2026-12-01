@@ -81,33 +81,37 @@
 
 > Found in a second code audit. Also prerequisites for Sprint 1; 0.8–0.10 are the highest priority.
 
-- [ ] **0.8 Redis Failure Must Not Hang Requests:**
+- [x] **0.8 Redis Failure Must Not Hang Requests:**
   - `src/config/redis.ts` sets `maxRetriesPerRequest: null` on the **app** client (copied from BullMQ). During a Redis outage, the JWT denylist `EXISTS` check waits forever → every authenticated request hangs.
-  - Keep `null` only on BullMQ connections; give the app client a finite retry count + command timeout. Decide fail-open vs fail-closed for the denylist and rate limiter, and test it (stop Redis mid-test).
-  - Set Redis `maxmemory-policy noeviction` (BullMQ requirement) and enable AOF persistence in `docker-compose.yml` (currently `--save "" --appendonly no` → restart loses queued jobs and the denylist).
-- [ ] **0.9 Transactional Outbox (Dual-Write Fix):**
+  - Fix: Separated `appRedisOptions` (`maxRetriesPerRequest: 1`, `connectTimeout: 2000`, `commandTimeout: 500`) from BullMQ's `redisConnectionOptions` (`maxRetriesPerRequest: null`). Implemented fail-open on `rate-limiter.ts`, fail-closed (`503 ServiceUnavailableError`) on JWT denylist (`authenticate.ts`) and `idempotency.ts`. Enabled AOF persistence (`--appendonly yes --appendfsync everysec`), `redis-data` volume, and `--maxmemory-policy noeviction` in `docker-compose.yml`. Verified with blackhole TCP socket timeout and outage boundary tests in `tests/integration/security-audit.test.ts`.
+- [x] **0.9 Transactional Outbox (Dual-Write Fix):**
   - Today: DB commit in one step, then webhook dispatch / BullMQ enqueue in another; failures are only logged (`webhook-dispatcher.service.ts`). Crash or Redis outage in between = event lost forever.
-  - Add an `outbox_events` table; insert the event **inside the same transaction** as the business write; a relay worker polls with `SELECT ... FOR UPDATE SKIP LOCKED` and enqueues into BullMQ, marking rows processed. Adversarial test: kill the process after commit and before enqueue → the event is still delivered after restart.
-- [ ] **0.10 Atomic Signup:**
-  - `auth.service.ts` inserts the user and the session in separate transactions → a failure leaves an orphan user whose email can never sign up again. Wrap both in one `withTransaction`.
-- [ ] **0.11 Keyset Cursor Precision Bug:**
-  - The cursor encodes `created_at` via `toISOString()` (millisecond precision) but Postgres stores microseconds → rows created in the same millisecond are skipped. Either cursor on the UUIDv7 `id` alone, or encode the full-precision timestamp (`created_at::text`). Test: insert 50 rows in one statement, paginate with limit 7, assert all 50 are seen exactly once.
-- [ ] **0.12 Idempotency Key Scoping:**
-  - `src/middleware/idempotency.ts` scopes keys by tenant only. Scope by `tenant + user + method + route`, store a SHA-256 of the request body, and return `422` if the same key arrives with a different body (Stripe semantics).
-- [ ] **0.13 Bounded Queries Everywhere:**
+  - Fix: Added `outbox_events` table via Migration 009 with partial polling/lease indexes (`idx_outbox_pending_poll`, `idx_outbox_stale_processing`). Moved `webhook.fanout`, `job.task_assigned`, and `job.welcome_email` writes inside the domain `withTransaction`/`withTenantTransaction` calls (`project.service.ts`, `task.service.ts`, `auth.service.ts`). Built `OutboxRepository` (`FOR UPDATE SKIP LOCKED` + stale lease recovery) and `OutboxRelayService` with deterministic BullMQ `jobId` deduplication, exponential backoff retries, and worker polling (`worker.ts`). Verified crash-between-commit-and-enqueue, stale lease recovery, Redis retry backoff, and rollback atomicity in `tests/integration/pats-webhooks.test.ts` (84/84 tests passing, 0 unhandled errors).
+- [x] **0.10 Atomic Signup:**
+  - `auth.service.ts` inserts the user and the session in separate transactions → a failure leaves an orphan user whose email can never sign up again.
+  - Fix: Wrapped `userRepository.create`, `sessionRepository.create`, and `outboxRepository.insert` inside one `withTransaction`. Verified with simulated session failure rollback test in `tests/integration/auth.test.ts`.
+- [x] **0.11 Keyset Cursor Precision Bug:**
+  - The cursor encodes `created_at` via `toISOString()` (millisecond precision) but Postgres stores microseconds → rows created in the same millisecond are skipped.
+  - Fix: Added `getCursor` callback to `buildPaginatedResult` in `src/lib/pagination.ts` and selected full 6-digit microsecond UTC timestamp (`to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`) for cursor encoding in `task.repository.ts`. Verified by inserting 50 rows in a single SQL statement and paginating with `limit=7` across 8 pages with all 50 rows seen once (`tests/integration/tasks.test.ts`).
+- [x] **0.12 Idempotency Key Scoping:**
+  - `src/middleware/idempotency.ts` scopes keys by tenant only.
+  - Fix: Scoped Redis keys by `(tenantId, actorId, method, normalizedRoute, idempotencyKey)`, hashed canonicalized request bodies (`canonicalizeJson`) with SHA-256 on both `PROCESSING` and `COMPLETED` records, and returned `422 Unprocessable Entity` (`IDEMPOTENCY_KEY_PAYLOAD_MISMATCH`) on payload mismatch. Verified key-order insensitivity, `422` mismatch rejection, and per-user isolation in `tests/integration/tasks.test.ts`.
+- [x] **0.13 Bounded Queries Everywhere:**
   - `webhook.controller.ts` uses `parseInt(limit)` with no upper bound or NaN check (`?limit=abc` → 500, `?limit=1000000` → everything). The project, PAT, and webhook list repositories have no `LIMIT` at all. The audit log uses OFFSET.
-  - Validate every `limit` with Zod (`.int().min(1).max(100).default(20)`) and add keyset pagination to every list endpoint.
-- [ ] **0.14 Database Driver Hardening (`src/config/database.ts`):**
+  - Fix: Added shared `paginationQueryFields` / `paginationQuerySchema` (`.int().min(1).max(100).default(20)`), `resolveKeysetParams`, and `buildKeysetPage` in `src/lib/pagination.ts`. Converted `project`, `pat`, `webhook`, `webhook_deliveries`, and `audit` repositories to microsecond-accurate bounded keyset pagination (zero `OFFSET`), mounted Zod validation on all list routes, and mounted `idempotency` on `POST /projects`, `POST /pats`, and `POST /webhooks`. Verified bounds (`422`), keyset pagination, and cross-route idempotency in `tests/integration/pats-webhooks.test.ts`, `tenant-projects.test.ts`, and `security-audit.test.ts`.
+- [x] **0.14 Database Driver Hardening (`src/config/database.ts`):**
   - Set `statement_timeout`, `idle_in_transaction_session_timeout`, and `query_timeout` on the pool.
-  - If `ROLLBACK` throws, the original error is hidden and a broken client goes back to the pool. Preserve the original error and call `client.release(err)` so the pool discards the connection.
-  - Failed queries log raw `params` (password hashes, token hashes, webhook secrets). Stop logging params, or redact them.
-- [ ] **0.15 Tenant-Safe Foreign Keys & FK Indexes:**
+  - Fix: Configured `query_timeout: 15000` on `pg.Pool`, enforced transaction-local `statement_timeout` (`10s`) and `idle_in_transaction_session_timeout` (`15s`) via `set_config(..., true)` inside `executeInTransaction` (PgBouncer/Neon-pooler safe), preserved original errors and called `client.release(releaseError)` when `ROLLBACK` fails, and redacted raw `params` / Postgres error values from SQL logs (`paramCount` + `errorCode`). Verified in `tests/integration/database-hardening.test.ts`.
+- [x] **0.15 Tenant-Safe Foreign Keys & FK Indexes:**
   - FKs reference `(id)`, not `(tenant_id, id)` → the DB can't stop a task, comment, or task_label from pointing at another tenant's row. Add `UNIQUE (tenant_id, id)` on parent tables and composite FKs `(tenant_id, project_id) REFERENCES projects(tenant_id, id)`.
   - Index the unindexed FK columns (`tasks.assignee_id`, `tasks.created_by`, `projects.created_by`, `comments.author_id`, `audit_logs.actor_id`, `webhook_subscriptions.created_by`). Otherwise user deletes and `ON DELETE SET NULL` cascades seq-scan.
-- [ ] **0.16 Task Update Event Correctness:**
+  - Fix: Applied Migration `010_tenant-safe-fks-and-fk-indexes` (purging legacy mismatched rows, adding `UNIQUE (tenant_id, id)` on `projects`, `tasks`, `labels`, `webhook_subscriptions`, replacing 5 single-column FKs with composite `(tenant_id, ...)` FKs, and creating 8 FK indexes across `tasks`, `projects`, `comments`, `audit_logs`, `webhook_subscriptions`, `personal_access_tokens`, `auth_tokens`). Verified cross-tenant `23503` rejection and `pg_indexes` presence in `tests/integration/database-hardening.test.ts`.
+- [x] **0.16 Task Update Event Correctness:**
   - The assignment notification fires on every PATCH containing `assigneeId`, even when unchanged, and uses `record.created_by` as the actor instead of the requesting user. The `task.updated` webhook has no `actorId`. Fire only on actual change, with the real actor.
-- [ ] **0.17 Unhandled Postgres Error Codes:**
+  - Fix: Updated `taskRepository.updateWithOCC` (`src/modules/tasks/task.repository.ts`) to capture `previous_assignee_id` atomically via `WITH previous AS (SELECT tenant_id, id, assignee_id FROM tasks ... FOR UPDATE) UPDATE ... RETURNING ..., p.assignee_id AS previous_assignee_id`. Threaded `req.user!.id` from `task.controller.ts` into `updateTask` and `deleteTask` (`task.service.ts`) so `job.task_assigned` only fires when `assignee_id` actually changes to a new user and attributes the real actor across outbox, webhooks, and `audit_logs`. Verified in `tests/integration/tasks.test.ts` (all 20 tests passing).
+- [x] **0.17 Unhandled Postgres Error Codes:**
   - Map `22P02` (invalid text representation), `23503` (FK violation), `23514` (check violation), and `40001`/`40P01` (serialization/deadlock) to proper RFC 9457 responses instead of 500.
+  - Fix: Replaced the single `23505` branch in `src/middleware/errorHandler.ts` with a `Map<string, PgErrorMapping>` mapping `22P02` (`400 INVALID_INPUT_SYNTAX`), `23503` (`400 INVALID_REFERENCE`), `23505` (`409 RESOURCE_CONFLICT`), `23514` (`422 CONSTRAINT_VIOLATION`), `40001` (`409 TRANSACTION_CONFLICT` + `Retry-After: 1`), and `40P01` (`409 DEADLOCK_DETECTED` + `Retry-After: 1`), suppressing raw `pgErr.detail` from HTTP responses and logs. Verified against real Neon Postgres errors and simulated SQLSTATEs in `tests/integration/database-hardening.test.ts`.
 - [ ] **0.18 CI Pipeline & Isolated Test Database:**
   - Add `.github/workflows/ci.yml`: install → typecheck → lint → spin up Postgres + Redis service containers → run migrations → run tests → build Docker image.
   - Tests currently share the dev `DATABASE_URL` and use hard-coded slugs (`'task-corp'`) against unique indexes; signup users are never cleaned up. Use a dedicated test DB (or a per-run schema) with deterministic setup/teardown.

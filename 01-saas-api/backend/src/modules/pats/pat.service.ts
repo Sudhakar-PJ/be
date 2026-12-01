@@ -10,6 +10,7 @@ import {
 } from "./pat.schema";
 import { PatRepository, patRepository, toPatSummaryResponse } from "./pat.repository";
 import { patsCreatedTotal } from "../../metrics/business.metrics";
+import { type KeysetOptions, type PaginatedResult } from "../../lib/pagination";
 
 export class PatService {
   constructor(private readonly patRepo: PatRepository = patRepository) {}
@@ -62,12 +63,12 @@ export class PatService {
     tenantId: string,
     userId: string,
     userRole: TenantRole,
-  ): Promise<PatSummaryResponse[]> {
+    options: KeysetOptions = {},
+  ): Promise<PaginatedResult<PatSummaryResponse>> {
     const isElevated = userRole === "OWNER" || userRole === "ADMIN";
     const filterUserId = isElevated ? undefined : userId;
 
-    const records = await this.patRepo.findAll(tenantId, filterUserId);
-    return records.map(toPatSummaryResponse);
+    return this.patRepo.findAll(tenantId, filterUserId, options);
   }
 
   /**

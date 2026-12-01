@@ -92,9 +92,12 @@ webhooksQueue.on("error", (err: Error) => {
  * Type-safe dispatcher helpers.
  * Validates payload schema with Zod BEFORE pushing to Redis to fail-fast on the API side.
  */
-export async function enqueueTaskAssignedNotification(payload: TaskAssignedPayload): Promise<void> {
+export async function enqueueTaskAssignedNotification(
+  payload: TaskAssignedPayload,
+  options?: JobsOptions,
+): Promise<void> {
   const validated = TaskAssignedPayloadSchema.parse(payload);
-  await notificationsQueue.add(JobName.TASK_ASSIGNED, validated);
+  await notificationsQueue.add(JobName.TASK_ASSIGNED, validated, options);
   bullmqJobsEnqueuedTotal.inc({
     queue: QUEUE_NAMES.NOTIFICATIONS,
     job_name: JobName.TASK_ASSIGNED,
@@ -105,9 +108,12 @@ export async function enqueueTaskAssignedNotification(payload: TaskAssignedPaylo
   );
 }
 
-export async function enqueueWelcomeEmail(payload: WelcomeEmailPayload): Promise<void> {
+export async function enqueueWelcomeEmail(
+  payload: WelcomeEmailPayload,
+  options?: JobsOptions,
+): Promise<void> {
   const validated = WelcomeEmailPayloadSchema.parse(payload);
-  await notificationsQueue.add(JobName.WELCOME_EMAIL, validated);
+  await notificationsQueue.add(JobName.WELCOME_EMAIL, validated, options);
   bullmqJobsEnqueuedTotal.inc({
     queue: QUEUE_NAMES.NOTIFICATIONS,
     job_name: JobName.WELCOME_EMAIL,

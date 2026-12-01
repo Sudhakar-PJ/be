@@ -3,21 +3,24 @@
 import { Router } from "express";
 import { asyncHandler } from "../../lib/asyncHandler";
 import { authenticate, requireScope } from "../../middleware/authenticate";
+import { idempotency } from "../../middleware/idempotency";
 import { requireRole, requireTenant } from "../../middleware/tenant";
 import { validate } from "../../middleware/validate";
 import { projectController } from "./project.controller";
 import { createProjectSchema, projectIdParamSchema, updateProjectSchema } from "./project.schema";
+import { paginationQuerySchema } from "../../lib/pagination";
 
 const projectRouter = Router();
 
 // 1. Guard all project routes: requires valid JWT/PAT & valid tenant membership
 projectRouter.use(authenticate, requireTenant);
 
-// POST /api/v1/projects (Minimum role: MEMBER, Scope: projects:write)
+// POST /api/v1/projects (Minimum role: MEMBER, Scope: projects:write, with Redis Idempotency)
 projectRouter.post(
   "/",
   requireRole("MEMBER"),
   requireScope("projects:write"),
+  idempotency({ required: false }),
   validate(createProjectSchema),
   asyncHandler((req, res) => projectController.createProject(req, res)),
 );
@@ -27,6 +30,7 @@ projectRouter.get(
   "/",
   requireRole("VIEWER"),
   requireScope("projects:read"),
+  validate(paginationQuerySchema),
   asyncHandler((req, res) => projectController.listProjects(req, res)),
 );
 

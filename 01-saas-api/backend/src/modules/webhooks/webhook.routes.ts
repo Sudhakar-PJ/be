@@ -1,11 +1,14 @@
 import { Router } from "express";
 import { asyncHandler } from "../../lib/asyncHandler";
+import { paginationQuerySchema } from "../../lib/pagination";
 import { authenticate, requireScope } from "../../middleware/authenticate";
+import { idempotency } from "../../middleware/idempotency";
 import { requireRole, requireTenant } from "../../middleware/tenant";
 import { validate } from "../../middleware/validate";
 import { webhookController } from "./webhook.controller";
 import {
   createWebhookRequestSchema,
+  listWebhookDeliveriesRequestSchema,
   updateWebhookRequestSchema,
   webhookIdParamRequestSchema,
 } from "./webhook.schema";
@@ -15,18 +18,20 @@ const webhookRouter = Router();
 // Base guards: authenticate -> requireTenant -> requireRole("ADMIN")
 webhookRouter.use(authenticate, requireTenant, requireRole("ADMIN"));
 
-// POST /api/v1/webhooks (Register new subscription)
+// POST /api/v1/webhooks (Register new subscription, with Redis Idempotency)
 webhookRouter.post(
   "/",
   requireScope("webhooks:write"),
+  idempotency({ required: false }),
   validate(createWebhookRequestSchema),
   asyncHandler((req, res) => webhookController.createSubscription(req, res)),
 );
 
-// GET /api/v1/webhooks (List all subscriptions)
+// GET /api/v1/webhooks (List subscriptions with bounded keyset pagination)
 webhookRouter.get(
   "/",
   requireScope("webhooks:read"),
+  validate(paginationQuerySchema),
   asyncHandler((req, res) => webhookController.listSubscriptions(req, res)),
 );
 
@@ -62,11 +67,11 @@ webhookRouter.delete(
   asyncHandler((req, res) => webhookController.deleteSubscription(req, res)),
 );
 
-// GET /api/v1/webhooks/:id/deliveries (Inspect delivery audit log)
+// GET /api/v1/webhooks/:id/deliveries (Inspect delivery audit log with bounded keyset pagination)
 webhookRouter.get(
   "/:id/deliveries",
   requireScope("webhooks:read"),
-  validate(webhookIdParamRequestSchema),
+  validate(listWebhookDeliveriesRequestSchema),
   asyncHandler((req, res) => webhookController.listDeliveries(req, res)),
 );
 

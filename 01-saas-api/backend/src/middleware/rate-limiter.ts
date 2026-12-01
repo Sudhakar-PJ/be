@@ -5,6 +5,7 @@ import { Request, Response, NextFunction } from "express";
 import { redis } from "../config/redis";
 import { TooManyRequestsError } from "../lib/apiError";
 import { rateLimitHitsTotal } from "../metrics/redis.metrics";
+import { logger } from "../config/logger";
 
 /**
  * Atomic Lua script implementing a Sliding Window rate limiter via Redis Sorted Sets (ZSET).
@@ -116,15 +117,24 @@ export function rateLimiter(options: RateLimiterOptions) {
       const redisKey = `${keyPrefix}:${identifier}`;
       const now = Date.now();
 
-      // Execute atomic Lua script in Redis
-      const result = (await redis.eval(
-        SLIDING_WINDOW_LUA,
-        1,
-        redisKey,
-        now.toString(),
-        windowMs.toString(),
-        limit.toString(),
-      )) as [number, number, number, number];
+      // Execute atomic Lua script in Redis; fail-open on Redis outage to preserve availability
+      let result: [number, number, number, number];
+      try {
+        result = (await redis.eval(
+          SLIDING_WINDOW_LUA,
+          1,
+          redisKey,
+          now.toString(),
+          windowMs.toString(),
+          limit.toString(),
+        )) as [number, number, number, number];
+      } catch (redisErr) {
+        logger.warn(
+          { err: redisErr instanceof Error ? redisErr.message : String(redisErr), keyPrefix },
+          "Rate limiter Redis failure: failing open to preserve API availability",
+        );
+        return next();
+      }
 
       const [allowed, remaining, resetAt, retryAfter] = result;
 
