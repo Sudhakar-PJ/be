@@ -8,6 +8,7 @@ dotenv.config();
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
   PORT: z.coerce.number().int().positive().default(4000),
+  METRICS_PORT: z.coerce.number().int().positive().default(9100),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace"]).default("info"),
   CORS_ORIGIN: z.string().default("http://localhost:3000"),
 
@@ -34,6 +35,12 @@ const envSchema = z.object({
     .string()
     .url("OTEL_EXPORTER_OTLP_ENDPOINT must be a valid HTTP URL")
     .default("http://localhost:4318/v1/traces"),
+
+  // Webhook SSRF Guard (default false in ALL environments; set true only for local mock receivers)
+  ALLOW_PRIVATE_WEBHOOK_URLS: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((val) => val === "true"),
 });
 
 export type Env = z.infer<typeof envSchema>;

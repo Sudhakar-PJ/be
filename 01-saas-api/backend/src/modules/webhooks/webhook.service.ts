@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { uuidv7 } from "uuidv7";
+import { env } from "../../config/env";
 import { logger } from "../../config/logger";
 import { BadRequestError, NotFoundError } from "../../lib/apiError";
 import { type KeysetOptions, type PaginatedResult } from "../../lib/pagination";
@@ -44,7 +45,7 @@ export function validateWebhookUrl(rawUrl: string): void {
       "metadata.google.internal",
     ];
 
-    if (process.env.NODE_ENV === "production") {
+    if (!env.ALLOW_PRIVATE_WEBHOOK_URLS) {
       if (blockedHosts.includes(hostname)) {
         throw new BadRequestError("Webhook URL cannot target localhost or cloud metadata services");
       }

@@ -1,5 +1,3 @@
-// Target file: 01-saas-api/backend/src/app.ts
-
 import compression from "compression";
 import cookieParser from "cookie-parser";
 import cors from "cors";
@@ -21,7 +19,6 @@ import { taskRouter } from "./modules/tasks/task.routes";
 import { patRouter } from "./modules/pats/pat.routes";
 import { webhookRouter } from "./modules/webhooks/webhook.routes";
 import { metricsMiddleware } from "./middleware/metrics.middleware";
-import { register } from "./metrics/registry";
 import { apiRateLimiter } from "./middleware/rate-limiter";
 
 const app = express();
@@ -61,15 +58,6 @@ app.use("/api/v1/projects", projectRouter);
 app.use("/api/v1/tasks", taskRouter);
 app.use("/api/v1/pats", patRouter);
 app.use("/api/v1/webhooks", webhookRouter);
-
-// Prometheus scraping endpoint
-app.get(
-  "/metrics",
-  asyncHandler(async (_req: Request, res: Response) => {
-    res.setHeader("Content-Type", register.contentType);
-    res.send(await register.metrics());
-  }),
-);
 
 // Health & Readiness Probes (Root & Versioned paths for Kubernetes / Cloud Run)
 app.use("/api/v1/health", healthRouter);

@@ -118,10 +118,11 @@
   - Add a `vitest.config.ts`, install `@vitest/coverage-v8`, and start writing **unit tests** for pure logic (`pagination.ts`, `pat.ts` scope algebra, `webhook-signature.ts`, the audit hash chain).
   - Add a migration step to deploy (a separate `migrate` job/container, not the app CMD).
   - Fix: Added `@vitest/coverage-v8`, `typecheck`/`test:unit`/`test:integration` scripts in `package.json`, V8 coverage config + `.env.test` loader in `vitest.config.ts`, 4 pure-logic unit test suites in `tests/unit/`, deterministic Postgres `TRUNCATE` + Redis `FLUSHDB`/`rl:*` cleanup in `tests/integration/global-setup.ts` and `setup.ts` (isolated on Neon `test` branch + local `saas-test-redis`), path-scoped GitHub Actions workflow `.github/workflows/01-saas-api-ci.yml`, and a one-shot `migrate` service in `01-saas-api/docker-compose.yml`.
-- [ ] **0.19 Server Timeouts & Edge Hygiene:**
+- [x] **0.19 Server Timeouts & Edge Hygiene:**
   - Set `server.headersTimeout`, `server.requestTimeout`, `server.keepAliveTimeout` in `src/index.ts` (slowloris defense; keep `keepAliveTimeout` above the load balancer's idle timeout).
   - Move `/metrics` off the public API (separate port or auth).
   - The webhook SSRF guard is skipped outside production, and the DNS check is separate from `fetch` (a DNS-rebinding window). Run the guard in every environment and pin the resolved IP via a custom `undici` dispatcher `lookup`.
+  - Fix: Configured `keepAliveTimeout = 65_000`, `headersTimeout = 66_000`, and `requestTimeout = 30_000` in `src/index.ts`; moved `/metrics` off `src/app.ts` onto a dedicated internal HTTP server (`METRICS_PORT=9100`) and updated `prometheus.yml` to scrape `app:9100`; added `ALLOW_PRIVATE_WEBHOOK_URLS` (default `false` in all environments) in `src/config/env.ts` and `webhook.service.ts`; implemented `createSsrfSafeAgent` with `undici` IP-pinning `lookup` in `src/services/webhook-delivery.service.ts`; verified with unit tests in `tests/unit/ssrf.test.ts`.
 - [ ] **0.20 Finish Milestone 6 Observability (spec'd but not built):**
   - The worker has no telemetry import and no metrics endpoint, and `prometheus.yml` scrapes only `app` → queue/email metrics are never collected. Instrument and scrape the worker.
   - Add Prometheus `rule_files` + Alertmanager, provisioned Grafana dashboards (RED + pool + queue depth), and ship logs to Loki (pino transport or promtail/alloy).
@@ -597,3 +598,12 @@ Sprint 13: Stripe Subscriptions ────► Sprint 14: Data Export & GDPR
 3. **Adversarial Integration Tests:** Every single endpoint covered by automated tests verifying happy paths, edge cases, permission violations (403), and token expiration (`npm test`).
 4. **Zero ORMs:** All queries written in raw SQL with parameterization (`$1, $2`).
 5. **Observability:** Custom Prometheus metrics and OpenTelemetry trace spans registered for each major subsystem.
+
+---
+
+## Deployment & Container Hosting Strategy (Monorepo → GHCR)
+
+When Project #1 is complete and ready to host, **do not split the monorepo**:
+1. **Publish from CI:** Add `docker/login-action` + `docker push` to `.github/workflows/01-saas-api-ci.yml` (authenticated with `GITHUB_TOKEN`) to publish `ghcr.io/sudhakar-pj/01-saas-api:latest` (and commit-SHA tags) whenever `main` passes CI.
+2. **Pull & Run Anywhere:** Deploy that pre-built container image on Railway, Render, Fly.io, AWS ECS, Coolify, or a VPS (`docker compose pull && docker compose up -d`).
+3. **Single Image, Three Roles:** Use the exact same image for the one-shot `migrate` job (`npm run migrate:up`), the API `app` (`node dist/index.js`), and the BullMQ `worker` (`node dist/jobs/worker.js`).

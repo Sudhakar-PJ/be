@@ -3,7 +3,7 @@
 > **Purpose:** Central living reference and handoff document. Any developer or AI assistant working in this workspace must read this document first before giving any guidance or suggestions.  
 > **Learner:** PJ Sudhakar  
 > **Status:** Project #1 (Multi-Tenant SaaS API) — Milestone 5.6 Hardening Complete (0.1–0.7 100% Remediated & Verified).  
-> **CURRENT ACTIVE PREREQUISITE:** **Milestone 5.7 & 5.8 (Second Audit Remediation & Hardening, Items 0.8–0.24)** detailed below and in Phase 0 of [SAAS-ENTERPRISE-ROADMAP.md](SAAS-ENTERPRISE-ROADMAP.md). Items 0.8–0.18 complete (2026-12-01); next up: **0.19 Server Timeouts & Edge Hygiene**.  
+> **CURRENT ACTIVE PREREQUISITE:** **Milestone 5.7 & 5.8 (Second Audit Remediation & Hardening, Items 0.8–0.24)** detailed below and in Phase 0 of [SAAS-ENTERPRISE-ROADMAP.md](SAAS-ENTERPRISE-ROADMAP.md). Items 0.8–0.19 complete (2026-12-01); next up: **0.20 Finish Milestone 6 Observability**.  
 > **Last Updated:** 2026-12-01
 
 > [!IMPORTANT]
@@ -346,7 +346,7 @@ MILESTONE 6 EXECUTION ORDER:
 
 A second audit added items **0.8–0.24** to Phase 0 in [SAAS-ENTERPRISE-ROADMAP.md](SAAS-ENTERPRISE-ROADMAP.md). Key points:
 - **Do 0.1 together with the PAT lookup fix:** `authenticate.ts` queries `personal_access_tokens` (FORCE RLS) without tenant context, so PAT auth breaks the moment RLS is enforced.
-- [x] **0.8 Redis outage hangs requests** · [x] **0.9 transactional outbox** · [x] **0.10 atomic signup** · [x] **0.11 keyset cursor precision** · [x] **0.12 idempotency scoping** · [x] **0.13 bounded queries** · [x] **0.14 pool timeouts/rollback/param logging** · [x] **0.15 tenant-safe composite FKs + FK indexes** · [x] **0.16 task event correctness** · [x] **0.17 PG error mapping** (all verified 2026-12-01) · **0.18 CI + isolated test DB + unit tests [NEXT]** · 0.19 server timeouts, `/metrics` exposure, SSRF · 0.20 finish observability (alerts, dashboards, SLOs, worker metrics).
+- [x] **0.8 Redis outage hangs requests** · [x] **0.9 transactional outbox** · [x] **0.10 atomic signup** · [x] **0.11 keyset cursor precision** · [x] **0.12 idempotency scoping** · [x] **0.13 bounded queries** · [x] **0.14 pool timeouts/rollback/param logging** · [x] **0.15 tenant-safe composite FKs + FK indexes** · [x] **0.16 task event correctness** · [x] **0.17 PG error mapping** · [x] **0.18 CI + isolated test DB + unit tests** · [x] **0.19 server timeouts, `/metrics` exposure, SSRF** (all verified 2026-12-01) · **0.20 finish observability (alerts, dashboards, SLOs, worker metrics) [NEXT]**.
 - 0.21–0.24 (foundational skills): cache-aside, JWT `kid`/JWKS rotation, envelope encryption for secrets, ETag/If-Match.
 - The roadmap now also has a **Scope Recommendation** table (defer sprints 7, 8, 10, 11, 12, 13) and a proposed **OAuth2/OIDC sprint**. The series-level curriculum review is in [docs/00-master-roadmap.md](docs/00-master-roadmap.md); each project doc has a "Review Addendum" section.
 
@@ -386,3 +386,13 @@ Once Milestone 5.6 is complete and verified, follow the 15 enterprise sprints de
   2. **Asynchronous / Event-Driven Topology:** Background BullMQ job queues, dedicated worker processes, external third-party integrations, and circuit breakers.
   3. **Infrastructure & Observability:** Container networks, Prometheus metric scrapers, OpenTelemetry distributed tracing, and structured Pino logging.
 - **Pedagogical Alignment:** The mentor and PJ focus directly on code craftsmanship, deep systems theory, relational database design, and testing. Formal diagramming is separated for independent study.
+
+---
+
+## 8. Monorepo CI & Container Hosting Strategy
+
+- **Single Monorepo, Path-Scoped CI:** All 10 projects live in this `be` repository. GitHub Actions workflows live at `<repo-root>/.github/workflows/` (e.g., `.github/workflows/01-saas-api-ci.yml`) and use `paths:` filters so each project's CI only runs when its own files change.
+- **Deploy via Container Registry (No Repo Splitting Needed):** When Project #1 (or any project) is ready to host:
+  1. Extend `.github/workflows/01-saas-api-ci.yml` with `docker/login-action` + `docker push` to publish the built image to **GitHub Container Registry (`ghcr.io/sudhakar-pj/01-saas-api:latest`)** using the built-in `GITHUB_TOKEN`.
+  2. Host directly from that single pre-built image on any container platform (Railway, Render, Fly.io, AWS ECS, Coolify, or a VPS with `docker compose pull && docker compose up -d`).
+  3. The same image powers all three runtime roles: `migrate` (`npm run migrate:up`), `app` (`node dist/index.js`), and `worker` (`node dist/jobs/worker.js`).

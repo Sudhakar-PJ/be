@@ -55,6 +55,7 @@ jobs:
       DATABASE_URL: postgresql://app_runtime:CHANGE_ME_LOCAL_RUNTIME_PASSWORD@localhost:5432/saas_test
       REDIS_URL: redis://localhost:6379
       OTEL_TRACING_ENABLED: "false"
+      ALLOW_PRIVATE_WEBHOOK_URLS: "true"
 
     steps:
       - name: Checkout repository

@@ -1,6 +1,7 @@
 import dns from "dns/promises";
 import net from "net";
 import { UnrecoverableError } from "bullmq";
+import { Agent, fetch as undiciFetch, type Dispatcher, type Response as UndiciResponse } from "undici";
 import { uuidv7 } from "uuidv7";
 import { env } from "../config/env";
 import { logger } from "../config/logger";
@@ -16,7 +17,7 @@ export const DEFAULT_CIRCUIT_BREAKER_THRESHOLD = 10;
  * Checks whether an IPv4 or IPv6 address belongs to a private, loopback,
  * link-local, or cloud metadata range (SSRF defense).
  */
-function isPrivateOrReservedIp(ip: string): boolean {
+export function isPrivateOrReservedIp(ip: string): boolean {
   // Normalize IPv4-mapped IPv6 addresses (e.g. "::ffff:127.0.0.1" -> "127.0.0.1")
   const normalized = ip.toLowerCase().startsWith("::ffff:") ? ip.slice(7) : ip.toLowerCase();
 
@@ -53,35 +54,57 @@ function isPrivateOrReservedIp(ip: string): boolean {
 }
 
 /**
- * Runtime DNS resolution guard against DNS-rebinding SSRF attacks.
+ * Creates an undici Agent whose custom `lookup` resolves DNS once, validates
+ * every returned IP against private/reserved ranges, and pins the validated IP
+ * directly into the socket connection (eliminating DNS-rebinding TOCTOU windows).
  */
-async function assertPublicDestination(rawUrl: string): Promise<void> {
-  if (env.NODE_ENV !== "production") {
-    return;
-  }
+export function createSsrfSafeAgent(allowPrivate = env.ALLOW_PRIVATE_WEBHOOK_URLS): Agent {
+  return new Agent({
+    connect: {
+      lookup: (hostname, _options, callback) => {
+        if (net.isIP(hostname)) {
+          if (!allowPrivate && isPrivateOrReservedIp(hostname)) {
+            callback(
+              new UnrecoverableError(`SSRF protection blocked delivery to private IP: ${hostname}`),
+              "",
+              4,
+            );
+            return;
+          }
+          callback(null, hostname, net.isIPv6(hostname) ? 6 : 4);
+          return;
+        }
 
-  const parsed = new URL(rawUrl);
-  const hostname = parsed.hostname;
+        dns
+          .lookup(hostname, { all: true })
+          .then((records) => {
+            if (records.length === 0) {
+              callback(new Error(`DNS resolution returned no records for ${hostname}`), "", 4);
+              return;
+            }
 
-  if (net.isIP(hostname)) {
-    if (isPrivateOrReservedIp(hostname)) {
-      throw new UnrecoverableError(`SSRF protection blocked delivery to private IP: ${hostname}`);
-    }
-    return;
-  }
+            for (const record of records) {
+              if (!allowPrivate && isPrivateOrReservedIp(record.address)) {
+                callback(
+                  new UnrecoverableError(
+                    `SSRF protection blocked delivery: ${hostname} resolved to private IP ${record.address}`,
+                  ),
+                  "",
+                  4,
+                );
+                return;
+              }
+            }
 
-  const records = await dns.lookup(hostname, { all: true });
-  if (records.length === 0) {
-    throw new Error(`DNS resolution returned no records for ${hostname}`);
-  }
-
-  for (const record of records) {
-    if (isPrivateOrReservedIp(record.address)) {
-      throw new UnrecoverableError(
-        `SSRF protection blocked delivery: ${hostname} resolved to private IP ${record.address}`,
-      );
-    }
-  }
+            const first = records[0]!;
+            callback(null, first.address, first.family);
+          })
+          .catch((err: unknown) => {
+            callback(err instanceof Error ? err : new Error(String(err)), "", 4);
+          });
+      },
+    },
+  });
 }
 
 /**
@@ -89,7 +112,7 @@ async function assertPublicDestination(rawUrl: string): Promise<void> {
  * responses cannot exhaust worker memory.
  */
 async function readTruncatedResponseBody(
-  response: Response,
+  response: UndiciResponse,
   maxBytes = MAX_RESPONSE_BODY_BYTES,
 ): Promise<string | null> {
   if (!response.body) {
@@ -138,6 +161,7 @@ export class WebhookDeliveryService {
   constructor(
     private readonly repo: WebhookRepository = webhookRepository,
     private readonly circuitBreakerThreshold: number = DEFAULT_CIRCUIT_BREAKER_THRESHOLD,
+    private readonly dispatcher: Dispatcher = createSsrfSafeAgent(),
   ) {}
 
   /**
@@ -195,14 +219,13 @@ export class WebhookDeliveryService {
     let isPermanentFailure = false;
 
     try {
-      await assertPublicDestination(subscription.url);
-
-      const response = await fetch(subscription.url, {
+      const response = await undiciFetch(subscription.url, {
         method: "POST",
         headers: requestHeaders,
         body: rawBody,
         redirect: "manual", // Prevent 302 redirect SSRF bypasses
         signal: AbortSignal.timeout(DELIVERY_TIMEOUT_MS),
+        dispatcher: this.dispatcher,
       });
 
       responseStatus = response.status;
