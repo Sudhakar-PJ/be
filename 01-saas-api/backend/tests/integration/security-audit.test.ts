@@ -351,9 +351,12 @@ describe(
       });
 
       it("should detect tampering if a historical record's contents are altered", async () => {
+        const migrationUrl = process.env.MIGRATION_DATABASE_URL ?? "";
+        const isLocal =
+          migrationUrl.includes("localhost") || migrationUrl.includes("127.0.0.1");
         const ownerClient = new Client({
-          connectionString: process.env.MIGRATION_DATABASE_URL,
-          ssl: { rejectUnauthorized: true },
+          connectionString: migrationUrl,
+          ssl: isLocal ? false : { rejectUnauthorized: true },
         });
         await ownerClient.connect();
         try {
