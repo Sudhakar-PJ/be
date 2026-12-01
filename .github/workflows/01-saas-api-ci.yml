@@ -1,3 +1,5 @@
+name: 01 SaaS API CI
+
 on:
   push:
     branches: [main]
@@ -9,3 +11,93 @@ on:
     paths:
       - "01-saas-api/backend/**"
       - ".github/workflows/01-saas-api-ci.yml"
+
+jobs:
+  verify:
+    name: Typecheck, Lint, Test & Docker Build
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: 01-saas-api/backend
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: saas_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      NODE_ENV: test
+      PORT: 4000
+      LOG_LEVEL: warn
+      CORS_ORIGIN: http://localhost:3000
+      MIGRATION_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/saas_test
+      DATABASE_URL: postgresql://app_runtime:CHANGE_ME_LOCAL_RUNTIME_PASSWORD@localhost:5432/saas_test
+      REDIS_URL: redis://localhost:6379
+      OTEL_TRACING_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: 01-saas-api/backend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate ephemeral RS256 test keys
+        run: |
+          openssl genrsa -out /tmp/jwt_private.pem 2048
+          openssl rsa -in /tmp/jwt_private.pem -pubout -out /tmp/jwt_public.pem
+          {
+            echo "JWT_ACCESS_PRIVATE_KEY<<EOF"
+            cat /tmp/jwt_private.pem
+            echo "EOF"
+            echo "JWT_ACCESS_PUBLIC_KEY<<EOF"
+            cat /tmp/jwt_public.pem
+            echo "EOF"
+          } >> "$GITHUB_ENV"
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Run unit tests
+        run: npm run test:unit
+
+      - name: Run database migrations (as owner)
+        run: npm run migrate:up
+
+      - name: Run integration tests (as app_runtime NOBYPASSRLS)
+        run: npm run test:integration
+
+      - name: Build production Docker image
+        working-directory: .
+        run: docker build -t saas-api:ci ./01-saas-api/backend
