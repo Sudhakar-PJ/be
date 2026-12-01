@@ -112,11 +112,12 @@
 - [x] **0.17 Unhandled Postgres Error Codes:**
   - Map `22P02` (invalid text representation), `23503` (FK violation), `23514` (check violation), and `40001`/`40P01` (serialization/deadlock) to proper RFC 9457 responses instead of 500.
   - Fix: Replaced the single `23505` branch in `src/middleware/errorHandler.ts` with a `Map<string, PgErrorMapping>` mapping `22P02` (`400 INVALID_INPUT_SYNTAX`), `23503` (`400 INVALID_REFERENCE`), `23505` (`409 RESOURCE_CONFLICT`), `23514` (`422 CONSTRAINT_VIOLATION`), `40001` (`409 TRANSACTION_CONFLICT` + `Retry-After: 1`), and `40P01` (`409 DEADLOCK_DETECTED` + `Retry-After: 1`), suppressing raw `pgErr.detail` from HTTP responses and logs. Verified against real Neon Postgres errors and simulated SQLSTATEs in `tests/integration/database-hardening.test.ts`.
-- [ ] **0.18 CI Pipeline & Isolated Test Database:**
+- [x] **0.18 CI Pipeline & Isolated Test Database:**
   - Add `.github/workflows/ci.yml`: install → typecheck → lint → spin up Postgres + Redis service containers → run migrations → run tests → build Docker image.
   - Tests currently share the dev `DATABASE_URL` and use hard-coded slugs (`'task-corp'`) against unique indexes; signup users are never cleaned up. Use a dedicated test DB (or a per-run schema) with deterministic setup/teardown.
   - Add a `vitest.config.ts`, install `@vitest/coverage-v8`, and start writing **unit tests** for pure logic (`pagination.ts`, `pat.ts` scope algebra, `webhook-signature.ts`, the audit hash chain).
   - Add a migration step to deploy (a separate `migrate` job/container, not the app CMD).
+  - Fix: Added `@vitest/coverage-v8`, `typecheck`/`test:unit`/`test:integration` scripts in `package.json`, V8 coverage config + `.env.test` loader in `vitest.config.ts`, 4 pure-logic unit test suites in `tests/unit/`, deterministic Postgres `TRUNCATE` + Redis `FLUSHDB`/`rl:*` cleanup in `tests/integration/global-setup.ts` and `setup.ts` (isolated on Neon `test` branch + local `saas-test-redis`), path-scoped GitHub Actions workflow `.github/workflows/01-saas-api-ci.yml`, and a one-shot `migrate` service in `01-saas-api/docker-compose.yml`.
 - [ ] **0.19 Server Timeouts & Edge Hygiene:**
   - Set `server.headersTimeout`, `server.requestTimeout`, `server.keepAliveTimeout` in `src/index.ts` (slowloris defense; keep `keepAliveTimeout` above the load balancer's idle timeout).
   - Move `/metrics` off the public API (separate port or auth).

@@ -1,4 +1,19 @@
 services:
+  # 0. One-Shot Database Migration Job (Runs as schema owner before app/worker boot)
+  migrate:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: saas-migrate
+    restart: "no"
+    command: ["npm", "run", "migrate:up"]
+    env_file:
+      - ./backend/.env
+    environment:
+      - MIGRATION_DATABASE_URL=${MIGRATION_DATABASE_URL}
+    networks:
+      - saas-network
+
   # 1. SaaS API Application
   app:
     build:
@@ -26,6 +41,8 @@ services:
       - OTEL_TRACING_ENABLED=true
       - OTEL_EXPORTER_OTLP_ENDPOINT=http://tempo:4318/v1/traces
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
       tempo:
@@ -53,6 +70,8 @@ services:
       - OTEL_TRACING_ENABLED=true
       - OTEL_EXPORTER_OTLP_ENDPOINT=http://tempo:4318/v1/traces
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
       tempo:

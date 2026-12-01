@@ -3,7 +3,7 @@
 > **Purpose:** Central living reference and handoff document. Any developer or AI assistant working in this workspace must read this document first before giving any guidance or suggestions.  
 > **Learner:** PJ Sudhakar  
 > **Status:** Project #1 (Multi-Tenant SaaS API) — Milestone 5.6 Hardening Complete (0.1–0.7 100% Remediated & Verified).  
-> **CURRENT ACTIVE PREREQUISITE:** **Milestone 5.7 & 5.8 (Second Audit Remediation & Hardening, Items 0.8–0.24)** detailed below and in Phase 0 of [SAAS-ENTERPRISE-ROADMAP.md](SAAS-ENTERPRISE-ROADMAP.md). Items 0.8–0.14 complete (2026-12-01); next up: **0.15 Tenant-Safe Foreign Keys & FK Indexes**.  
+> **CURRENT ACTIVE PREREQUISITE:** **Milestone 5.7 & 5.8 (Second Audit Remediation & Hardening, Items 0.8–0.24)** detailed below and in Phase 0 of [SAAS-ENTERPRISE-ROADMAP.md](SAAS-ENTERPRISE-ROADMAP.md). Items 0.8–0.18 complete (2026-12-01); next up: **0.19 Server Timeouts & Edge Hygiene**.  
 > **Last Updated:** 2026-12-01
 
 > [!IMPORTANT]

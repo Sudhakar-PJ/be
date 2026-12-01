@@ -1,0 +1,11 @@
+on:
+  push:
+    branches: [main]
+    paths:
+      - "01-saas-api/backend/**"
+      - ".github/workflows/01-saas-api-ci.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "01-saas-api/backend/**"
+      - ".github/workflows/01-saas-api-ci.yml"
