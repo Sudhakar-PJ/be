@@ -123,10 +123,11 @@
   - Move `/metrics` off the public API (separate port or auth).
   - The webhook SSRF guard is skipped outside production, and the DNS check is separate from `fetch` (a DNS-rebinding window). Run the guard in every environment and pin the resolved IP via a custom `undici` dispatcher `lookup`.
   - Fix: Configured `keepAliveTimeout = 65_000`, `headersTimeout = 66_000`, and `requestTimeout = 30_000` in `src/index.ts`; moved `/metrics` off `src/app.ts` onto a dedicated internal HTTP server (`METRICS_PORT=9100`) and updated `prometheus.yml` to scrape `app:9100`; added `ALLOW_PRIVATE_WEBHOOK_URLS` (default `false` in all environments) in `src/config/env.ts` and `webhook.service.ts`; implemented `createSsrfSafeAgent` with `undici` IP-pinning `lookup` in `src/services/webhook-delivery.service.ts`; verified with unit tests in `tests/unit/ssrf.test.ts`.
-- [ ] **0.20 Finish Milestone 6 Observability (spec'd but not built):**
+- [x] **0.20 Finish Milestone 6 Observability (spec'd but not built):**
   - The worker has no telemetry import and no metrics endpoint, and `prometheus.yml` scrapes only `app` → queue/email metrics are never collected. Instrument and scrape the worker.
   - Add Prometheus `rule_files` + Alertmanager, provisioned Grafana dashboards (RED + pool + queue depth), and ship logs to Loki (pino transport or promtail/alloy).
   - Define 2–3 SLOs (availability, p99 latency) with multi-window burn-rate alerts.
+  - Fix: Instrumented `src/jobs/worker.ts` with OpenTelemetry (`./config/telemetry`) and a dedicated internal `/metrics` server (`WORKER_METRICS_PORT=9101`), added `saas-worker` scrape job + `rule_files` + `alertmanager` in `prometheus.yml`, created multi-window burn-rate SLO alerts (`99.9%` availability, `99% < 500ms` latency, plus `WorkerDown`/`DbPoolSaturated`/`WorkerJobFailureSpike`) in `docker/prometheus/rules/slo-alerts.yml`, added `alertmanager` (`docker/alertmanager/alertmanager.yml`), `promtail` (`docker/promtail/promtail-config.yml`), and provisioned Grafana RED/Pool/Queue dashboard (`docker/grafana/provisioning/dashboards/saas-api-overview.json`) in `docker-compose.yml`. Validated via `docker compose config --quiet`, `typecheck`, `lint`, and `test:unit`.
 
 ### Milestone 5.8: Foundational Skills Not Yet Practiced (do before or alongside Sprint 1)
 

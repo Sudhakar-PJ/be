@@ -41,6 +41,8 @@ const envSchema = z.object({
     .enum(["true", "false"])
     .default("false")
     .transform((val) => val === "true"),
+
+      WORKER_METRICS_PORT: z.coerce.number().int().positive().default(9101),
 });
 
 export type Env = z.infer<typeof envSchema>;

@@ -1,0 +1,120 @@
+groups:
+  - name: saas-api-slo-recording
+    rules:
+      # 5xx error ratio across multi-window intervals (Availability SLO: 99.9%)
+      - record: job:http_5xx_error_ratio:rate5m
+        expr: |
+          sum(rate(http_requests_total{status_code=~"5.."}[5m]))
+          /
+          clamp_min(sum(rate(http_requests_total[5m])), 1e-9)
+
+      - record: job:http_5xx_error_ratio:rate30m
+        expr: |
+          sum(rate(http_requests_total{status_code=~"5.."}[30m]))
+          /
+          clamp_min(sum(rate(http_requests_total[30m])), 1e-9)
+
+      - record: job:http_5xx_error_ratio:rate1h
+        expr: |
+          sum(rate(http_requests_total{status_code=~"5.."}[1h]))
+          /
+          clamp_min(sum(rate(http_requests_total[1h])), 1e-9)
+
+      - record: job:http_5xx_error_ratio:rate6h
+        expr: |
+          sum(rate(http_requests_total{status_code=~"5.."}[6h]))
+          /
+          clamp_min(sum(rate(http_requests_total[6h])), 1e-9)
+
+      # Slow request ratio (> 500ms) (Latency SLO: 99% < 500ms)
+      - record: job:http_slow_request_ratio:rate5m
+        expr: |
+          1 - (
+            sum(rate(http_request_duration_seconds_bucket{le="0.5"}[5m]))
+            /
+            clamp_min(sum(rate(http_request_duration_seconds_count[5m])), 1e-9)
+          )
+
+      - record: job:http_slow_request_ratio:rate1h
+        expr: |
+          1 - (
+            sum(rate(http_request_duration_seconds_bucket{le="0.5"}[1h]))
+            /
+            clamp_min(sum(rate(http_request_duration_seconds_count[1h])), 1e-9)
+          )
+
+  - name: saas-api-slo-alerts
+    rules:
+      - alert: ApiAvailabilityFastBurn
+        expr: |
+          job:http_5xx_error_ratio:rate1h > 0.0144
+          and
+          job:http_5xx_error_ratio:rate5m > 0.0144
+        for: 2m
+        labels:
+          severity: critical
+          slo: availability
+        annotations:
+          summary: "High 5xx error budget burn (14.4x)"
+          description: "API 5xx error ratio exceeds 1.44% over 1h and 5m windows, burning 2% of the 30-day 99.9% SLO budget per hour."
+
+      - alert: ApiAvailabilitySlowBurn
+        expr: |
+          job:http_5xx_error_ratio:rate6h > 0.006
+          and
+          job:http_5xx_error_ratio:rate30m > 0.006
+        for: 5m
+        labels:
+          severity: warning
+          slo: availability
+        annotations:
+          summary: "Elevated 5xx error budget burn (6x)"
+          description: "API 5xx error ratio exceeds 0.6% over 6h and 30m windows."
+
+      - alert: ApiLatencyFastBurn
+        expr: |
+          job:http_slow_request_ratio:rate1h > 0.144
+          and
+          job:http_slow_request_ratio:rate5m > 0.144
+        for: 2m
+        labels:
+          severity: critical
+          slo: latency
+        annotations:
+          summary: "API p99 latency SLO fast burn (>500ms)"
+          description: "More than 14.4% of requests exceed 500ms over 1h and 5m windows."
+
+  - name: saas-operational-alerts
+    rules:
+      - alert: WorkerDown
+        expr: up{job="saas-worker"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "BullMQ worker target unreachable"
+          description: "Prometheus cannot scrape saas-worker on :9101/metrics for > 1 minute."
+
+      - alert: DbPoolSaturated
+        expr: |
+          db_pool_active_connections
+          /
+          clamp_min(db_pool_total_connections, 1) > 0.85
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "PostgreSQL pool > 85% saturated"
+          description: "Active DB connections exceed 85% of pool capacity."
+
+      - alert: WorkerJobFailureSpike
+        expr: |
+          sum(rate(bullmq_job_duration_seconds_count{status="failed"}[5m]))
+          /
+          clamp_min(sum(rate(bullmq_job_duration_seconds_count[5m])), 1e-9) > 0.10
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "BullMQ job failure rate > 10%"
+          description: "More than 10% of background jobs failed in the last 5 minutes."

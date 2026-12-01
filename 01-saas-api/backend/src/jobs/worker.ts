@@ -14,6 +14,9 @@ import {
   WebhookDeliveryPayload,
   WebhookDeliveryPayloadSchema,
 } from "./contracts";
+import http from "http";
+import { shutdownTelemetry } from "../config/telemetry";
+import { register } from "../metrics/registry";
 import { outboxRelayService } from "../services/outbox-relay.service";
 import { bullmqJobDurationSeconds } from "../metrics/queue.metrics";
 
@@ -186,6 +189,31 @@ export async function startWorker(): Promise<void> {
   logger.info("🚀 Background Worker processes initialized (notifications + webhooks + outbox)...");
   outboxRelayService.startPolling(1000);
 
+  const workerMetricsServer = http.createServer(async (req, res) => {
+    if (req.method === "GET" && req.url === "/metrics") {
+      try {
+        res.statusCode = 200;
+        res.setHeader("Content-Type", register.contentType);
+        res.end(await register.metrics());
+      } catch (err) {
+        logger.error({ err }, "Failed to collect worker Prometheus metrics");
+        res.statusCode = 500;
+        res.end("Internal Server Error");
+      }
+      return;
+    }
+
+    res.statusCode = 404;
+    res.end("Not Found");
+  });
+
+  workerMetricsServer.listen(env.WORKER_METRICS_PORT, () => {
+    logger.info(
+      { metricsPort: env.WORKER_METRICS_PORT },
+      `📊 Worker metrics server listening on :${env.WORKER_METRICS_PORT}/metrics`,
+    );
+  });
+
   const shutdown = async (signal: string) => {
     logger.info({ signal }, "Shutting down workers gracefully...");
     try {
@@ -193,7 +221,11 @@ export async function startWorker(): Promise<void> {
         outboxRelayService.stopPolling(),
         notificationWorker.close(),
         webhookWorker.close(),
+        new Promise<void>((resolve) => {
+          workerMetricsServer.close(() => resolve());
+        }),
       ]);
+      await shutdownTelemetry();
       logger.info("All workers closed cleanly");
       process.exit(0);
     } catch (err) {

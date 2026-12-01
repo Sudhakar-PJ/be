@@ -9,8 +9,6 @@ services:
     command: ["npm", "run", "migrate:up"]
     env_file:
       - ./backend/.env
-    environment:
-      - MIGRATION_DATABASE_URL=${MIGRATION_DATABASE_URL}
     networks:
       - saas-network
 
@@ -30,12 +28,9 @@ services:
       - PORT=4000
       - LOG_LEVEL=info
       - CORS_ORIGIN=http://localhost:3000
-      - DATABASE_URL=${DATABASE_URL}
       - DATABASE_POOL_MIN=2
       - DATABASE_POOL_MAX=10
       - REDIS_URL=redis://redis:6379
-      - JWT_ACCESS_PRIVATE_KEY=${JWT_ACCESS_PRIVATE_KEY}
-      - JWT_ACCESS_PUBLIC_KEY=${JWT_ACCESS_PUBLIC_KEY}
       - JWT_ACCESS_EXPIRES_IN=15m
       - JWT_REFRESH_EXPIRES_IN_DAYS=30
       - OTEL_TRACING_ENABLED=true
@@ -63,10 +58,7 @@ services:
     environment:
       - NODE_ENV=production
       - LOG_LEVEL=info
-      - DATABASE_URL=${DATABASE_URL}
       - REDIS_URL=redis://redis:6379
-      - JWT_ACCESS_PRIVATE_KEY=${JWT_ACCESS_PRIVATE_KEY}
-      - JWT_ACCESS_PUBLIC_KEY=${JWT_ACCESS_PUBLIC_KEY}
       - OTEL_TRACING_ENABLED=true
       - OTEL_EXPORTER_OTLP_ENDPOINT=http://tempo:4318/v1/traces
     depends_on:
@@ -115,9 +107,24 @@ services:
       - "9090:9090"
     volumes:
       - ./backend/docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./backend/docker/prometheus/rules:/etc/prometheus/rules:ro
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
       - "--storage.tsdb.path=/prometheus"
+    networks:
+      - saas-network
+
+    # 3b. Prometheus Alertmanager
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    container_name: saas-alertmanager
+    restart: unless-stopped
+    ports:
+      - "9093:9093"
+    volumes:
+      - ./backend/docker/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    command:
+      - "--config.file=/etc/alertmanager/alertmanager.yml"
     networks:
       - saas-network
 
@@ -149,6 +156,20 @@ services:
     networks:
       - saas-network
 
+  # 5b. Promtail Log Collector (Ships container stdout JSON logs to Loki)
+  promtail:
+    image: grafana/promtail:3.1.1
+    container_name: saas-promtail
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./backend/docker/promtail/promtail-config.yml:/etc/promtail/config.yml:ro
+    command: ["-config.file=/etc/promtail/config.yml"]
+    depends_on:
+      - loki
+    networks:
+      - saas-network
+
   # 6. Grafana Unified Visualization Dashboard
   grafana:
     image: grafana/grafana:11.2.0
@@ -162,6 +183,7 @@ services:
       - GF_USERS_ALLOW_SIGN_UP=false
     volumes:
       - ./backend/docker/grafana/provisioning/datasources/datasources.yml:/etc/grafana/provisioning/datasources/datasources.yaml:ro
+      - ./backend/docker/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
     depends_on:
       - prometheus
       - tempo
