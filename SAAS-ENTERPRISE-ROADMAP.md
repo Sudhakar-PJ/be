@@ -41,8 +41,8 @@
 ## Phase 0: Mandatory Pre-Sprint Code Audit Remediation & Hardening (Milestone 5.6)
 
 > [!CAUTION]
-> **MANDATORY PREREQUISITE BEFORE STARTING SPRINT 1:**  
-> A senior code review audit of the core infrastructure revealed 7 critical security, concurrency, and RLS flaws (0.1–0.7). A second audit (2026-11-25) added Milestones 5.7 (0.8–0.20) and 5.8 (0.21–0.24). Sprint 1 MUST NOT begin until 0.1–0.20 are complete and verified with adversarial integration tests. Any AI assistant starting a session must begin with this checklist.
+> **MANDATORY PREREQUISITE BEFORE STARTING MILESTONE 5.8 (`0.21`–`0.24`) OR SPRINT 1:**  
+> A senior code review audit of the core infrastructure revealed 7 critical security, concurrency, and RLS flaws (0.1–0.7). A second audit (2026-11-25) added Milestones 5.7 (0.8–0.20) and 5.8 (0.21–0.24). A third review (2026-12-02) uncovered open bugs in completed items plus process/scope gaps (**Milestone 5.7b: 0.25–0.31**). **Discuss and resolve 0.25–0.31 (with reproducing failing tests first) BEFORE starting 0.21 or Sprint 1.** Any AI assistant starting a session must begin with this checklist.
 
 ### Milestone 5.6 Checklist: Security, Concurrency & RLS Hardening
 
@@ -129,7 +129,39 @@
   - Define 2–3 SLOs (availability, p99 latency) with multi-window burn-rate alerts.
   - Fix: Instrumented `src/jobs/worker.ts` with OpenTelemetry (`./config/telemetry`) and a dedicated internal `/metrics` server (`WORKER_METRICS_PORT=9101`), added `saas-worker` scrape job + `rule_files` + `alertmanager` in `prometheus.yml`, created multi-window burn-rate SLO alerts (`99.9%` availability, `99% < 500ms` latency, plus `WorkerDown`/`DbPoolSaturated`/`WorkerJobFailureSpike`) in `docker/prometheus/rules/slo-alerts.yml`, added `alertmanager` (`docker/alertmanager/alertmanager.yml`), `promtail` (`docker/promtail/promtail-config.yml`), and provisioned Grafana RED/Pool/Queue dashboard (`docker/grafana/provisioning/dashboards/saas-api-overview.json`) in `docker-compose.yml`. Validated via `docker compose config --quiet`, `typecheck`, `lint`, and `test:unit`.
 
-### Milestone 5.8: Foundational Skills Not Yet Practiced (do before or alongside Sprint 1)
+### Milestone 5.7b: Third Audit — Open Bugs, Hardening & Process Rules (Review 2026-12-02 — DO BEFORE 0.21 & SPRINT 1)
+
+> [!WARNING]
+> Discuss and resolve all items below before starting Milestone 5.8 (`0.21`) or Sprint 1. Every bug fix MUST follow **Red-Green Definition of Done**: write a failing test that reproduces the bug first, then apply the fix and verify green.
+
+- [ ] **0.25 Idempotency In-Flight Lock & Transient Error Exclusion (`src/middleware/idempotency.ts`):**
+  - Bug: The `SET NX EX` lock writes `{"status":"PROCESSING"}` with **no `requestHash`**, and the middleware checks `existingRecord.requestHash !== requestHash` before `existingRecord.status === "PROCESSING"`. Concurrent identical retries see `undefined !== requestHash` and receive `422 IDEMPOTENCY_KEY_PAYLOAD_MISMATCH` instead of `409 IDEMPOTENCY_IN_FLIGHT` (the `409` branch is dead code).
+  - Bug: `res.statusCode < 500` caches all `4xx` responses—including transient `401` and `429`—for 24 hours.
+  - Fix & Test: Store `requestHash` in the initial `PROCESSING` lock, exclude `401`/`429` (and other transient rejections) from caching, and add adversarial tests reproducing concurrent in-flight `409` and non-cached `401`/`429`.
+- [ ] **0.26 Rate Limiter Pre-Auth / Post-Auth Split (`src/app.ts`, `src/middleware/rate-limiter.ts`):**
+  - Bug: `apiRateLimiter` is mounted before `authenticate`, so `req.user` and `req.auth` are always unset. `defaultKeyGenerator` falls back to hashing unverified `Authorization: Bearer <token>` headers (`jwt:<hash>` / `pat:<hash>`). Sending random tokens on each request gives a fresh bucket every time (bypassing rate limiting), and random `pat_live_...` tokens also force a Postgres `resolve_pat_by_hash` lookup per request.
+  - Fix & Test: Use coarse IP-based rate limiting before `authenticate` (never key on unverified tokens) plus per-user / per-PAT rate limiting after `authenticate`. Add adversarial test verifying random `Bearer` / `pat_live_*` tokens still hit `429` by IP.
+- [ ] **0.27 Graceful Shutdown Drain & Readiness Gate (`src/index.ts`, `src/modules/health/health.service.ts`):**
+  - Bug: `server.close` and `metricsServer.close` share the same `Promise` `resolve`. `metricsServer` closes almost instantly, resolving early and calling `closeDatabasePool()` / `closeRedisConnection()` while API requests are still in flight.
+  - Bug: `/ready` (`healthService.checkReadiness()`) ignores `isShuttingDown`, so load balancers keep routing traffic during drain.
+  - Fix & Test: Wait for both servers (`Promise.all`) before draining DB/Redis pools, and return `503` on `/ready` & `/api/v1/ready` once shutdown begins. Add test reproducing an in-flight request across `SIGTERM` + readiness `503`.
+- [ ] **0.28 Local Dev RLS Parity & Runtime Role Password Hygiene (`.env.example`, `migrations/007_rls-runtime-role-and-pat-lookup.up.sql`):**
+  - Bug: `.env.example` connects as superuser `postgres` (which bypasses `FORCE ROW LEVEL SECURITY`) and lacks separate `MIGRATION_DATABASE_URL` vs `DATABASE_URL` (`app_runtime`). Local dev runs with tenant isolation effectively switched off until CI.
+  - Bug: Migration `007` hardcodes `PASSWORD 'CHANGE_ME_LOCAL_RUNTIME_PASSWORD'` in git (and CI uses it directly).
+  - Fix: Update `.env.example` to separate schema-owner `MIGRATION_DATABASE_URL` and `app_runtime` `DATABASE_URL` (matching CI), and document/enforce non-default password rotation outside local dev.
+- [ ] **0.29 Vitest Config Separation & Stale Workspace Cleanup (`vitest.config.ts`, `01-saas-api/`):**
+  - Issue: `vitest.config.ts` wires `tests/integration/global-setup.ts` and `tests/integration/setup.ts` globally for all runs (relying on `process.argv` substring checks to skip DB/Redis for unit tests) and triggers a Vite CJS/ESM loader warning. Stale pre-restructure `01-saas-api/node_modules` and `01-saas-api/dist` also remain outside `backend/`.
+  - Fix: Split unit and integration Vitest configs (or Vitest `projects`) so `test:unit` never touches integration hooks, confirm CI status, and remove stale outer `01-saas-api/node_modules` and `01-saas-api/dist` (decide on `01-saas-api/bin/k6.exe`).
+- [ ] **0.30 Smaller Hardening Items:**
+  - `src/middleware/authenticate.ts`: require `"Bearer "` (with trailing space) instead of `"Bearer"`, and throttle PAT `last_used_at` updates (e.g., only update when `last_used_at IS NULL` or older than ~1 minute).
+  - `src/modules/outbox/outbox.repository.ts` & `src/services/outbox-relay.service.ts`: align `30s` lease vs. max batch duration (`50 × 2s = 100s`), add pruning/archival for `PROCESSED` rows, and add metrics/alerts for `FAILED` outbox rows.
+  - `src/services/webhook-delivery.service.ts`: expand `isPrivateOrReservedIp` to block multicast (`224.0.0.0/4`), reserved (`240.0.0.0/4`), benchmarking (`198.18.0.0/15`), and NAT64 (`64:ff9b::/96`).
+- [ ] **0.31 Process & Scope Discipline (Active Immediately):**
+  - **Red-Green Definition of Done:** Never mark an item `[x]` without a failing test that reproduces the issue turning green after the fix.
+  - **Commit Hygiene:** Use descriptive Conventional Commits (e.g., `fix(idempotency): store requestHash in in-flight lock`) instead of generic `"changes"` commits.
+  - **Project #1 Scope Cap:** After Milestone 5.8, lock Project #1 to **3–4 high-signal sprints** rather than all 15, so Projects #2–#10 get full focus.
+
+### Milestone 5.8: Foundational Skills Not Yet Practiced (do after 5.7b, before or alongside Sprint 1)
 
 - [ ] **0.21 Read-Through Caching (cache-aside):** Cache tenant membership (`requireTenant`) and the PAT lookup in Redis with TTL + jitter. Invalidate on membership change, role change, and PAT revoke. Learn: stampede protection (single-flight / lock), negative caching, and the stale-read window. Measure DB QPS before/after with k6.
 - [ ] **0.22 JWT Key Rotation:** Add `kid`, `iss`, and `aud` claims; support 2 active public keys; expose `/.well-known/jwks.json`. Rotate a key in a test without logging users out.

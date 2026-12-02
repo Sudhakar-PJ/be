@@ -2,15 +2,15 @@
 
 > **Purpose:** Central living reference and handoff document. Any developer or AI assistant working in this workspace must read this document first before giving any guidance or suggestions.  
 > **Learner:** PJ Sudhakar  
-> **Status:** Project #1 (Multi-Tenant SaaS API) — Milestone 5.6 Hardening Complete (0.1–0.7 100% Remediated & Verified).  
-> **CURRENT ACTIVE PREREQUISITE:** **Milestone 5.7 Complete (0.8–0.20, 2026-12-01)**; next up: **Milestone 5.8 (0.21–0.24, starting with 0.21 Read-Through Caching)** before/alongside **Sprint 1** in [SAAS-ENTERPRISE-ROADMAP.md](SAAS-ENTERPRISE-ROADMAP.md).  
-> **Last Updated:** 2026-12-01
+> **Status:** Project #1 (Multi-Tenant SaaS API) — Milestones 1–6, 5.6 (0.1–0.7), and 5.7 (0.8–0.20) marked complete; **3rd Code Review (2026-12-02) uncovered open bugs & process gaps (0.25–0.31)**.  
+> **CURRENT ACTIVE PREREQUISITE:** **Milestone 5.7b (0.25–0.31, Review 2026-12-02)** — **MUST discuss, reproduce with failing tests, and resolve all open items BEFORE starting Milestone 5.8 (0.21–0.24) or Sprint 1** in [SAAS-ENTERPRISE-ROADMAP.md](SAAS-ENTERPRISE-ROADMAP.md).  
+> **Last Updated:** 2026-12-02
 
 > [!IMPORTANT]
 > **DOCUMENT HIERARCHY & INGESTION DIRECTIVE FOR AI ASSISTANTS:**
 > 1. `PROJECT-CONTEXT.md` (THIS FILE) is the **Master Operational Anchor**: It defines the 10-Project Series roadmap, the immutable Operating Rules (PJ codes everything himself, zero ORMs, extreme pedagogical depth, deep systems architecture), and historical engineering progress.
 > 2. [SAAS-ENTERPRISE-ROADMAP.md](SAAS-ENTERPRISE-ROADMAP.md) is the **Active Sprint Execution Engine**: It contains the granular, step-by-step checklist, database schemas, REST endpoints, and architectural requirements.
-> 3. **Mandatory AI Action:** Whenever a session starts or context is provided, the AI assistant **MUST start with Phase 0 / Milestone 5.6 (Audit Remediation & Hardening)** in `SAAS-ENTERPRISE-ROADMAP.md` before advancing to Sprint 1. Do not skip to Sprint 1 while these 7 vulnerabilities remain open.
+> 3. **Mandatory AI Action:** Whenever a session starts or context is provided, the AI assistant **MUST start with Milestone 5.7b (0.25–0.31)** in `SAAS-ENTERPRISE-ROADMAP.md` before advancing to Milestone 5.8 (`0.21`–`0.24`) or Sprint 1. Every fix must follow the **Red-Green Definition of Done** (reproducing failing test -> fix -> green).
 
 ---
 
@@ -104,7 +104,7 @@ c:\Users\DMC\Desktop\be\
 
 ### Current Active Project: **Project #1 (Multi-Tenant SaaS API)**
 
-**Current Milestone:** **Milestone 6 — Production Hardening, Observability & Performance Profiling**
+**Current Milestone:** **Milestone 5.7b — Open Bug Remediation, Process & Scope Reset (Before 0.21 & Sprint 1)**
 
 #### Milestone 1 Checklist: (100% Complete)
 
@@ -313,10 +313,10 @@ MILESTONE 6 EXECUTION ORDER:
 ## 6. Next Immediate Action for AI Assistants
 
 > [!CAUTION]
-> **MANDATORY PREREQUISITE BEFORE STARTING SPRINT 1:**  
-> A senior code review audit uncovered 7 critical security, concurrency, and RLS flaws in the existing codebase. 
-> **ANY AI ASSISTANT STARTING A SESSION MUST BEGIN WITH MILESTONE 5.6 (PHASE 0 IN `SAAS-ENTERPRISE-ROADMAP.md`).**  
-> Sprint 1 cannot begin until these 7 issues are resolved and verified with adversarial integration tests.
+> **MANDATORY PREREQUISITE BEFORE STARTING MILESTONE 5.8 (`0.21`) OR SPRINT 1:**  
+> A 3rd code review (2026-12-02) uncovered open bugs in previously checked-off items (`0.1`, `0.4`, `0.12`, `0.19`) plus process/scope gaps.  
+> **ANY AI ASSISTANT STARTING A SESSION MUST BEGIN WITH MILESTONE 5.7b (`0.25`–`0.31`) IN `SAAS-ENTERPRISE-ROADMAP.md`.**  
+> Discuss each issue, reproduce each bug with a failing test first, fix it, and verify green before moving to `0.21` or Sprint 1.
 
 ### Milestone 5.6: The Security, Concurrency & RLS Hardening Checklist
 
@@ -352,9 +352,22 @@ A second audit added items **0.8–0.24** to Phase 0 in [SAAS-ENTERPRISE-ROADMAP
 
 ---
 
-### Subsequent Focus: The 15 Enterprise Sprints (After Milestone 5.6)
+### Milestone 5.7b: Third Audit — Open Bugs, Hardening & Process Rules (Review 2026-12-02 — DO BEFORE 0.21 & SPRINT 1)
 
-Once Milestone 5.6 is complete and verified, follow the 15 enterprise sprints detailed in [SAAS-ENTERPRISE-ROADMAP.md](SAAS-ENTERPRISE-ROADMAP.md):
+See full checklist (`0.25`–`0.31`) in [SAAS-ENTERPRISE-ROADMAP.md](SAAS-ENTERPRISE-ROADMAP.md):
+- [ ] **0.25 Idempotency In-Flight Lock & Transient Error Exclusion:** Store `requestHash` in the `PROCESSING` Redis lock so concurrent retries return `409 IDEMPOTENCY_IN_FLIGHT` instead of `422`, and stop caching `401`/`429` responses for 24h.
+- [ ] **0.26 Rate Limiter Pre-Auth / Post-Auth Split:** Stop bucketing unauthenticated requests by hashing unverified `Bearer` tokens before `authenticate`; apply coarse IP limiting pre-auth and per-user / per-PAT limiting post-auth.
+- [ ] **0.27 Graceful Shutdown Drain & Readiness Gate:** Wait for both `server.close` and `metricsServer.close` (`Promise.all`) before closing DB/Redis pools, and return `503` on `/ready` during shutdown.
+- [ ] **0.28 Local Dev RLS Parity & Runtime Role Password Hygiene:** Update `.env.example` to separate `MIGRATION_DATABASE_URL` and `app_runtime` `DATABASE_URL` (no local superuser bypass) and handle Migration `007` default password hygiene.
+- [ ] **0.29 Vitest Config Separation & Stale Workspace Cleanup:** Decouple unit tests from integration setup/hooks and remove stale pre-restructure `01-saas-api/node_modules` and `01-saas-api/dist`.
+- [ ] **0.30 Smaller Hardening Items:** Require `"Bearer "` with trailing space (`authenticate.ts`), throttle PAT `last_used_at` updates, align outbox `30s` lease vs. batch worst-case + prune `PROCESSED` rows + alert on `FAILED`, and expand SSRF IP blocklist (`224.0.0.0/4`, `240.0.0.0/4`, `198.18.0.0/15`, `64:ff9b::/96`).
+- [ ] **0.31 Process & Scope Discipline:** Enforce **Red-Green Definition of Done** (failing test first for every bug), **Conventional Commits** (no `"changes"` commits), and a **lean 3–4 sprint cap** on Project #1 after Milestone 5.8 so Projects #2–#10 stay on track.
+
+---
+
+### Subsequent Focus: Lean Enterprise Sprints (After Milestone 5.7b & 5.8)
+
+Once **Milestone 5.7b (`0.25`–`0.31`)** and **Milestone 5.8 (`0.21`–`0.24`)** are complete and verified, proceed to a capped set (recommended **3–4 high-signal sprints**) from [SAAS-ENTERPRISE-ROADMAP.md](SAAS-ENTERPRISE-ROADMAP.md) before advancing to Project #2:
 
 - **Phase 1: Identity & Multi-Factor Authentication (2FA)**
   - Sprint 1: Identity Lifecycle, Email Verification, Password Reset & Session/Device Tracking.
