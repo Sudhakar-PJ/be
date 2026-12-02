@@ -1,0 +1,326 @@
+{
+  "schemaVersion": 1,
+  "ok": false,
+  "command": "finalize",
+  "status": "fail",
+  "type": "architecture",
+  "quality": "showcase",
+  "startedAt": "2026-12-02T07:33:39.705Z",
+  "specification": {
+    "path": "C:\\Users\\DMC\\Desktop\\be\\.archify\\architecture-saas-backend-20261202-125953\\candidate.json",
+    "sha256": "cbcd540a5a7c5605a76d43b3b38910accda4033e1ab8f31ec38acc5d5c1683b6",
+    "bytes": 16397
+  },
+  "artifact": {
+    "path": "C:\\Users\\DMC\\Desktop\\be\\.archify\\architecture-saas-backend-20261202-125953\\saas-backend.html",
+    "sha256": "dc7531b5876898492ad0db9b4afbcbcc09193785b26b17876c8d37a7059fa90b",
+    "bytes": 981006
+  },
+  "stages": {
+    "validate": {
+      "status": "fail",
+      "exitCode": 1,
+      "durationMs": null,
+      "command": [
+        "C:\\Program Files\\nodejs\\node.exe",
+        "C:\\Users\\DMC\\.claude\\skills\\archify\\bin\\archify.mjs",
+        "deliver",
+        "architecture",
+        "C:\\Users\\DMC\\Desktop\\be\\.archify\\architecture-saas-backend-20261202-125953\\candidate.json",
+        "C:\\Users\\DMC\\Desktop\\be\\.archify\\architecture-saas-backend-20261202-125953\\saas-backend.html",
+        "--quality",
+        "showcase",
+        "--repo-root",
+        "C:\\Users\\DMC\\Desktop\\be",
+        "--json"
+      ],
+      "receipt": {
+        "schemaVersion": 1,
+        "ok": false,
+        "command": "deliver",
+        "receiptId": "22bb65df-e6fa-442d-8452-767b9acdcb6d",
+        "stage": "check",
+        "type": "architecture",
+        "input": "C:\\Users\\DMC\\Desktop\\be\\.archify\\architecture-saas-backend-20261202-125953\\candidate.json",
+        "output": "C:\\Users\\DMC\\Desktop\\be\\.archify\\architecture-saas-backend-20261202-125953\\saas-backend.html",
+        "error": "Final artifact check failed; the previous artifact was preserved.",
+        "diagnostics": [
+          {
+            "code": "composition/desktop-readability",
+            "severity": "error",
+            "message": "Final artifact failed composition/desktop-readability.",
+            "subject": {
+              "check": "composition",
+              "nodeId": "services"
+            },
+            "evidence": {
+              "owner": {
+                "kind": "node",
+                "id": "services"
+              },
+              "viewportWidth": 1440,
+              "viewportHeight": 900,
+              "availableDiagramWidth": 930,
+              "budgetBasis": "legacy-930",
+              "readerContract": "declared-wide-v1",
+              "requestedTargetPx": 7.5,
+              "requestedTargetMet": false,
+              "budgetLimit": "legacy",
+              "viewBoxWidth": 1167,
+              "scale": 0.7969151670951157,
+              "text": "tasks · projects · webhooks · PATs",
+              "detail": "context",
+              "sourceFontPx": 7.4,
+              "projectedFontPx": 5.897172236503856,
+              "minimumProjectedFontPx": 6
+            },
+            "supportedFixes": [
+              "Preserve the semantic text and any supplied coordinates, routes, sides, channels, and labels. Compactly reflow automatic spacing and empty corridors so the complete viewBox width is at most 1147px (current 1167px; 7.4px source text at 930px desktop budget). If supplied geometry fixes that width, use a renderer-supported semantic text-size setting or renderer-level fix instead. Position-only label controls cannot repair its projection."
+            ]
+          }
+        ],
+        "provenance": "failed",
+        "checker": {
+          "ok": false,
+          "file": "C:\\Users\\DMC\\Desktop\\be\\.archify\\architecture-saas-backend-20261202-125953\\saas-backend.html",
+          "artifact": {
+            "sha256": "6f24993d5d59c9395d30aaa36764c8f642404ad2fb0ac7da61e2934f23466b96",
+            "bytes": 979635
+          },
+          "checks": [
+            {
+              "name": "single_svg",
+              "ok": true,
+              "details": [
+                "found 1 <svg> block(s)"
+              ]
+            },
+            {
+              "name": "finite_svg",
+              "ok": true,
+              "details": []
+            },
+            {
+              "name": "orthogonal_arrows",
+              "ok": true,
+              "details": []
+            },
+            {
+              "name": "label_route_clearance",
+              "ok": true,
+              "details": []
+            },
+            {
+              "name": "relationship_crossings",
+              "ok": true,
+              "details": []
+            },
+            {
+              "name": "relationship_corridors",
+              "ok": true,
+              "details": []
+            },
+            {
+              "name": "container_border_runs",
+              "ok": true,
+              "details": []
+            },
+            {
+              "name": "route_rhythm",
+              "ok": true,
+              "details": []
+            },
+            {
+              "name": "legend_clearance",
+              "ok": true,
+              "details": []
+            }
+          ],
+          "composition": {
+            "schemaVersion": 1,
+            "profile": "showcase",
+            "status": "fail",
+            "summary": {
+              "errors": 1,
+              "warnings": 0
+            },
+            "metrics": {
+              "properCrossings": 0,
+              "resolvedCrossovers": 0,
+              "ambiguousCorridors": 0,
+              "arrowheadCollisions": 0,
+              "containerBorderRuns": 0,
+              "labelRouteClearanceIssues": 0,
+              "labelCanvasOverflowIssues": 0,
+              "minLabelRouteClearance": 24,
+              "desktopReadabilityIssues": 1,
+              "viewportHeightIssues": 0,
+              "minProjectedNodeTextPx": 5.897172236503856,
+              "maxBends": 3,
+              "routesOverSuggestedBends": 1,
+              "maxStretch": 1.246,
+              "routesOverSuggestedStretch": 0,
+              "minSegmentPx": 24,
+              "minInteriorSegmentPx": 124,
+              "shortSegmentCount": 0,
+              "shortEndpointSegmentCount": 0,
+              "shortInteriorSegmentCount": 0,
+              "microSegmentCount": 0
+            },
+            "suggestedLimits": {
+              "bendsPerRelationship": 2,
+              "stretch": 1.35,
+              "segmentPx": 16,
+              "microSegmentPx": 8
+            },
+            "routeReview": {
+              "crossings": [],
+              "detours": [
+                {
+                  "relationship": {
+                    "id": "services-postgres",
+                    "from": "services",
+                    "to": "postgres",
+                    "label": "SQL in tenant tx (RLS)",
+                    "collectionIndex": 6,
+                    "artifactIndex": 7
+                  },
+                  "bends": 3,
+                  "stretch": 1
+                }
+              ]
+            },
+            "leadingSpace": {
+              "measured": true,
+              "emptyTopPx": 40,
+              "emptyTopRatio": 0.046,
+              "occupiedTop": 40,
+              "viewBoxTop": 0,
+              "canvasHeight": 872,
+              "typicalNodeHeight": 64,
+              "reviewSuggested": false
+            },
+            "desktopReadability": {
+              "budgetBasis": "legacy-930",
+              "readerContract": "declared-wide-v1",
+              "availableDiagramWidth": 930,
+              "actualBudgetPx": 930,
+              "limit": "legacy",
+              "requestedTargetPx": 7.5,
+              "requestedTargetMet": false,
+              "hardFloorPx": 6,
+              "hardFloorMet": false,
+              "minimumOwner": {
+                "kind": "node",
+                "id": "services"
+              },
+              "minimumSourceTextPx": 7.4,
+              "minimumProjectedTextPx": 5.897172236503856,
+              "semanticTextCount": 44
+            },
+            "issues": [
+              {
+                "severity": "error",
+                "code": "composition/desktop-readability",
+                "nodeId": "services",
+                "owner": {
+                  "kind": "node",
+                  "id": "services"
+                },
+                "viewportWidth": 1440,
+                "viewportHeight": 900,
+                "availableDiagramWidth": 930,
+                "budgetBasis": "legacy-930",
+                "readerContract": "declared-wide-v1",
+                "requestedTargetPx": 7.5,
+                "requestedTargetMet": false,
+                "budgetLimit": "legacy",
+                "viewBoxWidth": 1167,
+                "scale": 0.7969151670951157,
+                "text": "tasks · projects · webhooks · PATs",
+                "detail": "context",
+                "sourceFontPx": 7.4,
+                "projectedFontPx": 5.897172236503856,
+                "minimumProjectedFontPx": 6
+              }
+            ]
+          }
+        },
+        "update": {
+          "status": "unavailable",
+          "installedVersion": null,
+          "availableVersion": null,
+          "releaseNotes": null,
+          "checkedAt": null,
+          "source": null,
+          "noticeRequired": false,
+          "noticeText": null,
+          "reason": "disabled"
+        }
+      },
+      "execution": "embedded-in-deliver"
+    },
+    "deliver": {
+      "status": "not-run",
+      "execution": "blocked-by-validate"
+    }
+  },
+  "browserCheck": {
+    "requested": true,
+    "ran": false
+  },
+  "diagnostics": [
+    {
+      "code": "composition/desktop-readability",
+      "severity": "error",
+      "message": "Final artifact failed composition/desktop-readability.",
+      "subject": {
+        "check": "composition",
+        "nodeId": "services"
+      },
+      "evidence": {
+        "owner": {
+          "kind": "node",
+          "id": "services"
+        },
+        "viewportWidth": 1440,
+        "viewportHeight": 900,
+        "availableDiagramWidth": 930,
+        "budgetBasis": "legacy-930",
+        "readerContract": "declared-wide-v1",
+        "requestedTargetPx": 7.5,
+        "requestedTargetMet": false,
+        "budgetLimit": "legacy",
+        "viewBoxWidth": 1167,
+        "scale": 0.7969151670951157,
+        "text": "tasks · projects · webhooks · PATs",
+        "detail": "context",
+        "sourceFontPx": 7.4,
+        "projectedFontPx": 5.897172236503856,
+        "minimumProjectedFontPx": 6
+      },
+      "supportedFixes": [
+        "Preserve the semantic text and any supplied coordinates, routes, sides, channels, and labels. Compactly reflow automatic spacing and empty corridors so the complete viewBox width is at most 1147px (current 1167px; 7.4px source text at 930px desktop budget). If supplied geometry fixes that width, use a renderer-supported semantic text-size setting or renderer-level fix instead. Position-only label controls cannot repair its projection."
+      ]
+    }
+  ],
+  "evidence": {
+    "receipt": "C:\\Users\\DMC\\Desktop\\be\\.archify\\architecture-saas-backend-20261202-125953\\review-3\\saas-backend.finalize.json",
+    "summaryReceipt": "C:\\Users\\DMC\\Desktop\\be\\.archify\\architecture-saas-backend-20261202-125953\\review-3\\saas-backend.finalize-summary.json"
+  },
+  "visualReview": "not-requested",
+  "failedStage": "validate",
+  "finishedAt": "2026-12-02T07:33:41.084Z",
+  "durationMs": 1378,
+  "update": {
+    "status": "unavailable",
+    "installedVersion": null,
+    "availableVersion": null,
+    "releaseNotes": null,
+    "checkedAt": null,
+    "source": null,
+    "noticeRequired": false,
+    "noticeText": null,
+    "reason": "disabled"
+  }
+}

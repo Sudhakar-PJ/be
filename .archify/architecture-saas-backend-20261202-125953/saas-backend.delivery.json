@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "13e42758-194c-4607-95fe-48c72669a294",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "C:\\Users\\DMC\\Desktop\\be\\.archify\\architecture-saas-backend-20261202-125953\\candidate.json",
+  "output": "C:\\Users\\DMC\\Desktop\\be\\.archify\\architecture-saas-backend-20261202-125953\\saas-backend.html",
+  "specification": {
+    "sha256": "8aba8999d85312087dd3d15c73380be4806b131e754cbc85600d813f059e10e2",
+    "bytes": 16396
+  },
+  "artifact": {
+    "sha256": "2cd2cf75345d29328139b02b305445615c683b861f9dfd4dab578f140eea4892",
+    "bytes": 979543
+  }
+}
