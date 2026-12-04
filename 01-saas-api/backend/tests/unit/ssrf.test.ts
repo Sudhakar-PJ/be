@@ -40,5 +40,13 @@ describe("SSRF private/reserved IP guard", () => {
     expect(isPrivateOrReservedIp("172.32.0.1")).toBe(false);
     expect(isPrivateOrReservedIp("2606:4700:4700::1111")).toBe(false);
   });
-});
 
+  it("blocks multicast, reserved, benchmarking, and NAT64 IP ranges", () => {
+    expect(isPrivateOrReservedIp("224.0.0.1")).toBe(true);
+    expect(isPrivateOrReservedIp("239.255.255.255")).toBe(true);
+    expect(isPrivateOrReservedIp("240.0.0.1")).toBe(true);
+    expect(isPrivateOrReservedIp("198.18.0.1")).toBe(true);
+    expect(isPrivateOrReservedIp("198.19.255.254")).toBe(true);
+    expect(isPrivateOrReservedIp("64:ff9b::127.0.0.1")).toBe(true);
+  });
+});

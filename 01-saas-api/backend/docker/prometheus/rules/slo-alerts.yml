@@ -118,3 +118,12 @@ groups:
         annotations:
           summary: "BullMQ job failure rate > 10%"
           description: "More than 10% of background jobs failed in the last 5 minutes."
+
+      - alert: OutboxEventsFailed
+        expr: increase(outbox_events_failed_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Transactional outbox events exhausted retries"
+          description: "One or more outbox_events transitioned to FAILED in the last 5 minutes."

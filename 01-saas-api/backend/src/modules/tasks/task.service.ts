@@ -1,7 +1,7 @@
 import { uuidv7 } from "uuidv7";
 import { withTenantTransaction } from "../../config/database";
 import { logger } from "../../config/logger";
-import { BadRequestError, ConflictError, NotFoundError } from "../../lib/apiError";
+import { ApiError, BadRequestError, ConflictError, NotFoundError } from "../../lib/apiError";
 import { getCorrelationId } from "../../lib/context";
 import { decodeCursor } from "../../lib/pagination";
 import { tasksCreatedTotal } from "../../metrics/business.metrics";
@@ -205,7 +205,8 @@ export class TaskService {
     tenantId: string,
     userId: string,
     taskId: string,
-    input: UpdateTaskInput,
+    input: Omit<UpdateTaskInput, "version"> & { version: number },
+    options?: { useHttpPrecondition?: boolean },
   ): Promise<TaskResponse> {
     const correlationId = getCorrelationId() ?? taskId;
     const occurredAt = new Date().toISOString();
@@ -245,6 +246,15 @@ export class TaskService {
       );
 
       if (concurrencyConflict) {
+        if (options?.useHttpPrecondition) {
+          throw new ApiError(
+            412,
+            "Precondition Failed",
+            "Resource state does not match the provided If-Match ETag. Please refresh and retry.",
+            "PRECONDITION_FAILED",
+            true,
+          );
+        }
         throw new ConflictError(
           `This task was modified by another transaction. Please refresh and try again.`,
           "TASK_CONCURRENCY_CONFLICT",

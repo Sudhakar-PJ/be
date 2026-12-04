@@ -2,15 +2,15 @@
 
 > **Purpose:** Central living reference and handoff document. Any developer or AI assistant working in this workspace must read this document first before giving any guidance or suggestions.  
 > **Learner:** PJ Sudhakar  
-> **Status:** Project #1 (Multi-Tenant SaaS API) — Milestones 1–6, 5.6 (0.1–0.7), and 5.7 (0.8–0.20) marked complete; **3rd Code Review (2026-12-02) uncovered open bugs & process gaps (0.25–0.31)**.  
-> **CURRENT ACTIVE PREREQUISITE:** **Milestone 5.7b (0.25–0.31, Review 2026-12-02)** — **MUST discuss, reproduce with failing tests, and resolve all open items BEFORE starting Milestone 5.8 (0.21–0.24) or Sprint 1** in [SAAS-ENTERPRISE-ROADMAP.md](SAAS-ENTERPRISE-ROADMAP.md).  
-> **Last Updated:** 2026-12-02
+> **Status:** Project #1 (Multi-Tenant SaaS API) — Milestones 1–6, 5.6 (`0.1`–`0.7`), 5.7 (`0.8`–`0.20`), **5.7b (`0.25`–`0.31`)**, and **5.8 (`0.21`–`0.24`)** complete!  
+> **CURRENT ACTIVE PHASE:** **Lean Enterprise Sprints (3–4 high-signal sprints)** — Ready to begin **Sprint 1: Identity Lifecycle, Password Reset & Session Tracking** in [SAAS-ENTERPRISE-ROADMAP.md](SAAS-ENTERPRISE-ROADMAP.md).  
+> **Last Updated:** 2026-12-04
 
 > [!IMPORTANT]
 > **DOCUMENT HIERARCHY & INGESTION DIRECTIVE FOR AI ASSISTANTS:**
 > 1. `PROJECT-CONTEXT.md` (THIS FILE) is the **Master Operational Anchor**: It defines the 10-Project Series roadmap, the immutable Operating Rules (PJ codes everything himself, zero ORMs, extreme pedagogical depth, deep systems architecture), and historical engineering progress.
 > 2. [SAAS-ENTERPRISE-ROADMAP.md](SAAS-ENTERPRISE-ROADMAP.md) is the **Active Sprint Execution Engine**: It contains the granular, step-by-step checklist, database schemas, REST endpoints, and architectural requirements.
-> 3. **Mandatory AI Action:** Whenever a session starts or context is provided, the AI assistant **MUST start with Milestone 5.7b (0.25–0.31)** in `SAAS-ENTERPRISE-ROADMAP.md` before advancing to Milestone 5.8 (`0.21`–`0.24`) or Sprint 1. Every fix must follow the **Red-Green Definition of Done** (reproducing failing test -> fix -> green).
+> 3. **Mandatory AI Action:** Continue enforcing **Red-Green Definition of Done** (reproducing failing test -> fix -> green) and **Conventional Commits** as we execute **Sprint 1** (and our capped 3–4 high-signal sprints) in `SAAS-ENTERPRISE-ROADMAP.md`.
 
 ---
 
@@ -104,7 +104,7 @@ c:\Users\DMC\Desktop\be\
 
 ### Current Active Project: **Project #1 (Multi-Tenant SaaS API)**
 
-**Current Milestone:** **Milestone 5.7b — Open Bug Remediation, Process & Scope Reset (Before 0.21 & Sprint 1)**
+**Current Milestone:** **Sprint 1 — Identity Lifecycle, Password Reset & Session Tracking** (Milestones 5.7b & 5.8 Complete)
 
 #### Milestone 1 Checklist: (100% Complete)
 
@@ -347,7 +347,7 @@ MILESTONE 6 EXECUTION ORDER:
 A second audit added items **0.8–0.24** to Phase 0 in [SAAS-ENTERPRISE-ROADMAP.md](SAAS-ENTERPRISE-ROADMAP.md). Key points:
 - **Do 0.1 together with the PAT lookup fix:** `authenticate.ts` queries `personal_access_tokens` (FORCE RLS) without tenant context, so PAT auth breaks the moment RLS is enforced.
 - [x] **0.8 Redis outage hangs requests** · [x] **0.9 transactional outbox** · [x] **0.10 atomic signup** · [x] **0.11 keyset cursor precision** · [x] **0.12 idempotency scoping** · [x] **0.13 bounded queries** · [x] **0.14 pool timeouts/rollback/param logging** · [x] **0.15 tenant-safe composite FKs + FK indexes** · [x] **0.16 task event correctness** · [x] **0.17 PG error mapping** · [x] **0.18 CI + isolated test DB + unit tests** · [x] **0.19 server timeouts, `/metrics` exposure, SSRF** · [x] **0.20 finish observability (alerts, dashboards, SLOs, worker metrics)** (all Milestone 5.7 items verified 2026-12-01).
-- 0.21–0.24 (foundational skills): cache-aside, JWT `kid`/JWKS rotation, envelope encryption for secrets, ETag/If-Match.
+- [x] **0.21–0.24 (Milestone 5.8 — Foundational Skills):** `0.21` cache-aside (`src/lib/cache.ts`), `0.22` JWT `kid`/`iss`/`aud` + JWKS rotation, `0.23` AES-256-GCM envelope encryption + Migration `011`, and `0.24` `ETag` / `If-Match` (`412 Precondition Failed`) (all verified 2026-12-04).
 - The roadmap now also has a **Scope Recommendation** table (defer sprints 7, 8, 10, 11, 12, 13) and a proposed **OAuth2/OIDC sprint**. The series-level curriculum review is in [docs/00-master-roadmap.md](docs/00-master-roadmap.md); each project doc has a "Review Addendum" section.
 
 ---
@@ -355,13 +355,13 @@ A second audit added items **0.8–0.24** to Phase 0 in [SAAS-ENTERPRISE-ROADMAP
 ### Milestone 5.7b: Third Audit — Open Bugs, Hardening & Process Rules (Review 2026-12-02 — DO BEFORE 0.21 & SPRINT 1)
 
 See full checklist (`0.25`–`0.31`) in [SAAS-ENTERPRISE-ROADMAP.md](SAAS-ENTERPRISE-ROADMAP.md):
-- [ ] **0.25 Idempotency In-Flight Lock & Transient Error Exclusion:** Store `requestHash` in the `PROCESSING` Redis lock so concurrent retries return `409 IDEMPOTENCY_IN_FLIGHT` instead of `422`, and stop caching `401`/`429` responses for 24h.
-- [ ] **0.26 Rate Limiter Pre-Auth / Post-Auth Split:** Stop bucketing unauthenticated requests by hashing unverified `Bearer` tokens before `authenticate`; apply coarse IP limiting pre-auth and per-user / per-PAT limiting post-auth.
-- [ ] **0.27 Graceful Shutdown Drain & Readiness Gate:** Wait for both `server.close` and `metricsServer.close` (`Promise.all`) before closing DB/Redis pools, and return `503` on `/ready` during shutdown.
-- [ ] **0.28 Local Dev RLS Parity & Runtime Role Password Hygiene:** Update `.env.example` to separate `MIGRATION_DATABASE_URL` and `app_runtime` `DATABASE_URL` (no local superuser bypass) and handle Migration `007` default password hygiene.
-- [ ] **0.29 Vitest Config Separation & Stale Workspace Cleanup:** Decouple unit tests from integration setup/hooks and remove stale pre-restructure `01-saas-api/node_modules` and `01-saas-api/dist`.
-- [ ] **0.30 Smaller Hardening Items:** Require `"Bearer "` with trailing space (`authenticate.ts`), throttle PAT `last_used_at` updates, align outbox `30s` lease vs. batch worst-case + prune `PROCESSED` rows + alert on `FAILED`, and expand SSRF IP blocklist (`224.0.0.0/4`, `240.0.0.0/4`, `198.18.0.0/15`, `64:ff9b::/96`).
-- [ ] **0.31 Process & Scope Discipline:** Enforce **Red-Green Definition of Done** (failing test first for every bug), **Conventional Commits** (no `"changes"` commits), and a **lean 3–4 sprint cap** on Project #1 after Milestone 5.8 so Projects #2–#10 stay on track.
+- [x] **0.25 Idempotency In-Flight Lock & Transient Error Exclusion:** Store `requestHash` in the `PROCESSING` Redis lock so concurrent retries return `409 IDEMPOTENCY_IN_FLIGHT` instead of `422`, and stop caching `401`/`429` responses for 24h. Verified with adversarial tests in `tests/integration/tasks.test.ts` (2026-12-04).
+- [x] **0.26 Rate Limiter Pre-Auth / Post-Auth Split:** Removed unverified `Bearer` token hashing from pre-auth limiting; `apiRateLimiter` now keys strictly by sanitized IP pre-auth while `authenticatedRateLimiter` keys by verified `user:<id>` / `pat:<patId>` inside `authenticate`. Verified with adversarial random-token bypass test in `tests/integration/security-audit.test.ts` (2026-12-04).
+- [x] **0.27 Graceful Shutdown Drain & Readiness Gate:** Extracted `createGracefulShutdown` (`src/lib/shutdown.ts`) waiting for all HTTP servers (`Promise.all`) before closing DB/Redis/OTel pools, and added `HealthService.setShuttingDown` so `/ready` & `/api/v1/ready` return `503` during drain. Verified in `tests/unit/shutdown.test.ts` (2026-12-04).
+- [x] **0.28 Local Dev RLS Parity & Runtime Role Password Hygiene:** Separated `MIGRATION_DATABASE_URL` (schema owner) and `app_runtime` `DATABASE_URL` (`NOBYPASSRLS`) in `.env.example`, and added `NODE_ENV=production` boot rejection of `CHANGE_ME_LOCAL_RUNTIME_PASSWORD` in `src/config/env.ts`. Verified in `tests/unit/env-hygiene.test.ts` (2026-12-04).
+- [x] **0.29 Vitest Config Separation & Stale Workspace Cleanup:** Replaced `vitest.config.ts` with ESM `vitest.config.mts` using Vitest `projects` (`unit` vs `integration`) so `test:unit` never loads integration hooks or triggers CJS warnings; verified `01-saas-api/node_modules` and `dist` are absent (`npm run test:unit` green, 2026-12-04).
+- [x] **0.30 Smaller Hardening Items:** Required `"Bearer "` with trailing space + 60s PAT `last_used_at` update throttle (`authenticate.ts`), aligned outbox `120s` stale lease vs. `50 × 2s` batch worst-case + hourly `pruneProcessed` + `outbox_events_failed_total` metric & `OutboxEventsFailed` alert, and expanded SSRF IP blocklist (`224.0.0.0/4`, `240.0.0.0/4`, `198.18.0.0/15`, `64:ff9b::/96`, `ff00::/8`). Verified with `npm run test:unit`, `typecheck`, and `lint` (2026-12-04).
+- [x] **0.31 Process & Scope Discipline:** Enforced **Red-Green Definition of Done** across all 5.7b fixes (`0.25`–`0.30`), Conventional Commits hygiene, and a **lean 3–4 sprint cap** on Project #1 after Milestone 5.8 so Projects #2–#10 stay on track.
 
 ---
 

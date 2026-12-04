@@ -5,45 +5,67 @@ import { z } from "zod";
 // Load .env file into process.env
 dotenv.config();
 
-const envSchema = z.object({
-  NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
-  PORT: z.coerce.number().int().positive().default(4000),
-  METRICS_PORT: z.coerce.number().int().positive().default(9100),
-  LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace"]).default("info"),
-  CORS_ORIGIN: z.string().default("http://localhost:3000"),
+export const envSchema = z
+  .object({
+    NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
+    PORT: z.coerce.number().int().positive().default(4000),
+    METRICS_PORT: z.coerce.number().int().positive().default(9100),
+    LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace"]).default("info"),
+    CORS_ORIGIN: z.string().default("http://localhost:3000"),
 
-  // PostgreSQL Configuration
-  DATABASE_URL: z.string().url("DATABASE_URL must be a valid PostgreSQL connection URL"),
-  DATABASE_POOL_MIN: z.coerce.number().int().nonnegative().default(2),
-  DATABASE_POOL_MAX: z.coerce.number().int().positive().default(10),
+    // PostgreSQL Configuration
+    DATABASE_URL: z.string().url("DATABASE_URL must be a valid PostgreSQL connection URL"),
+    DATABASE_POOL_MIN: z.coerce.number().int().nonnegative().default(2),
+    DATABASE_POOL_MAX: z.coerce.number().int().positive().default(10),
 
-  // Redis Configuration
-  REDIS_URL: z.string().url("REDIS_URL must be a valid Redis connection URL"),
+    // Redis Configuration
+    REDIS_URL: z.string().url("REDIS_URL must be a valid Redis connection URL"),
 
-  // JWT Configuration (RS256)
-  JWT_ACCESS_PRIVATE_KEY: z.string().min(1, "JWT_ACCESS_PRIVATE_KEY is required"),
-  JWT_ACCESS_PUBLIC_KEY: z.string().min(1, "JWT_ACCESS_PUBLIC_KEY is required"),
-  JWT_ACCESS_EXPIRES_IN: z.string().default("15m"),
-  JWT_REFRESH_EXPIRES_IN_DAYS: z.coerce.number().int().positive().default(30),
+    // JWT Configuration (RS256)
+    JWT_ACCESS_PRIVATE_KEY: z.string().min(1, "JWT_ACCESS_PRIVATE_KEY is required"),
+    JWT_ACCESS_PUBLIC_KEY: z.string().min(1, "JWT_ACCESS_PUBLIC_KEY is required"),
+    JWT_ACCESS_EXPIRES_IN: z.string().default("15m"),
+    JWT_REFRESH_EXPIRES_IN_DAYS: z.coerce.number().int().positive().default(30),
+    JWT_KEY_ID: z.string().min(1).default("k1"),
+    JWT_ACCESS_PREVIOUS_PUBLIC_KEY: z.string().min(1).optional(),
+    JWT_PREVIOUS_KEY_ID: z.string().min(1).optional(),
+    JWT_ISSUER: z.string().min(1).default("saas-api"),
+    JWT_AUDIENCE: z.string().min(1).default("saas-api-users"),
 
-  // OpenTelemetry Tracing Configuration
-  OTEL_TRACING_ENABLED: z
-    .enum(["true", "false"])
-    .default("true")
-    .transform((val) => val === "true"),
-  OTEL_EXPORTER_OTLP_ENDPOINT: z
-    .string()
-    .url("OTEL_EXPORTER_OTLP_ENDPOINT must be a valid HTTP URL")
-    .default("http://localhost:4318/v1/traces"),
+    // OpenTelemetry Tracing Configuration
+    OTEL_TRACING_ENABLED: z
+      .enum(["true", "false"])
+      .default("true")
+      .transform((val) => val === "true"),
+    OTEL_EXPORTER_OTLP_ENDPOINT: z
+      .string()
+      .url("OTEL_EXPORTER_OTLP_ENDPOINT must be a valid HTTP URL")
+      .default("http://localhost:4318/v1/traces"),
 
-  // Webhook SSRF Guard (default false in ALL environments; set true only for local mock receivers)
-  ALLOW_PRIVATE_WEBHOOK_URLS: z
-    .enum(["true", "false"])
-    .default("false")
-    .transform((val) => val === "true"),
+    // Webhook SSRF Guard (default false in ALL environments; set true only for local mock receivers)
+    ALLOW_PRIVATE_WEBHOOK_URLS: z
+      .enum(["true", "false"])
+      .default("false")
+      .transform((val) => val === "true"),
 
-      WORKER_METRICS_PORT: z.coerce.number().int().positive().default(9101),
-});
+    WORKER_METRICS_PORT: z.coerce.number().int().positive().default(9101),
+    ENCRYPTION_MASTER_KEY: z
+      .string()
+      .regex(
+        /^[0-9a-fA-F]{64}$/,
+        "ENCRYPTION_MASTER_KEY must be a 64-character hex string (32 bytes)",
+      )
+      .default("0".repeat(64)),
+  })
+  .superRefine((data, ctx) => {
+    if (data.NODE_ENV === "production" && data.ENCRYPTION_MASTER_KEY === "0".repeat(64)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["ENCRYPTION_MASTER_KEY"],
+        message: "Default all-zero ENCRYPTION_MASTER_KEY is forbidden in production.",
+      });
+    }
+  });
 
 export type Env = z.infer<typeof envSchema>;
 

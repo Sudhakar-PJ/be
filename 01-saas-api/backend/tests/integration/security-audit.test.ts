@@ -159,6 +159,32 @@ describe(
       expect(apiRes.headers["ratelimit-remaining"]).toBeDefined();
     });
 
+    it("should NOT allow random unverified Bearer or pat_live_ tokens to bypass pre-auth IP rate limiting", async () => {
+      const rateLimitKeys = await redis.keys("rl:*");
+      if (rateLimitKeys.length > 0) {
+        await redis.del(...rateLimitKeys);
+      }
+
+      const attackerIp = "198.51.100.77";
+
+      for (let i = 0; i < 100; i++) {
+        const res = await request(app)
+          .get("/api/v1/projects")
+          .set("X-Forwarded-For", attackerIp)
+          .set("Authorization", `Bearer forged.jwt.token.${i}`);
+
+        expect(res.status).toBe(401);
+      }
+
+      const blockedRes = await request(app)
+        .get("/api/v1/projects")
+        .set("X-Forwarded-For", attackerIp)
+        .set("Authorization", "Bearer pat_live_random_unverified_101");
+
+      expect(blockedRes.status).toBe(429);
+      expect(blockedRes.body.code).toBe("RATE_LIMIT_EXCEEDED");
+    });
+
     // ===========================================================================
     // 2. Instant JWT Revocation via Redis Denylist
     // ===========================================================================
@@ -352,8 +378,7 @@ describe(
 
       it("should detect tampering if a historical record's contents are altered", async () => {
         const migrationUrl = process.env.MIGRATION_DATABASE_URL ?? "";
-        const isLocal =
-          migrationUrl.includes("localhost") || migrationUrl.includes("127.0.0.1");
+        const isLocal = migrationUrl.includes("localhost") || migrationUrl.includes("127.0.0.1");
         const ownerClient = new Client({
           connectionString: migrationUrl,
           ssl: isLocal ? false : { rejectUnauthorized: true },

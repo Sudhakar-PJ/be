@@ -11,6 +11,7 @@ import {
 import { PatRepository, patRepository, toPatSummaryResponse } from "./pat.repository";
 import { patsCreatedTotal } from "../../metrics/business.metrics";
 import { type KeysetOptions, type PaginatedResult } from "../../lib/pagination";
+import { invalidateCache, patCacheKey } from "../../lib/cache";
 
 export class PatService {
   constructor(private readonly patRepo: PatRepository = patRepository) {}
@@ -131,6 +132,7 @@ export class PatService {
     }
 
     await this.patRepo.revoke(tenantId, patId);
+    await invalidateCache(patCacheKey(record.token_hash));
 
     logger.info(
       { patId, tenantId, revokedBy: userId, ownerId: record.user_id },

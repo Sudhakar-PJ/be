@@ -72,6 +72,11 @@ function measureEventLoopLag(): Promise<number> {
 }
 
 export class HealthService {
+  private shuttingDown = false;
+
+  setShuttingDown(value: boolean): void {
+    this.shuttingDown = value;
+  }
   /**
    * Liveness Probe: Verifies the process is alive, unblocked, and has healthy memory.
    * MUST NEVER check external databases or network services.
@@ -101,6 +106,21 @@ export class HealthService {
    * can accept work within strict latency timeouts.
    */
   async checkReadiness(): Promise<ReadinessResult> {
+    if (this.shuttingDown) {
+      return {
+        status: "unhealthy",
+        checks: {
+          database: "disconnected",
+          redis: "disconnected",
+        },
+        details: {
+          database: { status: "down", latencyMs: 0, error: "Server is shutting down" },
+          redis: { status: "down", latencyMs: 0, error: "Server is shutting down" },
+        },
+        timestamp: new Date().toISOString(),
+      };
+    }
+
     const [dbCheck, redisCheck] = await Promise.all([this.pingDatabase(), this.pingRedis()]);
 
     const isReady = dbCheck.status === "up" && redisCheck.status === "up";

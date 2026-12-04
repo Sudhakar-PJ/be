@@ -11,6 +11,7 @@ import {
   type DispatchWebhookEventInput,
   type WebhookDispatcherService,
 } from "./webhook-dispatcher.service";
+import { outboxEventsFailedTotal } from "../metrics/queue.metrics";
 
 const RELAY_ENQUEUE_TIMEOUT_MS = 2000;
 
@@ -34,6 +35,7 @@ export class OutboxRelayService {
   private pollTimer: NodeJS.Timeout | null = null;
   private activeBatch: Promise<number> | null = null;
   private rerunRequested = false;
+  private lastPrunedAt = 0;
 
   constructor(
     private readonly repo: OutboxRepository = outboxRepository,
@@ -95,7 +97,14 @@ export class OutboxRelayService {
           "Outbox relay failed to enqueue event; scheduling retry",
         );
         try {
-          await this.repo.markFailedAttempt(event.id, message);
+          const newStatus = await this.repo.markFailedAttempt(event.id, message);
+          if (newStatus === "FAILED") {
+            outboxEventsFailedTotal.inc({ event_type: event.event_type });
+            logger.error(
+              { outboxEventId: event.id, eventType: event.event_type },
+              "Outbox event exhausted max_attempts and transitioned to FAILED",
+            );
+          }
         } catch (markErr) {
           logger.debug(
             {
@@ -147,7 +156,18 @@ export class OutboxRelayService {
   startPolling(intervalMs = 1000): void {
     if (this.pollTimer) return;
 
+    const ONE_HOUR_MS = 60 * 60 * 1000;
     this.pollTimer = setInterval(() => {
+      if (Date.now() - this.lastPrunedAt >= ONE_HOUR_MS) {
+        this.lastPrunedAt = Date.now();
+        void this.repo.pruneProcessed(7).catch((err: unknown) => {
+          logger.warn(
+            { err: err instanceof Error ? err.message : String(err) },
+            "Periodic outbox pruning failed",
+          );
+        });
+      }
+
       void this.trigger().catch((err: unknown) => {
         logger.error(
           { err: err instanceof Error ? err.message : String(err) },

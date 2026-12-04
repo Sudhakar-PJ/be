@@ -18,6 +18,7 @@ import {
   toWebhookSubscriptionWithSecretResponse,
 } from "./webhook.repository";
 import { auditService } from "../audit/audit.service";
+import { encryptSecret } from "../../lib/envelope-encryption";
 
 export const WEBHOOK_SECRET_PREFIX = "whsec_";
 
@@ -80,12 +81,13 @@ export class WebhookService {
 
     const subscriptionId = uuidv7();
     const secret = generateWebhookSecret();
+    const encryptedSecret = encryptSecret(secret, `${tenantId}:${subscriptionId}`);
 
     const record = await this.repo.create(tenantId, {
       id: subscriptionId,
       createdBy: userId,
       url: input.url,
-      secret,
+      secret: encryptedSecret,
       events: input.events,
     });
 
@@ -112,7 +114,7 @@ export class WebhookService {
         logger.error({ err, subscriptionId }, "Failed to record webhook.created audit log");
       });
 
-    return toWebhookSubscriptionWithSecretResponse(record);
+    return { ...toWebhookSubscriptionWithSecretResponse(record), secret };
   }
 
   /**
@@ -197,7 +199,8 @@ export class WebhookService {
     }
 
     const newSecret = generateWebhookSecret();
-    const updated = await this.repo.rotateSecret(tenantId, id, newSecret);
+    const encryptedSecret = encryptSecret(newSecret, `${tenantId}:${id}`);
+    const updated = await this.repo.rotateSecret(tenantId, id, encryptedSecret);
 
     if (!updated) {
       throw new NotFoundError(`Webhook subscription with ID '${id}' not found`);
@@ -205,7 +208,10 @@ export class WebhookService {
 
     logger.info({ subscriptionId: id, tenantId }, "Webhook signing secret rotated successfully");
 
-    return toWebhookSubscriptionWithSecretResponse(updated);
+    return {
+      ...toWebhookSubscriptionWithSecretResponse(updated),
+      secret: newSecret,
+    };
   }
 
   /**

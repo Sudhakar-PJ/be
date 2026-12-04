@@ -47,7 +47,8 @@ export const updateTaskSchema = z.object({
           required_error: "Current task 'version' is required for optimistic concurrency control",
         })
         .int("Version must be an integer")
-        .min(1, "Version must be at least 1"),
+        .min(1, "Version must be at least 1")
+        .optional(),
       title: z
         .string()
         .trim()

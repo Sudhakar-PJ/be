@@ -4,6 +4,8 @@ import { uuidv7 } from "uuidv7";
 import { app } from "../../src/app";
 import { pool, withTenantTransaction } from "../../src/config/database";
 import { redis } from "../../src/config/redis";
+import express from "express";
+import { idempotency } from "../../src/middleware/idempotency";
 
 describe(
   "Milestone 3: Task Engine, Keyset Pagination, OCC & Idempotency",
@@ -411,6 +413,74 @@ describe(
         expect(res.status).toBe(201);
         expect(res.headers["x-cache-lookup"]).toBeUndefined();
       });
+      it("should return 409 IDEMPOTENCY_IN_FLIGHT for concurrent identical requests instead of 422", async () => {
+        const concurrentKey = uuidv7();
+        const payload = {
+          projectId,
+          title: "Concurrent In-Flight Task",
+          priority: "MEDIUM",
+        };
+
+        const [res1, res2] = await Promise.all([
+          request(app)
+            .post("/api/v1/tasks")
+            .set("Authorization", `Bearer ${memberToken}`)
+            .set("X-Tenant-ID", tenantId)
+            .set("Idempotency-Key", concurrentKey)
+            .send(payload),
+          request(app)
+            .post("/api/v1/tasks")
+            .set("Authorization", `Bearer ${memberToken}`)
+            .set("X-Tenant-ID", tenantId)
+            .set("Idempotency-Key", concurrentKey)
+            .send(payload),
+        ]);
+
+        const responses = [res1, res2].sort((a, b) => a.status - b.status);
+        expect(responses[0]!.status).toBe(201);
+        expect(responses[1]!.status).toBe(409);
+        expect(responses[1]!.body.code).toBe("IDEMPOTENCY_IN_FLIGHT");
+      });
+
+      it("should NOT cache transient 401 or 429 responses so the client can retry with the same Idempotency-Key", async () => {
+        for (const transientStatus of [401, 429] as const) {
+          const transientKey = uuidv7();
+          const transientUserId = uuidv7();
+          let attempt = 0;
+
+          const miniApp = express();
+          miniApp.use(express.json());
+          miniApp.use((req, _res, next) => {
+            req.tenant = { id: tenantId, role: "MEMBER" };
+            req.user = { id: transientUserId, email: "transient@example.com" };
+            next();
+          });
+          miniApp.post("/test-transient", idempotency({ required: true }), (_req, res) => {
+            attempt += 1;
+            if (attempt === 1) {
+              res.status(transientStatus).json({ status: transientStatus, code: "TRANSIENT_ERR" });
+              return;
+            }
+            res.status(201).json({ ok: true, attempt });
+          });
+
+          const firstRes = await request(miniApp)
+            .post("/test-transient")
+            .set("Idempotency-Key", transientKey)
+            .send({ item: "widget" });
+
+          expect(firstRes.status).toBe(transientStatus);
+
+          const retryRes = await request(miniApp)
+            .post("/test-transient")
+            .set("Idempotency-Key", transientKey)
+            .send({ item: "widget" });
+
+          expect(retryRes.status).toBe(201);
+          expect(retryRes.headers["x-cache-lookup"]).toBeUndefined();
+          expect(retryRes.body.attempt).toBe(2);
+        }
+      });
     });
 
     // ===========================================================================
@@ -489,6 +559,51 @@ describe(
 
         expect(updateRes.status).toBe(400);
         expect(updateRes.body.code).toBe("INVALID_ASSIGNEE");
+      });
+      it("should return ETag on task reads/writes and 412 Precondition Failed on stale If-Match", async () => {
+        const createRes = await request(app)
+          .post("/api/v1/tasks")
+          .set("Authorization", `Bearer ${memberToken}`)
+          .set("X-Tenant-ID", tenantId)
+          .send({
+            projectId,
+            title: "ETag Conditional Task",
+            priority: "LOW",
+          });
+
+        expect(createRes.status).toBe(201);
+        expect(createRes.headers.etag).toBe('"v1"');
+        const taskId = createRes.body.data.task.id as string;
+
+        const getRes = await request(app)
+          .get(`/api/v1/tasks/${taskId}`)
+          .set("Authorization", `Bearer ${memberToken}`)
+          .set("X-Tenant-ID", tenantId);
+
+        expect(getRes.status).toBe(200);
+        expect(getRes.headers.etag).toBe('"v1"');
+
+        // Valid If-Match succeeds and bumps ETag to "v2"
+        const patchOk = await request(app)
+          .patch(`/api/v1/tasks/${taskId}`)
+          .set("Authorization", `Bearer ${memberToken}`)
+          .set("X-Tenant-ID", tenantId)
+          .set("If-Match", '"v1"')
+          .send({ title: "Updated via If-Match" });
+
+        expect(patchOk.status).toBe(200);
+        expect(patchOk.headers.etag).toBe('"v2"');
+
+        // Stale If-Match ("v1") must return 412 Precondition Failed
+        const stalePatch = await request(app)
+          .patch(`/api/v1/tasks/${taskId}`)
+          .set("Authorization", `Bearer ${memberToken}`)
+          .set("X-Tenant-ID", tenantId)
+          .set("If-Match", '"v1"')
+          .send({ title: "Stale Overwrite Attempt" });
+
+        expect(stalePatch.status).toBe(412);
+        expect(stalePatch.body.code).toBe("PRECONDITION_FAILED");
       });
     });
     // ===========================================================================

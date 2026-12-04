@@ -11,6 +11,7 @@ import { asyncHandler } from "./lib/asyncHandler";
 import { errorHandler } from "./middleware/errorHandler";
 import { correlationMiddleware } from "./middleware/correlation";
 import { requestLogger } from "./middleware/request-logger";
+import { getPublicJwks } from "./lib/crypto";
 import { authRouter } from "./modules/auth/auth.routes";
 import { healthRouter } from "./modules/health/health.routes";
 import { healthController } from "./modules/health/health.controller";
@@ -58,6 +59,12 @@ app.use("/api/v1/projects", projectRouter);
 app.use("/api/v1/tasks", taskRouter);
 app.use("/api/v1/pats", patRouter);
 app.use("/api/v1/webhooks", webhookRouter);
+
+// Public JWKS discovery endpoint for RS256 key rotation
+app.get("/.well-known/jwks.json", (_req: Request, res: Response) => {
+  res.setHeader("Cache-Control", "public, max-age=300");
+  res.status(200).json(getPublicJwks());
+});
 
 // Health & Readiness Probes (Root & Versioned paths for Kubernetes / Cloud Run)
 app.use("/api/v1/health", healthRouter);

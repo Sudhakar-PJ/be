@@ -1,6 +1,42 @@
 import { type Request, type Response } from "express";
 import { type CreateTaskInput, type ListTasksQuery, type UpdateTaskInput } from "./task.schema";
 import { taskService, TaskService } from "./task.service";
+import { BadRequestError } from "../../lib/apiError";
+
+function formatTaskEtag(version: number): string {
+  return `"v${version}"`;
+}
+
+function parseIfMatchVersion(headerValue: string | string[] | undefined): number | undefined {
+  if (headerValue === undefined) {
+    return undefined;
+  }
+
+  const raw = (Array.isArray(headerValue) ? headerValue[0] : headerValue)?.trim();
+  if (!raw) {
+    return undefined;
+  }
+
+  // Strip optional weak prefix (W/) and surrounding quotes ("v1" -> v1)
+  const unquoted = raw.replace(/^W\//i, "").replace(/^"|"$/g, "").trim();
+  const match = /^v(\d+)$/i.exec(unquoted);
+  if (!match) {
+    throw new BadRequestError(
+      "Invalid If-Match ETag format. Expected '\"v<version>\"'",
+      "INVALID_IF_MATCH_HEADER",
+    );
+  }
+
+  const version = Number(match[1]);
+  if (!Number.isInteger(version) || version < 1) {
+    throw new BadRequestError(
+      "If-Match version must be a positive integer",
+      "INVALID_IF_MATCH_HEADER",
+    );
+  }
+
+  return version;
+}
 
 export class TaskController {
   constructor(private readonly service: TaskService = taskService) {}
@@ -14,6 +50,8 @@ export class TaskController {
     const body = req.body as CreateTaskInput;
 
     const task = await this.service.createTask(tenantId, userId, body);
+
+    res.setHeader("ETag", formatTaskEtag(task.version));
 
     res.status(201).json({
       status: "success",
@@ -46,6 +84,8 @@ export class TaskController {
 
     const task = await this.service.getTaskById(tenantId, taskId);
 
+    res.setHeader("ETag", formatTaskEtag(task.version));
+
     res.status(200).json({
       status: "success",
       data: { task },
@@ -64,8 +104,35 @@ export class TaskController {
     const taskId = req.params.id as string;
     const body = req.body as UpdateTaskInput;
 
-    const task = await this.service.updateTask(tenantId, userId, taskId, body);
+    const ifMatchVersion = parseIfMatchVersion(req.headers["if-match"]);
+    if (
+      ifMatchVersion !== undefined &&
+      body.version !== undefined &&
+      ifMatchVersion !== body.version
+    ) {
+      throw new BadRequestError(
+        "If-Match header version does not match body version",
+        "VERSION_MISMATCH",
+      );
+    }
 
+    const expectedVersion = ifMatchVersion ?? body.version;
+    if (expectedVersion === undefined) {
+      throw new BadRequestError(
+        "Either 'If-Match' header or 'version' body field is required for optimistic concurrency control",
+        "MISSING_CONCURRENCY_VERSION",
+      );
+    }
+
+    const task = await this.service.updateTask(
+      tenantId,
+      userId,
+      taskId,
+      { ...body, version: expectedVersion },
+      { useHttpPrecondition: ifMatchVersion !== undefined },
+    );
+
+    res.setHeader("ETag", formatTaskEtag(task.version));
     res.status(200).json({
       status: "success",
       data: { task },

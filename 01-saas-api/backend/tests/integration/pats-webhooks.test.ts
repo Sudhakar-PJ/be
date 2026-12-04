@@ -10,6 +10,9 @@ import { verifyWebhookSignature } from "../../src/lib/webhook-signature";
 import { webhookRepository } from "../../src/modules/webhooks/webhook.repository";
 import { WebhookDeliveryService } from "../../src/services/webhook-delivery.service";
 import { outboxRelayService } from "../../src/services/outbox-relay.service";
+import { redis } from "../../src/config/redis";
+import { patCacheKey } from "../../src/lib/cache";
+import { hashPat } from "../../src/lib/pat";
 
 interface CapturedWebhookRequest {
   headers: http.IncomingHttpHeaders;
@@ -287,6 +290,48 @@ describe("Milestone 5: PAT Scopes, HMAC Webhooks & Circuit Breaker", { timeout: 
 
       expect(retryRes.status).toBe(401);
       expect(retryRes.body.code).toBe("PAT_REVOKED");
+    });
+
+    it("should cache PAT lookups in Redis and invalidate immediately on revocation", async () => {
+      const createRes = await request(app)
+        .post("/api/v1/pats")
+        .set("Authorization", `Bearer ${adminToken}`)
+        .set("X-Tenant-ID", tenantId)
+        .send({
+          name: "Cache Invalidation Token",
+          scopes: ["projects:read"],
+        });
+
+      expect(createRes.status).toBe(201);
+      const cachedPatId = createRes.body.data.pat.id as string;
+      const cachedRawToken = createRes.body.data.pat.rawToken as string;
+      const cacheKey = patCacheKey(hashPat(cachedRawToken));
+
+      // 1. First request populates Redis cache
+      const firstRes = await request(app)
+        .get("/api/v1/projects")
+        .set("Authorization", `Bearer ${cachedRawToken}`);
+
+      expect(firstRes.status).toBe(200);
+      const cachedValue = await redis.get(cacheKey);
+      expect(cachedValue).not.toBeNull();
+
+      // 2. Revoking the PAT deletes the Redis cache entry immediately
+      const revokeRes = await request(app)
+        .delete(`/api/v1/pats/${cachedPatId}`)
+        .set("Authorization", `Bearer ${adminToken}`)
+        .set("X-Tenant-ID", tenantId);
+
+      expect(revokeRes.status).toBe(204);
+      expect(await redis.get(cacheKey)).toBeNull();
+
+      // 3. Subsequent request is rejected with 401 PAT_REVOKED (not served stale from cache)
+      const afterRevokeRes = await request(app)
+        .get("/api/v1/projects")
+        .set("Authorization", `Bearer ${cachedRawToken}`);
+
+      expect(afterRevokeRes.status).toBe(401);
+      expect(afterRevokeRes.body.code).toBe("PAT_REVOKED");
     });
   });
 
@@ -705,7 +750,7 @@ describe("Milestone 5: PAT Scopes, HMAC Webhooks & Circuit Breaker", { timeout: 
         const staleTaskId = uuidv7();
         await pool.query(
           `INSERT INTO outbox_events (id, tenant_id, event_type, payload, status, updated_at)
-         VALUES ($1, $2, 'webhook.fanout', $3, 'PROCESSING', CURRENT_TIMESTAMP - INTERVAL '60 seconds')`,
+         VALUES ($1, $2, 'webhook.fanout', $3, 'PROCESSING', CURRENT_TIMESTAMP - INTERVAL '180 seconds')`,
           [
             staleId,
             outboxTenantId,

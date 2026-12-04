@@ -59,17 +59,54 @@ export async function verifyPassword(hash: string, plain: string): Promise<boole
   }
 }
 
+export interface PublicJwk extends crypto.JsonWebKey {
+  kid: string;
+  use: "sig";
+  alg: "RS256";
+}
+
+function getJwtPublicKeyring(): Map<string, string> {
+  const keyring = new Map<string, string>();
+  keyring.set(env.JWT_KEY_ID, normalizeKey(env.JWT_ACCESS_PUBLIC_KEY));
+
+  if (env.JWT_ACCESS_PREVIOUS_PUBLIC_KEY) {
+    const prevKid = env.JWT_PREVIOUS_KEY_ID ?? "k0";
+    if (!keyring.has(prevKid)) {
+      keyring.set(prevKid, normalizeKey(env.JWT_ACCESS_PREVIOUS_PUBLIC_KEY));
+    }
+  }
+
+  return keyring;
+}
+
 /**
- * Signs an RS256 Asymmetric JSON Web Token using the private key.
- *
- * @param payload Claims to embed in the token (sub, email, role)
- * @returns Signed JWT string
+ * Exposes active public keys as an RFC 7517 JWKS document (`/.well-known/jwks.json`).
+ */
+export function getPublicJwks(): { keys: PublicJwk[] } {
+  const keys: PublicJwk[] = [];
+  for (const [kid, pem] of getJwtPublicKeyring()) {
+    const jwk = crypto.createPublicKey(pem).export({ format: "jwk" });
+    keys.push({
+      ...jwk,
+      kid,
+      use: "sig",
+      alg: "RS256",
+    });
+  }
+  return { keys };
+}
+
+/**
+ * Signs an RS256 Asymmetric JSON Web Token using the active private key + `kid`, `iss`, `aud`.
  */
 export function signAccessToken(payload: AccessTokenPayload): string {
   const privateKey = normalizeKey(env.JWT_ACCESS_PRIVATE_KEY);
 
   const signOptions: jwt.SignOptions = {
     algorithm: "RS256",
+    keyid: env.JWT_KEY_ID,
+    issuer: env.JWT_ISSUER,
+    audience: env.JWT_AUDIENCE,
     expiresIn: env.JWT_ACCESS_EXPIRES_IN as NonNullable<jwt.SignOptions["expiresIn"]>,
     jwtid: crypto.randomUUID(),
   };
@@ -78,22 +115,29 @@ export function signAccessToken(payload: AccessTokenPayload): string {
 }
 
 /**
- * Verifies and decodes an RS256 Asymmetric JWT using the public key.
- * Throws UnauthorizedError on expiration, signature tampering, or malformed token.
- *
- * @param token JWT string from Authorization header
- * @param options Optional verification options
- * @returns Decoded access token payload
+ * Verifies and decodes an RS256 Asymmetric JWT by matching its header `kid`
+ * against the active public keyring and enforcing `iss` + `aud`.
  */
 export function verifyAccessToken(
   token: string,
   options?: Omit<VerifyOptions, "algorithms">,
 ): DecodedAccessToken {
-  const publicKey = normalizeKey(env.JWT_ACCESS_PUBLIC_KEY);
+  const decoded = jwt.decode(token, { complete: true });
+  if (!decoded || typeof decoded === "string") {
+    throw new UnauthorizedError("Invalid access token", "INVALID_TOKEN");
+  }
+
+  const kid = decoded.header.kid;
+  const publicKey = kid ? getJwtPublicKeyring().get(kid) : undefined;
+  if (!publicKey) {
+    throw new UnauthorizedError("Unknown or missing JWT signing key", "INVALID_TOKEN");
+  }
 
   try {
     return jwt.verify(token, publicKey, {
       algorithms: ["RS256"],
+      issuer: env.JWT_ISSUER,
+      audience: env.JWT_AUDIENCE,
       ...options,
     }) as DecodedAccessToken;
   } catch (error) {

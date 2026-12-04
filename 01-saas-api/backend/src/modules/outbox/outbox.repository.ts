@@ -69,7 +69,7 @@ export class OutboxRepository {
           FROM outbox_events
           WHERE (
             (status = 'PENDING' AND next_attempt_at <= CURRENT_TIMESTAMP)
-            OR (status = 'PROCESSING' AND updated_at < CURRENT_TIMESTAMP - INTERVAL '30 seconds')
+            OR (status = 'PROCESSING' AND updated_at < CURRENT_TIMESTAMP - INTERVAL '120 seconds')
           )
           ORDER BY created_at ASC
           LIMIT $1
@@ -109,8 +109,12 @@ export class OutboxRepository {
    * Records a failed relay attempt with exponential backoff (capped at 256s),
    * or transitions to FAILED if max_attempts is exhausted.
    */
-  async markFailedAttempt(id: string, errorMessage: string): Promise<void> {
-    await pool.query(
+  /**
+   * Records a failed relay attempt with exponential backoff (capped at 256s),
+   * or transitions to FAILED if max_attempts is exhausted.
+   */
+  async markFailedAttempt(id: string, errorMessage: string): Promise<OutboxStatus | null> {
+    const result = await pool.query<{ status: OutboxStatus }>(
       `
       UPDATE outbox_events
       SET attempts = attempts + 1,
@@ -121,10 +125,27 @@ export class OutboxRepository {
           next_attempt_at = CURRENT_TIMESTAMP + (POWER(2, LEAST(attempts + 1, 8)) * INTERVAL '1 second'),
           last_error = $2,
           updated_at = CURRENT_TIMESTAMP
-      WHERE id = $1;
+      WHERE id = $1
+      RETURNING status;
       `,
       [id, errorMessage.slice(0, 1000)],
     );
+    return result.rows[0]?.status ?? null;
+  }
+
+  /**
+   * Prunes PROCESSED outbox events older than `retentionDays` to prevent unbounded table bloat.
+   */
+  async pruneProcessed(retentionDays = 7): Promise<number> {
+    const result = await pool.query(
+      `
+      DELETE FROM outbox_events
+      WHERE status = 'PROCESSED'
+        AND processed_at < CURRENT_TIMESTAMP - ($1 * INTERVAL '1 day');
+      `,
+      [retentionDays],
+    );
+    return result.rowCount ?? 0;
   }
 }
 

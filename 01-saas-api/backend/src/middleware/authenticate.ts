@@ -8,6 +8,8 @@ import { query, withTenantTransaction } from "../config/database";
 import { logger } from "../config/logger";
 import { redis } from "../config/redis";
 import { authTokenDenylistHitsTotal } from "../metrics/auth.metrics";
+import { authenticatedRateLimiter } from "./rate-limiter";
+import { cacheAside, patCacheKey } from "../lib/cache";
 
 interface PatLookupRow {
   id: string;
@@ -19,6 +21,9 @@ interface PatLookupRow {
   email: string;
   tenant_role: TenantRole | null;
 }
+
+const PAT_LAST_USED_THROTTLE_MS = 60_000;
+const patLastUsedCache = new Map<string, number>();
 
 /**
  * Dual-Authentication Middleware:
@@ -34,7 +39,7 @@ export async function authenticate(
   try {
     const authHeader = req.headers.authorization;
 
-    if (!authHeader || !authHeader.startsWith("Bearer")) {
+    if (!authHeader || !authHeader.startsWith("Bearer ")) {
       throw new UnauthorizedError(
         "Missing or Invalid Authorization header. Expected 'Bearer <token>",
         "MISSING_TOKEN",
@@ -49,7 +54,7 @@ export async function authenticate(
     } else {
       await authenticateJwt(token, req);
     }
-    next();
+    await authenticatedRateLimiter(req, _res, next);
   } catch (error) {
     next(error);
   }
@@ -61,20 +66,28 @@ export async function authenticate(
 async function authenticatePat(token: string, req: Request): Promise<void> {
   const tokenHash = hashPat(token);
 
-  const result = await query<PatLookupRow>(
-    `SELECT
-      id,
-      tenant_id,
-      user_id,
-      scopes,
-      expires_at,
-      revoked_at,
-      email,
-      tenant_role
-     FROM resolve_pat_by_hash($1)`,
-    [tokenHash],
-  );
-  const pat = result.rows[0];
+  const pat = await cacheAside<PatLookupRow>({
+    key: patCacheKey(tokenHash),
+    ttlSeconds: 60,
+    jitterSeconds: 15,
+    negativeTtlSeconds: 15,
+    loader: async () => {
+      const result = await query<PatLookupRow>(
+        `SELECT
+          id,
+          tenant_id,
+          user_id,
+          scopes,
+          expires_at,
+          revoked_at,
+          email,
+          tenant_role
+         FROM resolve_pat_by_hash($1)`,
+        [tokenHash],
+      );
+      return result.rows[0] ?? null;
+    },
+  });
 
   if (!pat)
     throw new UnauthorizedError("Invalid or non-existent Personal Access Token", "INVALID_PAT");
@@ -91,15 +104,24 @@ async function authenticatePat(token: string, req: Request): Promise<void> {
       "PAT_TENANT_ACCESS_LOST",
     );
 
-  // Non-blocking fire-and-forget audit timestamp update (RLS-scoped)
-  withTenantTransaction(pat.tenant_id, (client) =>
-    client.query(
-      `UPDATE personal_access_tokens SET last_used_at = CURRENT_TIMESTAMP WHERE id = $1`,
-      [pat.id],
-    ),
-  ).catch((err: unknown) => {
-    logger.error({ err, patId: pat.id }, "Failed to update PAT last_used_at timestamp");
-  });
+  // Throttled non-blocking audit timestamp update (at most once per 60s per PAT)
+  const now = Date.now();
+  const lastUpdatedAt = patLastUsedCache.get(pat.id) ?? 0;
+  if (now - lastUpdatedAt >= PAT_LAST_USED_THROTTLE_MS) {
+    patLastUsedCache.set(pat.id, now);
+    withTenantTransaction(pat.tenant_id, (client) =>
+      client.query(
+        `UPDATE personal_access_tokens
+         SET last_used_at = CURRENT_TIMESTAMP
+         WHERE id = $1
+           AND (last_used_at IS NULL OR last_used_at < CURRENT_TIMESTAMP - INTERVAL '1 minute')`,
+        [pat.id],
+      ),
+    ).catch((err: unknown) => {
+      patLastUsedCache.delete(pat.id);
+      logger.error({ err, patId: pat.id }, "Failed to update PAT last_used_at timestamp");
+    });
+  }
 
   req.user = {
     id: pat.user_id,

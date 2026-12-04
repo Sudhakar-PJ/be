@@ -1,13 +1,19 @@
 import dns from "dns/promises";
 import net from "net";
 import { UnrecoverableError } from "bullmq";
-import { Agent, fetch as undiciFetch, type Dispatcher, type Response as UndiciResponse } from "undici";
+import {
+  Agent,
+  fetch as undiciFetch,
+  type Dispatcher,
+  type Response as UndiciResponse,
+} from "undici";
 import { uuidv7 } from "uuidv7";
 import { env } from "../config/env";
 import { logger } from "../config/logger";
 import { type WebhookDeliveryPayload } from "../jobs/contracts";
 import { signWebhookPayload } from "../lib/webhook-signature";
 import { webhookRepository, WebhookRepository } from "../modules/webhooks/webhook.repository";
+import { decryptSecret } from "../lib/envelope-encryption";
 
 const DELIVERY_TIMEOUT_MS = 5000;
 const MAX_RESPONSE_BODY_BYTES = 2048;
@@ -33,12 +39,17 @@ export function isPrivateOrReservedIp(ip: string): boolean {
     if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 (RFC 1918 private)
     if (a === 192 && b === 168) return true; // 192.168.0.0/16 (RFC 1918 private)
     if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 (CGNAT)
+    if (a === 198 && (b === 18 || b === 19)) return true; // 198.18.0.0/15 (benchmarking)
+    if (a >= 224 && a <= 239) return true; // 224.0.0.0/4 (multicast)
+    if (a >= 240) return true; // 240.0.0.0/4 (reserved / broadcast)
     return false;
   }
 
   if (net.isIPv6(normalized)) {
     if (normalized === "::1" || normalized === "::") return true; // Loopback / unspecified
     if (normalized.startsWith("fc") || normalized.startsWith("fd")) return true; // Unique local fc00::/7
+    if (normalized.startsWith("64:ff9b:")) return true; // 64:ff9b::/96 (NAT64)
+    if (normalized.startsWith("ff")) return true; // ff00::/8 (multicast)
     if (
       normalized.startsWith("fe8") ||
       normalized.startsWith("fe9") ||
@@ -202,7 +213,10 @@ export class WebhookDeliveryService {
     }
 
     const rawBody = JSON.stringify(jobPayload.payload);
-    const signed = signWebhookPayload(rawBody, subscription.secret);
+    const signingSecret = subscription.secret.startsWith("v1:")
+      ? decryptSecret(subscription.secret, `${subscription.tenant_id}:${subscription.id}`)
+      : subscription.secret;
+    const signed = signWebhookPayload(rawBody, signingSecret);
 
     const requestHeaders: Record<string, string> = {
       "Content-Type": "application/json",

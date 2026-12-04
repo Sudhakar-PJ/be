@@ -46,3 +46,14 @@ export const emailSendDurationSeconds = new client.Histogram({
   buckets: [0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5],
   registers: [register],
 });
+
+/**
+ * Outbox Terminal Failure Counter.
+ * Increments when an outbox event exhausts max_attempts and transitions to FAILED.
+ */
+export const outboxEventsFailedTotal = new client.Counter({
+  name: "outbox_events_failed_total",
+  help: "Total number of outbox events that exhausted retries and entered FAILED state",
+  labelNames: ["event_type"] as const,
+  registers: [register],
+});

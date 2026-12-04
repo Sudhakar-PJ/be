@@ -134,39 +134,39 @@
 > [!WARNING]
 > Discuss and resolve all items below before starting Milestone 5.8 (`0.21`) or Sprint 1. Every bug fix MUST follow **Red-Green Definition of Done**: write a failing test that reproduces the bug first, then apply the fix and verify green.
 
-- [ ] **0.25 Idempotency In-Flight Lock & Transient Error Exclusion (`src/middleware/idempotency.ts`):**
+- [x] **0.25 Idempotency In-Flight Lock & Transient Error Exclusion (`src/middleware/idempotency.ts`):**
   - Bug: The `SET NX EX` lock writes `{"status":"PROCESSING"}` with **no `requestHash`**, and the middleware checks `existingRecord.requestHash !== requestHash` before `existingRecord.status === "PROCESSING"`. Concurrent identical retries see `undefined !== requestHash` and receive `422 IDEMPOTENCY_KEY_PAYLOAD_MISMATCH` instead of `409 IDEMPOTENCY_IN_FLIGHT` (the `409` branch is dead code).
   - Bug: `res.statusCode < 500` caches all `4xx` responses—including transient `401` and `429`—for 24 hours.
-  - Fix & Test: Store `requestHash` in the initial `PROCESSING` lock, exclude `401`/`429` (and other transient rejections) from caching, and add adversarial tests reproducing concurrent in-flight `409` and non-cached `401`/`429`.
-- [ ] **0.26 Rate Limiter Pre-Auth / Post-Auth Split (`src/app.ts`, `src/middleware/rate-limiter.ts`):**
+  - Fix & Test: Stored `requestHash` in the initial `PROCESSING` lock, excluded `401`/`408`/`429` (and `5xx`) from caching while releasing the lock, and verified with adversarial tests in `tests/integration/tasks.test.ts` (2026-12-04).
+- [x] **0.26 Rate Limiter Pre-Auth / Post-Auth Split (`src/app.ts`, `src/middleware/rate-limiter.ts`):**
   - Bug: `apiRateLimiter` is mounted before `authenticate`, so `req.user` and `req.auth` are always unset. `defaultKeyGenerator` falls back to hashing unverified `Authorization: Bearer <token>` headers (`jwt:<hash>` / `pat:<hash>`). Sending random tokens on each request gives a fresh bucket every time (bypassing rate limiting), and random `pat_live_...` tokens also force a Postgres `resolve_pat_by_hash` lookup per request.
-  - Fix & Test: Use coarse IP-based rate limiting before `authenticate` (never key on unverified tokens) plus per-user / per-PAT rate limiting after `authenticate`. Add adversarial test verifying random `Bearer` / `pat_live_*` tokens still hit `429` by IP.
-- [ ] **0.27 Graceful Shutdown Drain & Readiness Gate (`src/index.ts`, `src/modules/health/health.service.ts`):**
+  - Fix & Test: Split into `ipKeyGenerator` (pre-auth `apiRateLimiter` & `authRateLimiter`) and `identityKeyGenerator` (post-auth `authenticatedRateLimiter` invoked inside `authenticate`), and verified with adversarial random `Bearer` / `pat_live_*` test in `tests/integration/security-audit.test.ts` (2026-12-04).
+- [x] **0.27 Graceful Shutdown Drain & Readiness Gate (`src/index.ts`, `src/modules/health/health.service.ts`):**
   - Bug: `server.close` and `metricsServer.close` share the same `Promise` `resolve`. `metricsServer` closes almost instantly, resolving early and calling `closeDatabasePool()` / `closeRedisConnection()` while API requests are still in flight.
   - Bug: `/ready` (`healthService.checkReadiness()`) ignores `isShuttingDown`, so load balancers keep routing traffic during drain.
-  - Fix & Test: Wait for both servers (`Promise.all`) before draining DB/Redis pools, and return `503` on `/ready` & `/api/v1/ready` once shutdown begins. Add test reproducing an in-flight request across `SIGTERM` + readiness `503`.
-- [ ] **0.28 Local Dev RLS Parity & Runtime Role Password Hygiene (`.env.example`, `migrations/007_rls-runtime-role-and-pat-lookup.up.sql`):**
+  - Fix & Test: Extracted `createGracefulShutdown` (`src/lib/shutdown.ts`) using `Promise.all` across `[server, metricsServer]` with `closeIdleConnections?.()` before draining DB/Redis/OTel, added `HealthService.setShuttingDown` returning `unhealthy` (`503`), and verified in `tests/unit/shutdown.test.ts` (2026-12-04).
+- [x] **0.28 Local Dev RLS Parity & Runtime Role Password Hygiene (`.env.example`, `migrations/007_rls-runtime-role-and-pat-lookup.up.sql`):**
   - Bug: `.env.example` connects as superuser `postgres` (which bypasses `FORCE ROW LEVEL SECURITY`) and lacks separate `MIGRATION_DATABASE_URL` vs `DATABASE_URL` (`app_runtime`). Local dev runs with tenant isolation effectively switched off until CI.
   - Bug: Migration `007` hardcodes `PASSWORD 'CHANGE_ME_LOCAL_RUNTIME_PASSWORD'` in git (and CI uses it directly).
-  - Fix: Update `.env.example` to separate schema-owner `MIGRATION_DATABASE_URL` and `app_runtime` `DATABASE_URL` (matching CI), and document/enforce non-default password rotation outside local dev.
-- [ ] **0.29 Vitest Config Separation & Stale Workspace Cleanup (`vitest.config.ts`, `01-saas-api/`):**
+  - Fix & Test: Separated `MIGRATION_DATABASE_URL` and `app_runtime` `DATABASE_URL` with rotation docs in `.env.example`, added `envSchema.superRefine` rejecting `CHANGE_ME_LOCAL_RUNTIME_PASSWORD` in `NODE_ENV=production`, and verified in `tests/unit/env-hygiene.test.ts` (2026-12-04).
+- [x] **0.29 Vitest Config Separation & Stale Workspace Cleanup (`vitest.config.ts`, `01-saas-api/`):**
   - Issue: `vitest.config.ts` wires `tests/integration/global-setup.ts` and `tests/integration/setup.ts` globally for all runs (relying on `process.argv` substring checks to skip DB/Redis for unit tests) and triggers a Vite CJS/ESM loader warning. Stale pre-restructure `01-saas-api/node_modules` and `01-saas-api/dist` also remain outside `backend/`.
-  - Fix: Split unit and integration Vitest configs (or Vitest `projects`) so `test:unit` never touches integration hooks, confirm CI status, and remove stale outer `01-saas-api/node_modules` and `01-saas-api/dist` (decide on `01-saas-api/bin/k6.exe`).
-- [ ] **0.30 Smaller Hardening Items:**
-  - `src/middleware/authenticate.ts`: require `"Bearer "` (with trailing space) instead of `"Bearer"`, and throttle PAT `last_used_at` updates (e.g., only update when `last_used_at IS NULL` or older than ~1 minute).
-  - `src/modules/outbox/outbox.repository.ts` & `src/services/outbox-relay.service.ts`: align `30s` lease vs. max batch duration (`50 × 2s = 100s`), add pruning/archival for `PROCESSED` rows, and add metrics/alerts for `FAILED` outbox rows.
-  - `src/services/webhook-delivery.service.ts`: expand `isPrivateOrReservedIp` to block multicast (`224.0.0.0/4`), reserved (`240.0.0.0/4`), benchmarking (`198.18.0.0/15`), and NAT64 (`64:ff9b::/96`).
-- [ ] **0.31 Process & Scope Discipline (Active Immediately):**
-  - **Red-Green Definition of Done:** Never mark an item `[x]` without a failing test that reproduces the issue turning green after the fix.
+  - Fix & Test: Migrated to ESM `vitest.config.mts` with isolated `unit` and `integration` `projects`, verified `01-saas-api/node_modules` and `dist` are removed, and confirmed `npm run test:unit` passes cleanly (2026-12-04).
+- [x] **0.30 Smaller Hardening Items:**
+  - `src/middleware/authenticate.ts`: Required `"Bearer "` (with trailing space) instead of `"Bearer"`, and throttled PAT `last_used_at` updates (60s in-memory + SQL `INTERVAL '1 minute'` guard).
+  - `src/modules/outbox/outbox.repository.ts` & `src/services/outbox-relay.service.ts`: Aligned stale lease to `120 seconds` (> `50 × 2s = 100s` batch worst-case), added hourly `pruneProcessed(7)` cleanup, and added `outbox_events_failed_total` metric + `OutboxEventsFailed` Prometheus alert.
+  - `src/services/webhook-delivery.service.ts`: Expanded `isPrivateOrReservedIp` to block multicast (`224.0.0.0/4`), reserved (`240.0.0.0/4`), benchmarking (`198.18.0.0/15`), NAT64 (`64:ff9b::/96`), and IPv6 multicast (`ff00::/8`). Verified via `tests/unit/hardening-030.test.ts` & `tests/unit/ssrf.test.ts` (2026-12-04).
+- [x] **0.31 Process & Scope Discipline (Active Immediately):**
+  - **Red-Green Definition of Done:** Enforced across `0.25`–`0.30` (reproducing failing test first -> fix -> green).
   - **Commit Hygiene:** Use descriptive Conventional Commits (e.g., `fix(idempotency): store requestHash in in-flight lock`) instead of generic `"changes"` commits.
   - **Project #1 Scope Cap:** After Milestone 5.8, lock Project #1 to **3–4 high-signal sprints** rather than all 15, so Projects #2–#10 get full focus.
 
 ### Milestone 5.8: Foundational Skills Not Yet Practiced (do after 5.7b, before or alongside Sprint 1)
 
-- [ ] **0.21 Read-Through Caching (cache-aside):** Cache tenant membership (`requireTenant`) and the PAT lookup in Redis with TTL + jitter. Invalidate on membership change, role change, and PAT revoke. Learn: stampede protection (single-flight / lock), negative caching, and the stale-read window. Measure DB QPS before/after with k6.
-- [ ] **0.22 JWT Key Rotation:** Add `kid`, `iss`, and `aud` claims; support 2 active public keys; expose `/.well-known/jwks.json`. Rotate a key in a test without logging users out.
-- [ ] **0.23 Secrets at Rest:** Webhook signing secrets are stored in plaintext (migration 004). Encrypt with AES-256-GCM using envelope encryption (data key per record, wrapped by a master key from env/KMS). This same utility is reused in Sprint 2 for TOTP secrets.
-- [ ] **0.24 Conditional Requests (nice-to-have):** Map the task `version` column to `ETag` / `If-Match` (`412 Precondition Failed`) so OCC is expressed in standard HTTP.
+- [x] **0.21 Read-Through Caching (cache-aside):** Implemented `cacheAside` / `invalidateCache` (`src/lib/cache.ts`) with TTL + jitter, single-flight stampede protection, short-TTL negative caching, and Redis fail-open; wired into `requireTenant` (`src/middleware/tenant.ts`), `authenticatePat` (`src/middleware/authenticate.ts`), and `PatService.revokePat` invalidation. Verified via `tests/unit/cache-aside.test.ts` and `tests/integration/pats-webhooks.test.ts` (2026-12-04).
+- [x] **0.22 JWT Key Rotation:** Added `kid`, `iss`, and `aud` claims to `signAccessToken`, dual-key verification (`JWT_ACCESS_PREVIOUS_PUBLIC_KEY` + `JWT_PREVIOUS_KEY_ID`) in `verifyAccessToken`, and `GET /.well-known/jwks.json` exposing active RSA JWKs (`getPublicJwks`). Verified key rotation without logging users out in `tests/unit/jwt-rotation.test.ts` (2026-12-04).
+- [x] **0.23 Secrets at Rest:** Implemented AES-256-GCM envelope encryption (`src/lib/envelope-encryption.ts`) with per-record 256-bit DEKs, AAD binding (`tenantId:subscriptionId`), `ENCRYPTION_MASTER_KEY` production guard (`src/config/env.ts`), Migration `011` widening `webhook_subscriptions.secret` to `TEXT`, and wired encrypt/decrypt into `webhook.service.ts` & `webhook-delivery.service.ts`. Verified in `tests/unit/envelope-encryption.test.ts` (2026-12-04).
+- [x] **0.24 Conditional Requests (nice-to-have):** Mapped task `version` to `ETag: "v<version>"` on `POST`, `GET`, and `PATCH /api/v1/tasks/:id`, and `If-Match` parsing returning `412 Precondition Failed` (`PRECONDITION_FAILED`) on stale updates while preserving `409` for `body.version`. Verified in `tests/integration/tasks.test.ts` (2026-12-04).
 
 ---
 

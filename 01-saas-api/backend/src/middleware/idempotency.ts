@@ -7,6 +7,7 @@ import { canonicalizeJson } from "../modules/audit/audit.service";
 const IDEMPOTENCY_HEADER = "idempotency-key";
 const IN_FLIGHT_TTL_SECONDS = 120; // 2 minutes lock
 const CACHE_TTL_SECONDS = 86400; // 24 hours response cache
+const TRANSIENT_STATUS_CODES = new Set([401, 408, 429]);
 
 interface IdempotencyRecord {
   status: "PROCESSING" | "COMPLETED";
@@ -55,10 +56,14 @@ export function idempotency(options: { required?: boolean } = { required: false 
       let acquired: string | null;
       let existingRaw: string | null = null;
       try {
+        const processingRecord: IdempotencyRecord = {
+          status: "PROCESSING",
+          requestHash,
+        };
         // 2. Attempt atomic lock acquisition with SET NX (Not Exists)
         acquired = await redis.set(
           redisKey,
-          JSON.stringify({ status: "PROCESSING" }),
+          JSON.stringify(processingRecord),
           "EX",
           IN_FLIGHT_TTL_SECONDS,
           "NX",
@@ -111,9 +116,9 @@ export function idempotency(options: { required?: boolean } = { required: false 
       const originalSend = res.send.bind(res);
 
       res.send = (body: unknown): Response => {
-        // Only cache successful or intentional client responses (2xx, 4xx)
-        // Do not cache transient 500 server crashes so clients can retry!
-        if (res.statusCode < 500) {
+        const shouldCache = res.statusCode < 500 && !TRANSIENT_STATUS_CODES.has(res.statusCode);
+
+        if (shouldCache) {
           let parsedBody = body;
           if (typeof body === "string") {
             try {
@@ -133,7 +138,7 @@ export function idempotency(options: { required?: boolean } = { required: false 
           // Cache completed response in Redis for 24 hours (fire-and-forget)
           redis.set(redisKey, JSON.stringify(cacheRecord), "EX", CACHE_TTL_SECONDS).catch(() => {});
         } else {
-          // If 5xx internal error occurred, delete the lock so client can immediately retry
+          // Release lock on 5xx or transient 401/408/429 so the client can safely retry
           redis.del(redisKey).catch(() => {});
         }
 

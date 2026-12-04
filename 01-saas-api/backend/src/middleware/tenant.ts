@@ -4,6 +4,7 @@ import { query } from "../config/database";
 import { BadRequestError, ForbiddenError, UnauthorizedError } from "../lib/apiError";
 import { getRequestContext } from "../lib/context";
 import { TenantRole } from "../types/express";
+import { cacheAside, tenantMembershipCacheKey } from "../lib/cache";
 
 const uuidSchema = z.string().uuid("Invalid Tenant ID format. Must be a valid UUID.");
 
@@ -39,7 +40,7 @@ export async function requireTenant(
     const tenantHeader = req.headers["x-tenant-id"];
     const rawTenantId = Array.isArray(tenantHeader) ? tenantHeader[0] : tenantHeader;
 
-        // PAT requests are pre-bound to a specific tenant
+    // PAT requests are pre-bound to a specific tenant
     if (req.auth?.type === "PAT" && req.tenant) {
       if (rawTenantId && rawTenantId !== req.tenant.id) {
         throw new ForbiddenError(
@@ -49,7 +50,7 @@ export async function requireTenant(
       }
       return next();
     }
-    
+
     if (!rawTenantId) {
       throw new BadRequestError("Missing required 'X-Tenant-ID' header", "MISSING_TENANT_HEADER");
     }
@@ -64,13 +65,21 @@ export async function requireTenant(
 
     const tenantId = parseResult.data;
 
-    const result = await query<TenantMemberRow>(
-      `SELECT role FROM tenant_members WHERE tenant_id = $1 AND user_id = $2 LIMIT 1`,
-      [tenantId, req.user.id],
-    );
+    const role = await cacheAside<TenantRole>({
+      key: tenantMembershipCacheKey(tenantId, req.user.id),
+      ttlSeconds: 60,
+      jitterSeconds: 15,
+      negativeTtlSeconds: 15,
+      loader: async () => {
+        const result = await query<TenantMemberRow>(
+          `SELECT role FROM tenant_members WHERE tenant_id = $1 AND user_id = $2 LIMIT 1`,
+          [tenantId, req.user?.id],
+        );
+        return result.rows[0]?.role ?? null;
+      },
+    });
 
-    const member = result.rows[0];
-    if (!member) {
+    if (!role) {
       throw new ForbiddenError(
         "You are not a member of this workspace or tenant does not exist",
         "TENANT_ACCESS_DENIED",
@@ -79,7 +88,7 @@ export async function requireTenant(
 
     req.tenant = {
       id: tenantId,
-      role: member.role,
+      role,
     };
 
     const store = getRequestContext();

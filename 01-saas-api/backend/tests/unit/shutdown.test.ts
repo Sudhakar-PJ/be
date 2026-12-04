@@ -1,0 +1,98 @@
+import http from "http";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createGracefulShutdown } from "../../src/lib/shutdown";
+import { HealthService } from "../../src/modules/health/health.service";
+
+function listenOnEphemeralPort(server: http.Server): Promise<number> {
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () => {
+      const addr = server.address();
+      resolve(typeof addr === "object" && addr ? addr.port : 0);
+    });
+  });
+}
+
+describe("0.27 Graceful Shutdown Drain & Readiness Gate", () => {
+  const openServers: http.Server[] = [];
+
+  afterEach(async () => {
+    await Promise.all(
+      openServers.map(
+        (s) =>
+          new Promise<void>((resolve) => {
+            if (!s.listening) return resolve();
+            s.close(() => resolve());
+          }),
+      ),
+    );
+    openServers.length = 0;
+  });
+
+  it("waits for BOTH apiServer and metricsServer before draining DB/Redis pools", async () => {
+    const events: string[] = [];
+
+    const apiServer = http.createServer((_req, res) => {
+      setTimeout(() => {
+        events.push("api_request_finished");
+        res.statusCode = 200;
+        res.end("ok");
+      }, 120);
+    });
+    const metricsServer = http.createServer((_req, res) => {
+      res.statusCode = 200;
+      res.end("metrics");
+    });
+    openServers.push(apiServer, metricsServer);
+
+    const apiPort = await listenOnEphemeralPort(apiServer);
+    await listenOnEphemeralPort(metricsServer);
+
+    const health = new HealthService();
+    const closeDatabasePool = vi.fn(async () => {
+      events.push("db_closed");
+    });
+    const closeRedisConnection = vi.fn(async () => {
+      events.push("redis_closed");
+    });
+    const shutdownTelemetry = vi.fn(async () => {
+      events.push("telemetry_closed");
+    });
+    const onExit = vi.fn();
+
+    const shutdown = createGracefulShutdown({
+      servers: [apiServer, metricsServer],
+      markShuttingDown: () => health.setShuttingDown(true),
+      closeDatabasePool,
+      closeRedisConnection,
+      shutdownTelemetry,
+      onExit,
+      timeoutMs: 5000,
+    });
+
+    // Fire an in-flight HTTP request and wait until the server starts processing it
+    const inFlightRequest = new Promise<number>((resolve, reject) => {
+      const req = http.get(`http://127.0.0.1:${apiPort}/slow`, (res) => {
+        res.resume();
+        res.on("end", () => resolve(res.statusCode ?? 0));
+      });
+      req.on("error", reject);
+    });
+
+    // Allow the TCP request to reach apiServer's handler before SIGTERM
+    await new Promise((r) => setTimeout(r, 30));
+
+    await shutdown("SIGTERM");
+    const statusCode = await inFlightRequest;
+
+    expect(statusCode).toBe(200);
+    expect(events.indexOf("api_request_finished")).toBeGreaterThanOrEqual(0);
+    expect(events.indexOf("db_closed")).toBeGreaterThan(events.indexOf("api_request_finished"));
+    expect(events.indexOf("redis_closed")).toBeGreaterThan(events.indexOf("api_request_finished"));
+    expect(onExit).toHaveBeenCalledWith(0);
+
+    // Readiness must immediately report unhealthy once shutdown begins
+    const readiness = await health.checkReadiness();
+    expect(readiness.status).toBe("unhealthy");
+    expect(readiness.details.database.error).toBe("Server is shutting down");
+  });
+});

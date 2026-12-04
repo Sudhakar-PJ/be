@@ -1,6 +1,3 @@
-// Target file: 01-saas-api/backend/src/middleware/rate-limiter.ts
-
-import crypto from "crypto";
 import { Request, Response, NextFunction } from "express";
 import { redis } from "../config/redis";
 import { TooManyRequestsError } from "../lib/apiError";
@@ -66,46 +63,32 @@ export interface RateLimiterOptions {
 }
 
 /**
- * Derives a rate limit key from the incoming request.
- * - Authenticated users are keyed by user ID: 'user:<userId>'
- * - PAT requests are keyed by PAT ID: 'pat:<patId>'
- * - If Bearer token is in Authorization header, hash it deterministically
- * - Public/anonymous requests are keyed strictly by sanitized req.ip (never raw X-Forwarded-For)
+ * Pre-auth key generator: strictly uses sanitized client IP (never inspects unverified headers).
  */
-export function defaultKeyGenerator(req: Request): string {
-  if (req.user?.id) {
-    return `user:${req.user.id}`;
-  }
+export function ipKeyGenerator(req: Request): string {
+  const clientIp = req.ip || req.socket.remoteAddress || "unknown";
+  return `ip:${clientIp}`;
+}
+
+/**
+ * Post-auth key generator: strictly keys by cryptographically verified identity (PAT ID or User ID).
+ * Falls back to sanitized IP only if called on an unauthenticated route.
+ */
+export function identityKeyGenerator(req: Request): string {
   if (req.auth?.type === "PAT" && req.auth.patId) {
     return `pat:${req.auth.patId}`;
   }
-
-  // If Authorization header is present before authenticate middleware executes
-  const authHeader = req.headers.authorization;
-  if (authHeader?.startsWith("Bearer ")) {
-    const rawToken = authHeader.slice(7).trim();
-    if (rawToken.length > 0) {
-      const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex").slice(0, 16);
-      return rawToken.startsWith("pat_live_") ? `pat:${tokenHash}` : `jwt:${tokenHash}`;
-    }
+  if (req.user?.id) {
+    return `user:${req.user.id}`;
   }
-
-  // Safe client IP extraction (Express trust proxy handles X-Forwarded-For securely)
-  const clientIp = req.ip || req.socket.remoteAddress || "unknown";
-  return `ip:${clientIp}`;
+  return ipKeyGenerator(req);
 }
 
 /**
  * Creates an Express middleware that enforces sliding-window rate limits via Redis Lua.
  */
 export function rateLimiter(options: RateLimiterOptions) {
-  const {
-    windowMs,
-    limit,
-    keyPrefix = "rl:gen",
-    keyGenerator = defaultKeyGenerator,
-    skip,
-  } = options;
+  const { windowMs, limit, keyPrefix = "rl:gen", keyGenerator = ipKeyGenerator, skip } = options;
 
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     if (skip && skip(req)) {
@@ -170,16 +153,18 @@ export const authRateLimiter = rateLimiter({
   windowMs: 60 * 1000, // 1 minute
   limit: 20,
   keyPrefix: "rl:auth",
+  keyGenerator: ipKeyGenerator,
 });
 
 /**
- * General API Rate Limiter: 100 requests per minute per user/token/IP.
- * Exempts internal health probes, metrics, and auth routes (which have authRateLimiter).
+ * Pre-Auth Edge API Rate Limiter: 100 requests per minute per sanitized IP.
+ * Protects unauthenticated / forged-token floods before authenticate() runs.
  */
 export const apiRateLimiter = rateLimiter({
   windowMs: 60 * 1000, // 1 minute
   limit: 100,
-  keyPrefix: "rl:api",
+  keyPrefix: "rl:api:ip",
+  keyGenerator: ipKeyGenerator,
   skip: (req: Request) => {
     const path = req.path;
     return (
@@ -189,4 +174,15 @@ export const apiRateLimiter = rateLimiter({
       path === "/metrics"
     );
   },
+});
+
+/**
+ * Post-Auth Identity Rate Limiter: 100 requests per minute per verified User ID or PAT ID.
+ * Runs inside authenticate() only after JWT/PAT verification succeeds.
+ */
+export const authenticatedRateLimiter = rateLimiter({
+  windowMs: 60 * 1000, // 1 minute
+  limit: 100,
+  keyPrefix: "rl:api:identity",
+  keyGenerator: identityKeyGenerator,
 });
