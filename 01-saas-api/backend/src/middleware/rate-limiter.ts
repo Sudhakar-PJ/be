@@ -3,6 +3,7 @@ import { redis } from "../config/redis";
 import { TooManyRequestsError } from "../lib/apiError";
 import { rateLimitHitsTotal } from "../metrics/redis.metrics";
 import { logger } from "../config/logger";
+import { type TenantPlan } from "../types/express";
 
 /**
  * Atomic Lua script implementing a Sliding Window rate limiter via Redis Sorted Sets (ZSET).
@@ -56,7 +57,7 @@ end
 
 export interface RateLimiterOptions {
   windowMs: number;
-  limit: number;
+  limit: number | ((req: Request) => number);
   keyPrefix?: string;
   keyGenerator?: (req: Request) => string;
   skip?: (req: Request) => boolean;
@@ -96,6 +97,7 @@ export function rateLimiter(options: RateLimiterOptions) {
     }
 
     try {
+      const resolvedLimit = typeof limit === "function" ? limit(req) : limit;
       const identifier = keyGenerator(req);
       const redisKey = `${keyPrefix}:${identifier}`;
       const now = Date.now();
@@ -109,7 +111,7 @@ export function rateLimiter(options: RateLimiterOptions) {
           redisKey,
           now.toString(),
           windowMs.toString(),
-          limit.toString(),
+          resolvedLimit.toString(),
         )) as [number, number, number, number];
       } catch (redisErr) {
         logger.warn(
@@ -122,7 +124,7 @@ export function rateLimiter(options: RateLimiterOptions) {
       const [allowed, remaining, resetAt, retryAfter] = result;
 
       // Attach standard IETF RateLimit headers
-      res.setHeader("RateLimit-Limit", limit.toString());
+      res.setHeader("RateLimit-Limit", resolvedLimit.toString());
       res.setHeader("RateLimit-Remaining", Math.max(0, remaining).toString());
       res.setHeader("RateLimit-Reset", resetAt.toString());
 
@@ -137,7 +139,7 @@ export function rateLimiter(options: RateLimiterOptions) {
       // Rate limit exceeded: attach Retry-After header and reject with 429
       res.setHeader("Retry-After", retryAfter.toString());
       throw new TooManyRequestsError(
-        `Too many requests. You have exceeded your rate limit of ${limit} requests per ${Math.round(windowMs / 1000)} seconds. Please retry after ${retryAfter} seconds.`,
+        `Too many requests. You have exceeded your rate limit of ${resolvedLimit} requests per ${Math.round(windowMs / 1000)} seconds. Please retry after ${retryAfter} seconds.`,
       );
     } catch (error) {
       next(error);
@@ -185,4 +187,22 @@ export const authenticatedRateLimiter = rateLimiter({
   limit: 100,
   keyPrefix: "rl:api:identity",
   keyGenerator: identityKeyGenerator,
+});
+
+export const PLAN_RATE_LIMITS: Record<TenantPlan, number> = {
+  FREE: 60,
+  PRO: 600,
+  ENTERPRISE: 3000,
+};
+
+/**
+ * Post-Tenant Tiered Rate Limiter:
+ * Enforces workspace subscription SLA (FREE: 60/min, PRO: 600/min, ENTERPRISE: 3,000/min)
+ * keyed by (tenantId, verified identity).
+ */
+export const tieredRateLimiter = rateLimiter({
+  windowMs: 60 * 1000,
+  limit: (req: Request) => PLAN_RATE_LIMITS[req.tenant?.plan ?? "FREE"],
+  keyPrefix: "rl:tier",
+  keyGenerator: (req: Request) => `${req.tenant?.id ?? "none"}:${identityKeyGenerator(req)}`,
 });

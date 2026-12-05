@@ -3,9 +3,10 @@ import { z } from "zod";
 import { query } from "../config/database";
 import { BadRequestError, ForbiddenError, UnauthorizedError } from "../lib/apiError";
 import { getRequestContext } from "../lib/context";
-import { TenantRole } from "../types/express";
+import { type TenantPlan, TenantRole } from "../types/express";
 import { cacheAside, tenantMembershipCacheKey } from "../lib/cache";
 import { mfaRepository } from "../modules/auth/mfa.repository";
+import { tieredRateLimiter } from "./rate-limiter";
 
 const uuidSchema = z.string().uuid("Invalid Tenant ID format. Must be a valid UUID.");
 
@@ -22,6 +23,7 @@ interface TenantMembershipCacheValue {
   enforce2fa: boolean;
   ssoRequired: boolean;
   allowedSsoDomains: string[];
+  plan: TenantPlan;
 }
 
 /**
@@ -52,7 +54,7 @@ export async function requireTenant(
           "TENANT_MISMATCH",
         );
       }
-      return next();
+      return tieredRateLimiter(req, _res, next);
     }
 
     if (!rawTenantId) {
@@ -80,8 +82,9 @@ export async function requireTenant(
           enforce_2fa: boolean;
           sso_required: boolean;
           allowed_sso_domains: string[];
+          plan: TenantPlan;
         }>(
-          `SELECT tm.role, t.enforce_2fa, t.sso_required, t.allowed_sso_domains
+          `SELECT tm.role, t.enforce_2fa, t.sso_required, t.allowed_sso_domains, t.plan
            FROM tenant_members tm
            JOIN tenants t ON t.id = tm.tenant_id
            WHERE tm.tenant_id = $1 AND tm.user_id = $2
@@ -95,6 +98,7 @@ export async function requireTenant(
               enforce2fa: row.enforce_2fa,
               ssoRequired: row.sso_required,
               allowedSsoDomains: row.allowed_sso_domains ?? [],
+              plan: row.plan ?? "FREE",
             }
           : null;
       },
@@ -140,6 +144,7 @@ export async function requireTenant(
     req.tenant = {
       id: tenantId,
       role: membership.role,
+      plan: membership.plan,
     };
 
     const store = getRequestContext();
@@ -148,7 +153,7 @@ export async function requireTenant(
       store.tenantRole = membership.role;
     }
 
-    next();
+    await tieredRateLimiter(req, _res, next);
   } catch (error) {
     next(error);
   }

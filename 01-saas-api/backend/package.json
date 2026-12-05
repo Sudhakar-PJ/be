@@ -24,6 +24,7 @@
     "migrate:test:down": "node -e \"require('dotenv').config({ path: '.env.test', override: true }); require('child_process').execSync('npm run migrate:down', { stdio: 'inherit' });\""
   },
   "dependencies": {
+    "@asteasolutions/zod-to-openapi": "^7.3.4",
     "@opentelemetry/api": "^1.10.0",
     "@opentelemetry/auto-instrumentations-node": "^0.83.1",
     "@opentelemetry/exporter-trace-otlp-http": "^0.301.2",
@@ -46,6 +47,7 @@
     "pg": "^8.13.1",
     "pino": "^9.6.0",
     "pino-http": "^10.4.0",
+    "swagger-ui-express": "^5.0.1",
     "undici": "^8.14.0",
     "uuidv7": "^1.0.2",
     "zod": "^3.24.1"
@@ -61,6 +63,7 @@
     "@types/node": "^22.10.7",
     "@types/pg": "^8.11.10",
     "@types/supertest": "^6.0.2",
+    "@types/swagger-ui-express": "^4.1.8",
     "@vitest/coverage-v8": "^5.1.2",
     "eslint": "^9.18.0",
     "pino-pretty": "^13.0.0",

@@ -25,6 +25,8 @@ import { apiRateLimiter } from "./middleware/rate-limiter";
 import { invitationRouter, tenantRouter } from "./modules/tenants/tenant.routes";
 import { customFieldRouter } from "./modules/custom-fields/custom-field.routes";
 import { trashRouter } from "./modules/trash/trash.routes";
+import swaggerUi from "swagger-ui-express";
+import { buildOpenApiDocument } from "./docs/openapi";
 
 const app = express();
 
@@ -74,6 +76,12 @@ app.get("/.well-known/jwks.json", (_req: Request, res: Response) => {
   res.setHeader("Cache-Control", "public, max-age=300");
   res.status(200).json(getPublicJwks());
 });
+
+const openApiDocument = buildOpenApiDocument();
+app.get("/openapi.json", (_req: Request, res: Response) => {
+  res.status(200).json(openApiDocument);
+});
+app.use("/docs", swaggerUi.serve, swaggerUi.setup(openApiDocument));
 
 // Health & Readiness Probes (Root & Versioned paths for Kubernetes / Cloud Run)
 app.use("/api/v1/health", healthRouter);

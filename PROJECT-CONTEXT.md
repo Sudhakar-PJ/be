@@ -2,8 +2,8 @@
 
 > **Purpose:** Central living reference and handoff document. Any developer or AI assistant working in this workspace must read this document first before giving any guidance or suggestions.  
 > **Learner:** PJ Sudhakar  
-> **Status:** Project #1 (Multi-Tenant SaaS API) — Milestones 1–6, 5.6 (`0.1`–`0.7`), 5.7 (`0.8`–`0.20`), **5.7b (`0.25`–`0.31`)**, and **5.8 (`0.21`–`0.24`)** complete!  
-> **CURRENT ACTIVE PHASE:** **Enterprise Sprints (Non-Deferred Track)** — **Sprints 1–6, 9, 14 & OIDC/SSO Complete**; ready to begin **Sprint 15: Public Developer API & Automated OpenAPI 3.1 Documentation** (final sprint of Project #1!) in [SAAS-ENTERPRISE-ROADMAP.md](SAAS-ENTERPRISE-ROADMAP.md).  
+> **Status:** **Project #1 (Multi-Tenant SaaS API) — 100% COMPLETE!** (Milestones 1–6, 5.6–5.8, Sprints 1–6, OIDC/SSO, Sprint 9, Sprint 14, Sprint 15; Sprints 7–8, 10–13 deferred per Scope Recommendation).  
+> **CURRENT ACTIVE PHASE:** Ready to begin **Project #2: Real-Time Collaborative Editor** ([docs/02-project-realtime-collaborative-editor.md](docs/02-project-realtime-collaborative-editor.md)).  
 > **Last Updated:** 2026-12-05
 
 > [!IMPORTANT]
@@ -104,7 +104,7 @@ c:\Users\DMC\Desktop\be\
 
 ### Current Active Project: **Project #1 (Multi-Tenant SaaS API)**
 
-**Current Milestone:** **Sprint 15 — Public Developer API & Automated OpenAPI 3.1 Documentation** (Sprints 1–6, 9, 14 & OIDC/SSO Complete)
+**Current Milestone:** **Project #1 Complete** — Ready for **Project #2: Real-Time Collaborative Editor**
 
 #### Milestone 1 Checklist: (100% Complete)
 

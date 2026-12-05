@@ -13,10 +13,15 @@ export const VALID_PAT_SCOPES = [
   "*",
   "tasks:read",
   "tasks:write",
+  "issues:read",
+  "issues:write",
   "projects:read",
   "projects:write",
+  "members:read",
+  "members:write",
   "webhooks:read",
   "webhooks:write",
+  "webhooks:admin",
   "task:read",
   "task:write",
 ] as const;
@@ -73,17 +78,24 @@ export function hasRequiredScope(
   if (tokenScopes.includes("*")) return true;
   if (tokenScopes.includes(requiredScope)) return true;
 
-  const normalize = (scope: string): string => scope.replace(/^task:/, "tasks:");
+  const normalize = (scope: string): string =>
+    scope.replace(/^task:/, "tasks:").replace(/^issues:/, "tasks:");
   const normalizedRequired = normalize(requiredScope);
   const normalizedTokens = tokenScopes.map(normalize);
 
   if (normalizedTokens.includes(normalizedRequired)) return true;
 
+  // webhooks:admin implies webhooks:read and webhooks:write
+  if (normalizedRequired.startsWith("webhooks:") && normalizedTokens.includes("webhooks:admin")) {
+    return true;
+  }
+
+  // resource:write implies resource:read
   if (normalizedRequired.endsWith(":read")) {
     const resource = normalizedRequired.split(":")[0];
-    const writeScope = `${resource}:write`;
-
-    if (normalizedTokens.includes(writeScope)) return true;
+    if (normalizedTokens.includes(`${resource}:write`)) {
+      return true;
+    }
   }
 
   return false;

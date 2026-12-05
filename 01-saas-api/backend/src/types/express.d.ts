@@ -1,4 +1,5 @@
 export type TenantRole = "OWNER" | "ADMIN" | "MEMBER" | "VIEWER";
+export type TenantPlan = "FREE" | "PRO" | "ENTERPRISE";
 
 export interface AuthenticatedUser {
   id: string;
@@ -8,6 +9,7 @@ export interface AuthenticatedUser {
 export interface TenantContext {
   id: string;
   role: TenantRole;
+  plan?: TenantPlan;
 }
 
 export interface AuthContext {

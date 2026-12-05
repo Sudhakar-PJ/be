@@ -1,0 +1,3 @@
+ALTER TABLE tenants
+    ADD COLUMN plan VARCHAR(20) NOT NULL DEFAULT 'FREE'
+        CHECK (plan IN ('FREE', 'PRO', 'ENTERPRISE'));

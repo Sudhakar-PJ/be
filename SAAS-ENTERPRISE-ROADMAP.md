@@ -483,20 +483,14 @@
 ### Sprint 15: Public Developer API & Automated OpenAPI 3.1 Documentation
 *Exposes a world-class public API platform for external integrations and developer ecosystems.*
 
-- [ ] **15.1 Fine-Grained Scopes Expansion for PATs:**
-  - Expand `pat.ts` with granular scopes:
-    - `issues:read`, `issues:write`
-    - `projects:read`, `projects:write`
-    - `members:read`, `members:write`
-    - `webhooks:admin`
-- [ ] **15.2 Tiered Rate Limiting:**
-  - Sliding-window Redis Lua limiter configured per subscription plan:
-    - `FREE`: 60 requests/minute
-    - `PRO`: 600 requests/minute
-    - `ENTERPRISE`: 3,000 requests/minute
-- [ ] **15.3 OpenAPI 3.1 Specification & Swagger UI:**
-  - Automated contract generation from Zod schemas.
-  - Mount `/docs` (Swagger UI) and `/openapi.json` endpoint.
+- [x] **15.1 Fine-Grained Scopes Expansion for PATs:**
+  - Expanded `VALID_PAT_SCOPES` and `hasRequiredScope` (`src/lib/pat.ts`) with `issues:read`, `issues:write`, `members:read`, `members:write`, and `webhooks:admin` (implying `webhooks:write` & `webhooks:read`).
+- [x] **15.2 Tiered Rate Limiting:**
+  - Applied Migration `021_sprint15-tenant-plan-tiers` adding `tenants.plan` (`FREE`, `PRO`, `ENTERPRISE`).
+  - Cached `plan` in `requireTenant` (`src/middleware/tenant.ts`), added dynamic `limit` support + `PLAN_RATE_LIMITS` (`FREE: 60/min`, `PRO: 600/min`, `ENTERPRISE: 3000/min`) + `tieredRateLimiter` (`src/middleware/rate-limiter.ts`).
+- [x] **15.3 OpenAPI 3.1 Specification & Swagger UI:**
+  - Built Zod-driven OpenAPI 3.1 generator (`src/docs/openapi.ts`) using `@asteasolutions/zod-to-openapi` (`OpenApiGeneratorV31`) and mounted `GET /openapi.json` + Swagger UI at `GET /docs` in `src/app.ts`.
+  - Verified in `tests/integration/sprint15-public-api-openapi.test.ts` (3/3 passing, 2026-12-05).
 
 ---
 
