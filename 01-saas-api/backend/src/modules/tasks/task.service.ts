@@ -8,7 +8,6 @@ import { tasksCreatedTotal } from "../../metrics/business.metrics";
 import { outboxRelayService, OutboxRelayService } from "../../services/outbox-relay.service";
 import { auditService } from "../audit/audit.service";
 import { outboxRepository, OutboxRepository } from "../outbox/outbox.repository";
-import { projectRepository, ProjectRepository } from "../projects/project.repository";
 import { userRepository, UserRepository } from "../users/user.repository";
 import {
   type AssigneeFilter,
@@ -24,14 +23,22 @@ import {
   type TaskResponse,
   type UpdateTaskInput,
 } from "./task.schema";
+import {
+  taskRelationRepository,
+  TaskRelationRepository,
+  toTaskRelationResponse,
+} from "./task-relation.repository";
+import { type CreateTaskRelationInput, type TaskRelationResponse } from "./task-relation.schema";
+import { customFieldService, CustomFieldService } from "../custom-fields/custom-field.service";
 
 export class TaskService {
   constructor(
     private readonly taskRepo: TaskRepository = taskRepository,
-    private readonly _projectRepo: ProjectRepository = projectRepository,
     private readonly userRepo: UserRepository = userRepository,
     private readonly outboxRepo: OutboxRepository = outboxRepository,
     private readonly outboxRelay: OutboxRelayService = outboxRelayService,
+    private readonly relationRepo: TaskRelationRepository = taskRelationRepository,
+    private readonly customFieldSvc: CustomFieldService = customFieldService,
   ) {}
 
   /**
@@ -98,10 +105,19 @@ export class TaskService {
         }
       }
 
-      // 4. Resolve next sequential task number safely under the project row lock
+      // 4. Validate custom field values against applicable definitions
+      await this.customFieldSvc.validateTaskCustomFields(
+        tenantId,
+        input.projectId,
+        input.customFieldValues ?? {},
+        { checkRequired: true },
+        client,
+      );
+
+      // 5. Resolve next sequential task number safely under the project row lock
       const nextNumber = await this.taskRepo.getNextTaskNumber(tenantId, input.projectId, client);
 
-      // 5. Persist task record
+      // 6. Persist task record
       const created = await this.taskRepo.create(
         tenantId,
         {
@@ -116,6 +132,7 @@ export class TaskService {
           parentTaskId: input.parentTaskId,
           assigneeId: input.assigneeId,
           createdBy: userId,
+          customFieldValues: input.customFieldValues,
           startDate: input.startDate,
           dueDate: input.dueDate,
           estimatedHours: input.estimatedHours,
@@ -221,6 +238,10 @@ export class TaskService {
       assigneeFilter = { mode: "user", userId: query.assignee };
     }
 
+    const customFieldFilter = query.customField
+      ? (JSON.parse(query.customField) as Record<string, unknown>)
+      : undefined;
+
     return this.taskRepo.listWithKeyset(tenantId, {
       projectId: query.projectId,
       status: query.status,
@@ -229,6 +250,7 @@ export class TaskService {
       parentTaskId: query.parentTaskId,
       assigneeFilter,
       reporterId: query.reporter,
+      customFieldFilter,
       dueBefore: query.dueBefore,
       dueAfter: query.dueAfter,
       search: query.search,
@@ -369,7 +391,25 @@ export class TaskService {
         }
       }
 
-      // 4. Execute OCC update and capture pre-update assignee atomically
+      // 4. Validate custom field values if provided
+      if (input.customFieldValues !== undefined) {
+        const existingForCustomFields = await this.taskRepo.findById(tenantId, taskId, client);
+        if (!existingForCustomFields) {
+          throw new NotFoundError(
+            `Task with ID '${taskId}' was not found in this workspace`,
+            "TASK_NOT_FOUND",
+          );
+        }
+        await this.customFieldSvc.validateTaskCustomFields(
+          tenantId,
+          existingForCustomFields.project_id,
+          input.customFieldValues,
+          { checkRequired: false },
+          client,
+        );
+      }
+
+      // 5. Execute OCC update and capture pre-update assignee atomically
       const {
         record: updated,
         previousAssigneeId,
@@ -386,6 +426,7 @@ export class TaskService {
           assigneeId: input.assigneeId,
           issueType: input.issueType,
           parentTaskId: input.parentTaskId,
+          customFieldValues: input.customFieldValues,
           startDate: input.startDate,
           dueDate: input.dueDate,
           estimatedHours: input.estimatedHours,
@@ -537,6 +578,109 @@ export class TaskService {
       .catch((err) => {
         logger.error({ err, taskId }, "Failed to record task.deleted audit log");
       });
+  }
+
+  /**
+   * Creates a dependency or link between two tasks, enforcing DAG cycle detection
+   * for BLOCKS / BLOCKED_BY edges under a tenant-scoped advisory lock.
+   */
+  async createRelation(
+    tenantId: string,
+    userId: string,
+    sourceTaskId: string,
+    input: CreateTaskRelationInput,
+  ): Promise<TaskRelationResponse> {
+    if (sourceTaskId === input.targetTaskId) {
+      throw new BadRequestError(
+        "A task cannot have a relation to itself",
+        "CIRCULAR_DEPENDENCY_DETECTED",
+      );
+    }
+
+    return withTenantTransaction(tenantId, async (client) => {
+      await this.relationRepo.acquireRelationWriteLock(tenantId, client);
+
+      const [source, target] = await Promise.all([
+        this.taskRepo.findById(tenantId, sourceTaskId, client),
+        this.taskRepo.findById(tenantId, input.targetTaskId, client),
+      ]);
+
+      if (!source) {
+        throw new NotFoundError(
+          `Task with ID '${sourceTaskId}' was not found in this workspace`,
+          "TASK_NOT_FOUND",
+        );
+      }
+      if (!target) {
+        throw new NotFoundError(
+          `Target task with ID '${input.targetTaskId}' was not found in this workspace`,
+          "TASK_NOT_FOUND",
+        );
+      }
+
+      if (input.relationType === "BLOCKS" || input.relationType === "BLOCKED_BY") {
+        const blockerId = input.relationType === "BLOCKS" ? sourceTaskId : input.targetTaskId;
+        const blockedId = input.relationType === "BLOCKS" ? input.targetTaskId : sourceTaskId;
+
+        const hasCycle = await this.relationRepo.wouldCreateBlockerCycle(
+          tenantId,
+          blockerId,
+          blockedId,
+          client,
+        );
+        if (hasCycle) {
+          throw new BadRequestError(
+            "Adding this blocker relation would create a circular dependency",
+            "CIRCULAR_DEPENDENCY_DETECTED",
+          );
+        }
+      }
+
+      const created = await this.relationRepo.create(
+        tenantId,
+        {
+          id: uuidv7(),
+          sourceTaskId,
+          targetTaskId: input.targetTaskId,
+          relationType: input.relationType,
+          createdBy: userId,
+        },
+        client,
+      );
+
+      return toTaskRelationResponse(created);
+    });
+  }
+
+  /**
+   * Lists all relations where the given task is either source or target.
+   */
+  async listRelations(tenantId: string, taskId: string): Promise<TaskRelationResponse[]> {
+    return withTenantTransaction(tenantId, async (client) => {
+      const task = await this.taskRepo.findById(tenantId, taskId, client);
+      if (!task) {
+        throw new NotFoundError(
+          `Task with ID '${taskId}' was not found in this workspace`,
+          "TASK_NOT_FOUND",
+        );
+      }
+
+      const rows = await this.relationRepo.listForTask(tenantId, taskId, client);
+      return rows.map(toTaskRelationResponse);
+    });
+  }
+
+  /**
+   * Deletes a task relation by ID.
+   */
+  async deleteRelation(tenantId: string, taskId: string, relationId: string): Promise<void> {
+    const deleted = await this.relationRepo.delete(tenantId, taskId, relationId);
+    if (!deleted) {
+      throw new NotFoundError(
+        `Relation with ID '${relationId}' was not found on task '${taskId}'`,
+        "RELATION_NOT_FOUND",
+      );
+    }
   }
 }
 

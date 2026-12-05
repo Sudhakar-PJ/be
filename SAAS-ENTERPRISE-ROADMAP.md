@@ -304,29 +304,14 @@
 ### Sprint 6: Issue Dependencies, Blockers & Custom Fields Engine
 *Prevents circular project blockers and provides customizable metadata schemas per organization.*
 
-- [ ] **6.1 Database Migration (Dependencies & Custom Fields):**
-  - Table: `task_relations`:
-    - `id UUID PRIMARY KEY`, `tenant_id UUID REFERENCES tenants(id) ON DELETE CASCADE`
-    - `source_task_id UUID REFERENCES tasks(id) ON DELETE CASCADE`
-    - `target_task_id UUID REFERENCES tasks(id) ON DELETE CASCADE`
-    - `relation_type VARCHAR(20) NOT NULL CHECK (relation_type IN ('BLOCKS', 'BLOCKED_BY', 'RELATES_TO', 'DUPLICATES'))`
-    - `UNIQUE (source_task_id, target_task_id, relation_type)`
-  - Table: `custom_field_definitions`:
-    - `id UUID PRIMARY KEY`, `tenant_id UUID REFERENCES tenants(id) ON DELETE CASCADE`
-    - `project_id UUID REFERENCES projects(id) ON DELETE CASCADE` (Null = tenant-wide)
-    - `name VARCHAR(50) NOT NULL`, `field_type VARCHAR(20) NOT NULL CHECK (field_type IN ('TEXT', 'NUMBER', 'DROPDOWN', 'DATE', 'MULTI_SELECT'))`
-    - `options_json JSONB`, `created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP`
-  - Add to `tasks`: `custom_field_values JSONB DEFAULT '{}'::jsonb`.
-  - GIN Index: `CREATE INDEX idx_tasks_custom_fields ON tasks USING gin (custom_field_values)`.
-- [ ] **6.2 Directed Acyclic Graph (DAG) Blocker Cycle Detection:**
-  - `POST /api/v1/tasks/:id/relations` (Creates relation; runs DFS cycle detection in raw SQL / memory to block circular loops like "A blocks B blocks A").
-  - `DELETE /api/v1/tasks/:id/relations/:relationId`.
-- [ ] **6.3 Custom Fields Definition & Storage APIs:**
-  - `POST /api/v1/custom-fields` (Defines custom field schema).
-  - Validation middleware: Validates `custom_field_values` against definitions on task creation/update.
-- [ ] **6.4 Automated Integration Tests:**
-  - Test cycle prevention (returns `400 Bad Request: CIRCULAR_DEPENDENCY_DETECTED`).
-  - Test GIN-indexed JSONB querying on custom fields.
+- [x] **6.1 Database Migration (Dependencies & Custom Fields):**
+  - Applied Migration `018_sprint6-relations-and-custom-fields` creating RLS-protected `task_relations` (tenant-safe composite FKs, self-link check, unique edge constraint) and `custom_field_definitions` (partial unique keys for tenant-wide & project-scoped `field_key`s), adding `tasks.custom_field_values JSONB NOT NULL DEFAULT '{}'::jsonb` with `GIN (jsonb_path_ops)` index, and granting `app_runtime` DML permissions (2026-12-05).
+- [x] **6.2 Directed Acyclic Graph (DAG) Blocker Cycle Detection:**
+  - `POST /api/v1/tasks/:id/relations`, `GET /api/v1/tasks/:id/relations`, and `DELETE /api/v1/tasks/:id/relations/:relationId` (`src/modules/tasks/task-relation.repository.ts`, `task.service.ts`) using `pg_advisory_xact_lock` + `WITH RECURSIVE` reachability over normalized `BLOCKS`/`BLOCKED_BY` edges (`400 CIRCULAR_DEPENDENCY_DETECTED`).
+- [x] **6.3 Custom Fields Definition & Storage APIs:**
+  - Built `src/modules/custom-fields/` (`POST /api/v1/custom-fields`, `GET /api/v1/custom-fields`, `DELETE /api/v1/custom-fields/:id`) and wired `validateTaskCustomFields` into `createTask`/`updateTask` plus JSONB `||` merge and GIN `@>` filtering (`?customField=...`) in `listTasks`.
+- [x] **6.4 Automated Integration Tests:**
+  - Verified multi-hop DAG cycle prevention (`BLOCKS` & `BLOCKED_BY`), cycle-breaking delete, dynamic custom field type/required validation, partial JSONB merge, and GIN `@>` filtering in `tests/integration/sprint6-relations-custom-fields.test.ts` (3/3 passing, 2026-12-05).
 
 ---
 

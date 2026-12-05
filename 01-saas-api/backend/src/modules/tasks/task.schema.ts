@@ -43,6 +43,7 @@ export const createTaskSchema = z.object({
       startDate: z.string().datetime({ offset: true }).optional(),
       dueDate: z.string().datetime({ offset: true }).optional(),
       estimatedHours: z.number().min(0).max(9999.99).optional(),
+      customFieldValues: z.record(z.string(), z.unknown()).optional(),
     })
     .superRefine((data, ctx) => {
       if (data.issueType === "EPIC" && data.parentTaskId !== undefined) {
@@ -67,6 +68,19 @@ export const createTaskSchema = z.object({
         });
       }
     }),
+  customField: z
+    .string()
+    .trim()
+    .max(1000)
+    .refine((val) => {
+      try {
+        const parsed: unknown = JSON.parse(val);
+        return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed);
+      } catch {
+        return false;
+      }
+    }, "customField must be a valid JSON object")
+    .optional(),
 });
 
 // 2. Update Task Schema (Enforces Optimistic Concurrency Control with 'version')
@@ -104,6 +118,7 @@ export const updateTaskSchema = z.object({
       dueDate: z.string().datetime({ offset: true }).nullable().optional(),
       estimatedHours: z.number().min(0).max(9999.99).nullable().optional(),
       loggedHours: z.number().min(0).max(9999.99).optional(),
+      customFieldValues: z.record(z.string(), z.unknown()).optional(),
     })
     .refine(
       (data) => {
@@ -114,6 +129,19 @@ export const updateTaskSchema = z.object({
         message: "At least one mutable field must be provided for update",
       },
     ),
+  customField: z
+    .string()
+    .trim()
+    .max(1000)
+    .refine((val) => {
+      try {
+        const parsed: unknown = JSON.parse(val);
+        return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed);
+      } catch {
+        return false;
+      }
+    }, "customField must be a valid JSON object")
+    .optional(),
 });
 
 // 3. Task ID Route Param Schema
@@ -145,6 +173,19 @@ export const listTasksQuerySchema = z.object({
     search: z.string().trim().max(200, "Search query cannot exceed 200 characters").optional(),
     cursor: z.string().optional(),
     limit: z.coerce.number().int().min(1).max(100).default(20),
+    customField: z
+      .string()
+      .trim()
+      .max(1000)
+      .refine((val) => {
+        try {
+          const parsed: unknown = JSON.parse(val);
+          return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed);
+        } catch {
+          return false;
+        }
+      }, "customField must be a valid JSON object")
+      .optional(),
   }),
 });
 
@@ -166,6 +207,7 @@ export interface TaskResponse {
   parentTaskId: string | null;
   assigneeId: string | null;
   createdBy: string;
+  customFieldValues: Record<string, unknown>;
   startDate: string | null;
   dueDate: string | null;
   estimatedHours: number | null;

@@ -23,6 +23,7 @@ import { webhookRouter } from "./modules/webhooks/webhook.routes";
 import { metricsMiddleware } from "./middleware/metrics.middleware";
 import { apiRateLimiter } from "./middleware/rate-limiter";
 import { invitationRouter, tenantRouter } from "./modules/tenants/tenant.routes";
+import { customFieldRouter } from "./modules/custom-fields/custom-field.routes";
 
 const app = express();
 
@@ -62,6 +63,7 @@ app.use("/api/v1/tenants", tenantRouter);
 app.use("/api/v1/invitations", invitationRouter);
 app.use("/api/v1/projects", projectRouter);
 app.use("/api/v1/tasks", taskRouter);
+app.use("/api/v1/custom-fields", customFieldRouter);
 app.use("/api/v1/pats", patRouter);
 app.use("/api/v1/webhooks", webhookRouter);
 

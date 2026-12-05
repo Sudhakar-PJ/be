@@ -30,6 +30,7 @@ export interface TaskRecord {
   version: number;
   created_at: Date;
   updated_at: Date;
+  custom_field_values: Record<string, unknown>;
 }
 
 export interface CreateTaskRepoInput {
@@ -44,6 +45,7 @@ export interface CreateTaskRepoInput {
   parentTaskId?: string | undefined;
   assigneeId?: string | undefined;
   createdBy: string;
+  customFieldValues?: Record<string, unknown> | undefined;
   startDate?: string | undefined;
   dueDate?: string | undefined;
   estimatedHours?: number | undefined;
@@ -58,6 +60,7 @@ export interface UpdateTaskRepoInput {
   assigneeId?: string | null | undefined;
   issueType?: IssueType | undefined;
   parentTaskId?: string | null | undefined;
+  customFieldValues?: Record<string, unknown> | undefined;
   startDate?: string | null | undefined;
   dueDate?: string | null | undefined;
   estimatedHours?: number | null | undefined;
@@ -74,6 +77,7 @@ export interface ListTasksFilter {
   parentTaskId?: string | undefined;
   assigneeFilter?: AssigneeFilter | undefined;
   reporterId?: string | undefined;
+  customFieldFilter?: Record<string, unknown> | undefined;
   dueBefore?: string | undefined;
   dueAfter?: string | undefined;
   search?: string | undefined;
@@ -91,7 +95,7 @@ const TASK_SELECT_COLUMNS = `
   id, tenant_id, project_id, number, title, description, status, priority,
   issue_type, parent_task_id, assignee_id, created_by,
   start_date, due_date, estimated_hours, logged_hours,
-  version, created_at, updated_at
+  version, created_at, updated_at, custom_field_values
 `;
 
 /**
@@ -111,6 +115,7 @@ export function toTaskResponse(row: TaskRecord): TaskResponse {
     parentTaskId: row.parent_task_id,
     assigneeId: row.assignee_id,
     createdBy: row.created_by,
+    customFieldValues: row.custom_field_values ?? {},
     startDate: row.start_date ? row.start_date.toISOString() : null,
     dueDate: row.due_date ? row.due_date.toISOString() : null,
     estimatedHours: row.estimated_hours !== null ? Number(row.estimated_hours) : null,
@@ -157,9 +162,9 @@ export class TaskRepository {
         INSERT INTO tasks (
           id, tenant_id, project_id, number, title, description, status, priority,
           issue_type, parent_task_id, assignee_id, created_by,
-          start_date, due_date, estimated_hours, version
+          start_date, due_date, estimated_hours, version, custom_field_values
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, 1)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, 1, $16::jsonb)
         RETURNING ${TASK_SELECT_COLUMNS};
       `;
       const result = await c.query<TaskRecord>(sql, [
@@ -178,6 +183,7 @@ export class TaskRepository {
         input.startDate ?? null,
         input.dueDate ?? null,
         input.estimatedHours ?? null,
+        JSON.stringify(input.customFieldValues ?? {}),
       ]);
 
       const row = result.rows[0];
@@ -392,6 +398,11 @@ export class TaskRepository {
         values.push(filter.reporterId);
       }
 
+      if (filter.customFieldFilter) {
+        conditions.push(`custom_field_values @> $${paramIndex++}::jsonb`);
+        values.push(JSON.stringify(filter.customFieldFilter));
+      }
+
       if (filter.dueBefore) {
         conditions.push(`due_date <= $${paramIndex++}::timestamptz`);
         values.push(filter.dueBefore);
@@ -521,6 +532,11 @@ export class TaskRepository {
         values.push(input.loggedHours);
       }
 
+      if (input.customFieldValues !== undefined) {
+        updates.push(`custom_field_values = custom_field_values || $${paramIndex++}::jsonb`);
+        values.push(JSON.stringify(input.customFieldValues));
+      }
+
       const sql = `
         WITH previous AS (
           SELECT tenant_id, id, assignee_id
@@ -536,7 +552,7 @@ export class TaskRepository {
           t.id, t.tenant_id, t.project_id, t.number, t.title, t.description,
           t.status, t.priority, t.issue_type, t.parent_task_id, t.assignee_id,
           t.created_by, t.start_date, t.due_date, t.estimated_hours, t.logged_hours,
-          t.version, t.created_at, t.updated_at,
+          t.version, t.created_at, t.updated_at, t.custom_field_values,
           p.assignee_id AS previous_assignee_id;
       `;
 

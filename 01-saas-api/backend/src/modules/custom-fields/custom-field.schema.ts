@@ -1,0 +1,68 @@
+import { z } from "zod";
+
+export const CUSTOM_FIELD_TYPES = ["TEXT", "NUMBER", "DROPDOWN", "DATE", "MULTI_SELECT"] as const;
+
+export type CustomFieldType = (typeof CUSTOM_FIELD_TYPES)[number];
+
+export const createCustomFieldSchema = z.object({
+  body: z
+    .object({
+      projectId: z.string().uuid("Invalid project ID").optional(),
+      name: z.string().trim().min(1, "Field name is required").max(50),
+      fieldKey: z
+        .string()
+        .trim()
+        .min(1, "Field key is required")
+        .max(50)
+        .regex(
+          /^[a-z][a-z0-9_]*$/,
+          "fieldKey must start with a lowercase letter and contain only lowercase letters, numbers, and underscores",
+        ),
+      fieldType: z.enum(CUSTOM_FIELD_TYPES),
+      options: z.array(z.string().trim().min(1).max(100)).min(1).max(100).optional(),
+      isRequired: z.boolean().default(false),
+    })
+    .superRefine((data, ctx) => {
+      const needsOptions = data.fieldType === "DROPDOWN" || data.fieldType === "MULTI_SELECT";
+      if (needsOptions && (!data.options || data.options.length === 0)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["options"],
+          message: `options array is required for ${data.fieldType} fields`,
+        });
+      }
+      if (!needsOptions && data.options !== undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["options"],
+          message: `options is only allowed for DROPDOWN and MULTI_SELECT fields`,
+        });
+      }
+    }),
+});
+
+export const listCustomFieldsQuerySchema = z.object({
+  query: z.object({
+    projectId: z.string().uuid("Invalid project ID").optional(),
+  }),
+});
+
+export const customFieldIdParamSchema = z.object({
+  params: z.object({
+    id: z.string().uuid("Invalid custom field ID"),
+  }),
+});
+
+export type CreateCustomFieldInput = z.infer<typeof createCustomFieldSchema>["body"];
+
+export interface CustomFieldDefinitionResponse {
+  id: string;
+  tenantId: string;
+  projectId: string | null;
+  name: string;
+  fieldKey: string;
+  fieldType: CustomFieldType;
+  options: string[] | null;
+  isRequired: boolean;
+  createdAt: string;
+}

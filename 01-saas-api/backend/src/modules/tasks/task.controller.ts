@@ -2,6 +2,7 @@ import { type Request, type Response } from "express";
 import { type CreateTaskInput, type ListTasksQuery, type UpdateTaskInput } from "./task.schema";
 import { taskService, TaskService } from "./task.service";
 import { BadRequestError } from "../../lib/apiError";
+import { CreateTaskRelationInput } from "./task-relation.schema";
 
 function formatTaskEtag(version: number): string {
   return `"v${version}"`;
@@ -163,6 +164,51 @@ export class TaskController {
     const taskId = req.params.id as string;
 
     await this.service.deleteTask(tenantId, userId, taskId);
+
+    res.status(204).send();
+  }
+
+  /**
+   * POST /api/v1/tasks/:id/relations
+   */
+  async createRelation(req: Request, res: Response): Promise<void> {
+    const tenantId = req.tenant!.id;
+    const userId = req.user!.id;
+    const taskId = req.params.id as string;
+    const body = req.body as CreateTaskRelationInput;
+
+    const relation = await this.service.createRelation(tenantId, userId, taskId, body);
+
+    res.status(201).json({
+      status: "success",
+      data: { relation },
+    });
+  }
+
+  /**
+   * GET /api/v1/tasks/:id/relations
+   */
+  async listRelations(req: Request, res: Response): Promise<void> {
+    const tenantId = req.tenant!.id;
+    const taskId = req.params.id as string;
+
+    const relations = await this.service.listRelations(tenantId, taskId);
+
+    res.status(200).json({
+      status: "success",
+      data: { relations },
+    });
+  }
+
+  /**
+   * DELETE /api/v1/tasks/:id/relations/:relationId
+   */
+  async deleteRelation(req: Request, res: Response): Promise<void> {
+    const tenantId = req.tenant!.id;
+    const taskId = req.params.id as string;
+    const relationId = req.params.relationId as string;
+
+    await this.service.deleteRelation(tenantId, taskId, relationId);
 
     res.status(204).send();
   }

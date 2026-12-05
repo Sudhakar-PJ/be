@@ -3,7 +3,7 @@
 > **Purpose:** Central living reference and handoff document. Any developer or AI assistant working in this workspace must read this document first before giving any guidance or suggestions.  
 > **Learner:** PJ Sudhakar  
 > **Status:** Project #1 (Multi-Tenant SaaS API) — Milestones 1–6, 5.6 (`0.1`–`0.7`), 5.7 (`0.8`–`0.20`), **5.7b (`0.25`–`0.31`)**, and **5.8 (`0.21`–`0.24`)** complete!  
-> **CURRENT ACTIVE PHASE:** **Enterprise Sprints (Non-Deferred Track)** — **Sprints 1–5 & OIDC/SSO Complete**; ready to begin **Sprint 6: Issue Dependencies, Blockers & Custom Fields Engine** in [SAAS-ENTERPRISE-ROADMAP.md](SAAS-ENTERPRISE-ROADMAP.md).  
+> **CURRENT ACTIVE PHASE:** **Enterprise Sprints (Non-Deferred Track)** — **Sprints 1–6 & OIDC/SSO Complete**; ready to begin **Sprint 9: Activity Streams, Field-Level Changelogs & @Mentions** (Sprints 7–8 deferred) in [SAAS-ENTERPRISE-ROADMAP.md](SAAS-ENTERPRISE-ROADMAP.md).  
 > **Last Updated:** 2026-12-05
 
 > [!IMPORTANT]
@@ -104,7 +104,7 @@ c:\Users\DMC\Desktop\be\
 
 ### Current Active Project: **Project #1 (Multi-Tenant SaaS API)**
 
-**Current Milestone:** **Sprint 6 — Issue Dependencies, Blockers & Custom Fields Engine** (Sprints 1–5 & OIDC/SSO Complete)
+**Current Milestone:** **Sprint 9 — Activity Streams, Field-Level Changelogs & @Mentions** (Sprints 1–6 & OIDC/SSO Complete; Sprints 7–8 deferred)
 
 #### Milestone 1 Checklist: (100% Complete)
 

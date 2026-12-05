@@ -13,6 +13,7 @@ import {
   taskIdParamSchema,
   updateTaskSchema,
 } from "./task.schema";
+import { createTaskRelationSchema, deleteTaskRelationSchema } from "./task-relation.schema";
 
 const taskRouter = Router();
 
@@ -72,6 +73,33 @@ taskRouter.get(
   requireScope("tasks:read"),
   validate(taskIdParamSchema),
   asyncHandler((req, res) => taskController.getSubtasks(req, res)),
+);
+
+// POST /api/v1/tasks/:id/relations (Minimum role: MEMBER, Scope: tasks:write)
+taskRouter.post(
+  "/:id/relations",
+  requireRole("MEMBER"),
+  requireScope("tasks:write"),
+  validate(createTaskRelationSchema),
+  asyncHandler((req, res) => taskController.createRelation(req, res)),
+);
+
+// GET /api/v1/tasks/:id/relations (Minimum role: VIEWER, Scope: tasks:read)
+taskRouter.get(
+  "/:id/relations",
+  requireRole("VIEWER"),
+  requireScope("tasks:read"),
+  validate(taskIdParamSchema),
+  asyncHandler((req, res) => taskController.listRelations(req, res)),
+);
+
+// DELETE /api/v1/tasks/:id/relations/:relationId (Minimum role: MEMBER, Scope: tasks:write)
+taskRouter.delete(
+  "/:id/relations/:relationId",
+  requireRole("MEMBER"),
+  requireScope("tasks:write"),
+  validate(deleteTaskRelationSchema),
+  asyncHandler((req, res) => taskController.deleteRelation(req, res)),
 );
 
 export { taskRouter };
