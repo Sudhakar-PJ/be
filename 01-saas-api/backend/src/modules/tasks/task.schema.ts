@@ -12,27 +12,61 @@ export const TASK_STATUSES = [
 
 export const TASK_PRIORITIES = ["URGENT", "HIGH", "MEDIUM", "LOW"] as const;
 
+export const ISSUE_TYPES = ["EPIC", "TASK", "BUG", "SUBTASK"] as const;
+
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 export type TaskPriority = (typeof TASK_PRIORITIES)[number];
+export type IssueType = (typeof ISSUE_TYPES)[number];
+
+const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // 1. Create Task Schema
 export const createTaskSchema = z.object({
-  body: z.object({
-    projectId: z.string().uuid("Invalid project ID. Must be a valid UUID."),
-    title: z
-      .string({ required_error: "Task title is required" })
-      .trim()
-      .min(1, "Task title cannot be empty")
-      .max(255, "Task title cannot exceed 255 characters"),
-    description: z
-      .string()
-      .trim()
-      .max(10000, "Description cannot exceed 10,000 characters")
-      .optional(),
-    status: z.enum(TASK_STATUSES).default("TODO"),
-    priority: z.enum(TASK_PRIORITIES).default("MEDIUM"),
-    assigneeId: z.string().uuid("Invalid assignee ID. Must be a valid UUID.").optional(),
-  }),
+  body: z
+    .object({
+      projectId: z.string().uuid("Invalid project ID. Must be a valid UUID."),
+      title: z
+        .string({ required_error: "Task title is required" })
+        .trim()
+        .min(1, "Task title cannot be empty")
+        .max(255, "Task title cannot exceed 255 characters"),
+      description: z
+        .string()
+        .trim()
+        .max(10000, "Description cannot exceed 10,000 characters")
+        .optional(),
+      status: z.enum(TASK_STATUSES).default("TODO"),
+      priority: z.enum(TASK_PRIORITIES).default("MEDIUM"),
+      assigneeId: z.string().uuid("Invalid assignee ID. Must be a valid UUID.").optional(),
+      issueType: z.enum(ISSUE_TYPES).default("TASK"),
+      parentTaskId: z.string().uuid("Invalid parent task ID. Must be a valid UUID.").optional(),
+      startDate: z.string().datetime({ offset: true }).optional(),
+      dueDate: z.string().datetime({ offset: true }).optional(),
+      estimatedHours: z.number().min(0).max(9999.99).optional(),
+    })
+    .superRefine((data, ctx) => {
+      if (data.issueType === "EPIC" && data.parentTaskId !== undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["parentTaskId"],
+          message: "An EPIC cannot have a parentTaskId",
+        });
+      }
+      if (data.issueType === "SUBTASK" && data.parentTaskId === undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["parentTaskId"],
+          message: "A SUBTASK must specify a parentTaskId",
+        });
+      }
+      if (data.startDate && data.dueDate && new Date(data.dueDate) < new Date(data.startDate)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["dueDate"],
+          message: "dueDate must be greater than or equal to startDate",
+        });
+      }
+    }),
 });
 
 // 2. Update Task Schema (Enforces Optimistic Concurrency Control with 'version')
@@ -64,6 +98,12 @@ export const updateTaskSchema = z.object({
       status: z.enum(TASK_STATUSES).optional(),
       priority: z.enum(TASK_PRIORITIES).optional(),
       assigneeId: z.string().uuid("Invalid assignee ID").nullable().optional(),
+      issueType: z.enum(ISSUE_TYPES).optional(),
+      parentTaskId: z.string().uuid("Invalid parent task ID").nullable().optional(),
+      startDate: z.string().datetime({ offset: true }).nullable().optional(),
+      dueDate: z.string().datetime({ offset: true }).nullable().optional(),
+      estimatedHours: z.number().min(0).max(9999.99).nullable().optional(),
+      loggedHours: z.number().min(0).max(9999.99).optional(),
     })
     .refine(
       (data) => {
@@ -71,8 +111,7 @@ export const updateTaskSchema = z.object({
         return Object.keys(updates).length > 0;
       },
       {
-        message:
-          "At least one mutable field (title, description, status, priority, assigneeId) must be provided for update",
+        message: "At least one mutable field must be provided for update",
       },
     ),
 });
@@ -84,12 +123,25 @@ export const taskIdParamSchema = z.object({
   }),
 });
 
-// 4. Keyset Query Parameter Schema
+// 4. Keyset Query Parameter Schema (Multi-Dimensional Filtering)
 export const listTasksQuerySchema = z.object({
   query: z.object({
     projectId: z.string().uuid("Invalid project ID").optional(),
     status: z.enum(TASK_STATUSES).optional(),
     priority: z.enum(TASK_PRIORITIES).optional(),
+    issueType: z.enum(ISSUE_TYPES).optional(),
+    parentTaskId: z.string().uuid("Invalid parent task ID").optional(),
+    assignee: z
+      .string()
+      .trim()
+      .refine(
+        (val) => val === "me" || val === "unassigned" || uuidRegex.test(val),
+        "assignee must be 'me', 'unassigned', or a valid UUID",
+      )
+      .optional(),
+    reporter: z.string().uuid("Invalid reporter ID").optional(),
+    dueBefore: z.string().datetime({ offset: true }).optional(),
+    dueAfter: z.string().datetime({ offset: true }).optional(),
     search: z.string().trim().max(200, "Search query cannot exceed 200 characters").optional(),
     cursor: z.string().optional(),
     limit: z.coerce.number().int().min(1).max(100).default(20),
@@ -110,11 +162,30 @@ export interface TaskResponse {
   description: string | null;
   status: TaskStatus;
   priority: TaskPriority;
+  issueType: IssueType;
+  parentTaskId: string | null;
   assigneeId: string | null;
   createdBy: string;
+  startDate: string | null;
+  dueDate: string | null;
+  estimatedHours: number | null;
+  loggedHours: number;
   version: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface TaskProgressSummary {
+  total: number;
+  done: number;
+  canceled: number;
+  percentComplete: number;
+}
+
+export interface SubtasksResponse {
+  parentId: string;
+  progress: TaskProgressSummary;
+  items: TaskResponse[];
 }
 
 export type PaginatedTasksResponse = PaginatedResult<TaskResponse>;

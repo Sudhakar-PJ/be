@@ -7,14 +7,20 @@ import { decodeCursor } from "../../lib/pagination";
 import { tasksCreatedTotal } from "../../metrics/business.metrics";
 import { outboxRelayService, OutboxRelayService } from "../../services/outbox-relay.service";
 import { auditService } from "../audit/audit.service";
-import { userRepository, UserRepository } from "../users/user.repository";
 import { outboxRepository, OutboxRepository } from "../outbox/outbox.repository";
 import { projectRepository, ProjectRepository } from "../projects/project.repository";
-import { taskRepository, TaskRepository, toTaskResponse } from "./task.repository";
+import { userRepository, UserRepository } from "../users/user.repository";
+import {
+  type AssigneeFilter,
+  taskRepository,
+  TaskRepository,
+  toTaskResponse,
+} from "./task.repository";
 import {
   type CreateTaskInput,
   type ListTasksQuery,
   type PaginatedTasksResponse,
+  type SubtasksResponse,
   type TaskResponse,
   type UpdateTaskInput,
 } from "./task.schema";
@@ -55,7 +61,30 @@ export class TaskService {
         );
       }
 
-      // 2. Verify assignee belongs to this workspace if assigned
+      // 2. Validate parent task hierarchy rules if parentTaskId is provided
+      if (input.parentTaskId) {
+        const parent = await this.taskRepo.findById(tenantId, input.parentTaskId, client);
+        if (!parent) {
+          throw new NotFoundError(
+            `Parent task with ID '${input.parentTaskId}' was not found in this workspace`,
+            "PARENT_TASK_NOT_FOUND",
+          );
+        }
+        if (parent.project_id !== input.projectId) {
+          throw new BadRequestError(
+            "Parent task must belong to the same project",
+            "CROSS_PROJECT_PARENT_MISMATCH",
+          );
+        }
+        if (parent.issue_type === "SUBTASK") {
+          throw new BadRequestError(
+            "A SUBTASK cannot have child tasks",
+            "INVALID_PARENT_ISSUE_TYPE",
+          );
+        }
+      }
+
+      // 3. Verify assignee belongs to this workspace if assigned
       if (input.assigneeId) {
         const memberCheck = await client.query(
           `SELECT 1 FROM tenant_members WHERE tenant_id = $1 AND user_id = $2;`,
@@ -69,10 +98,10 @@ export class TaskService {
         }
       }
 
-      // 3. Resolve next sequential task number safely under the project row lock
+      // 4. Resolve next sequential task number safely under the project row lock
       const nextNumber = await this.taskRepo.getNextTaskNumber(tenantId, input.projectId, client);
 
-      // 4. Persist task record
+      // 5. Persist task record
       const created = await this.taskRepo.create(
         tenantId,
         {
@@ -83,13 +112,18 @@ export class TaskService {
           description: input.description,
           status: input.status ?? "TODO",
           priority: input.priority ?? "MEDIUM",
+          issueType: input.issueType ?? "TASK",
+          parentTaskId: input.parentTaskId,
           assigneeId: input.assigneeId,
           createdBy: userId,
+          startDate: input.startDate,
+          dueDate: input.dueDate,
+          estimatedHours: input.estimatedHours,
         },
         client,
       );
 
-      // 5. Enqueue assignment email into outbox inside the same transaction
+      // 6. Enqueue assignment email into outbox inside the same transaction
       if (created.assignee_id) {
         const [assignee, assigner] = await Promise.all([
           this.userRepo.findById(created.assignee_id, client),
@@ -121,7 +155,7 @@ export class TaskService {
 
       const dto = toTaskResponse(created);
 
-      // 6. Enqueue webhook fan-out into outbox inside the same transaction
+      // 7. Enqueue webhook fan-out into outbox inside the same transaction
       await this.outboxRepo.insert(
         {
           tenantId,
@@ -155,6 +189,7 @@ export class TaskService {
           projectId: record.project_id,
           number: record.number,
           priority: record.priority,
+          issueType: record.issue_type,
         },
       })
       .catch((err) => {
@@ -167,15 +202,35 @@ export class TaskService {
   }
 
   /**
-   * Lists tasks using cursor-based keyset pagination, filters, and full-text search.
+   * Lists tasks using cursor-based keyset pagination, multi-dimensional filters, and full-text search.
    */
-  async listTasks(tenantId: string, query: ListTasksQuery): Promise<PaginatedTasksResponse> {
+  async listTasks(
+    tenantId: string,
+    userId: string,
+    query: ListTasksQuery,
+  ): Promise<PaginatedTasksResponse> {
     const cursorPayload = query.cursor ? decodeCursor(query.cursor) : undefined;
     const limit = query.limit ? Number(query.limit) : 20;
+
+    let assigneeFilter: AssigneeFilter | undefined;
+    if (query.assignee === "unassigned") {
+      assigneeFilter = { mode: "unassigned" };
+    } else if (query.assignee === "me") {
+      assigneeFilter = { mode: "user", userId };
+    } else if (query.assignee) {
+      assigneeFilter = { mode: "user", userId: query.assignee };
+    }
+
     return this.taskRepo.listWithKeyset(tenantId, {
       projectId: query.projectId,
       status: query.status,
       priority: query.priority,
+      issueType: query.issueType,
+      parentTaskId: query.parentTaskId,
+      assigneeFilter,
+      reporterId: query.reporter,
+      dueBefore: query.dueBefore,
+      dueAfter: query.dueAfter,
       search: query.search,
       cursorPayload,
       limit: isNaN(limit) ? 20 : limit,
@@ -195,6 +250,33 @@ export class TaskService {
     }
 
     return toTaskResponse(record);
+  }
+
+  /**
+   * Lists direct subtasks under a parent task along with a recursive progress rollup.
+   */
+  async getSubtasks(tenantId: string, parentTaskId: string): Promise<SubtasksResponse> {
+    return withTenantTransaction(tenantId, async (client) => {
+      const parent = await this.taskRepo.findById(tenantId, parentTaskId, client);
+      if (!parent) {
+        throw new NotFoundError(
+          `Task with ID '${parentTaskId}' was not found in this workspace`,
+          "TASK_NOT_FOUND",
+        );
+      }
+
+      const { items, progress } = await this.taskRepo.findSubtasksWithRollup(
+        tenantId,
+        parentTaskId,
+        client,
+      );
+
+      return {
+        parentId: parentTaskId,
+        progress,
+        items: items.map(toTaskResponse),
+      };
+    });
   }
 
   /**
@@ -226,7 +308,68 @@ export class TaskService {
         }
       }
 
-      // 2. Execute OCC update and capture pre-update assignee atomically
+      // 2. Validate reparenting & cycle detection if parentTaskId is being set
+      if (input.parentTaskId) {
+        if (input.parentTaskId === taskId) {
+          throw new ConflictError("A task cannot be its own parent", "CIRCULAR_HIERARCHY_DETECTED");
+        }
+
+        const [currentTask, newParent] = await Promise.all([
+          this.taskRepo.findById(tenantId, taskId, client),
+          this.taskRepo.findById(tenantId, input.parentTaskId, client),
+        ]);
+
+        if (!currentTask) {
+          throw new NotFoundError(
+            `Task with ID '${taskId}' was not found in this workspace`,
+            "TASK_NOT_FOUND",
+          );
+        }
+        if (!newParent) {
+          throw new NotFoundError(
+            `Parent task with ID '${input.parentTaskId}' was not found in this workspace`,
+            "PARENT_TASK_NOT_FOUND",
+          );
+        }
+        if (newParent.project_id !== currentTask.project_id) {
+          throw new BadRequestError(
+            "Parent task must belong to the same project",
+            "CROSS_PROJECT_PARENT_MISMATCH",
+          );
+        }
+        if (newParent.issue_type === "SUBTASK") {
+          throw new BadRequestError(
+            "A SUBTASK cannot have child tasks",
+            "INVALID_PARENT_ISSUE_TYPE",
+          );
+        }
+
+        const hasCycle = await this.taskRepo.wouldCreateCycle(
+          tenantId,
+          taskId,
+          input.parentTaskId,
+          client,
+        );
+        if (hasCycle) {
+          throw new ConflictError(
+            "Reparenting this task would create a circular hierarchy",
+            "CIRCULAR_HIERARCHY_DETECTED",
+          );
+        }
+      }
+
+      // 3. Enforce workflow closure rule: parent cannot move to DONE with open descendants
+      if (input.status === "DONE") {
+        const hasOpen = await this.taskRepo.hasOpenDescendants(tenantId, taskId, client);
+        if (hasOpen) {
+          throw new ConflictError(
+            "Cannot mark task as DONE while child tasks are still open",
+            "OPEN_SUBTASKS_EXIST",
+          );
+        }
+      }
+
+      // 4. Execute OCC update and capture pre-update assignee atomically
       const {
         record: updated,
         previousAssigneeId,
@@ -241,6 +384,12 @@ export class TaskService {
           status: input.status,
           priority: input.priority,
           assigneeId: input.assigneeId,
+          issueType: input.issueType,
+          parentTaskId: input.parentTaskId,
+          startDate: input.startDate,
+          dueDate: input.dueDate,
+          estimatedHours: input.estimatedHours,
+          loggedHours: input.loggedHours,
         },
         client,
       );
@@ -268,7 +417,7 @@ export class TaskService {
         );
       }
 
-      // 3. Outbox notification only when assignee actually changed to a new non-null user
+      // 5. Outbox notification only when assignee actually changed to a new non-null user
       if (
         input.assigneeId &&
         updated.assignee_id === input.assigneeId &&
@@ -304,7 +453,7 @@ export class TaskService {
 
       const dto = toTaskResponse(updated);
 
-      // 4. Outbox webhook event with real actorId
+      // 6. Outbox webhook event with real actorId
       await this.outboxRepo.insert(
         {
           tenantId,

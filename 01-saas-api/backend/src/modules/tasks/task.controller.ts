@@ -64,10 +64,25 @@ export class TaskController {
    */
   async listTasks(req: Request, res: Response): Promise<void> {
     const tenantId = req.tenant!.id;
-    // Cast query params validated by listTasksQuerySchema
+    const userId = req.user!.id;
     const query = req.query as unknown as ListTasksQuery;
 
-    const result = await this.service.listTasks(tenantId, query);
+    const result = await this.service.listTasks(tenantId, userId, query);
+
+    res.status(200).json({
+      status: "success",
+      data: result,
+    });
+  }
+
+  /**
+   * GET /api/v1/tasks/:id/subtasks
+   */
+  async getSubtasks(req: Request, res: Response): Promise<void> {
+    const tenantId = req.tenant!.id;
+    const taskId = req.params.id as string;
+
+    const result = await this.service.getSubtasks(tenantId, taskId);
 
     res.status(200).json({
       status: "success",

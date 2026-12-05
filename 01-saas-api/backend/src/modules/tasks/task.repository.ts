@@ -2,10 +2,12 @@ import { type PoolClient } from "pg";
 import { withTenantTransaction } from "../../config/database";
 import { buildPaginatedResult } from "../../lib/pagination";
 import {
+  type IssueType,
+  type PaginatedTasksResponse,
   type TaskPriority,
+  type TaskProgressSummary,
   type TaskResponse,
   type TaskStatus,
-  type PaginatedTasksResponse,
 } from "./task.schema";
 
 export interface TaskRecord {
@@ -17,8 +19,14 @@ export interface TaskRecord {
   description: string | null;
   status: TaskStatus;
   priority: TaskPriority;
+  issue_type: IssueType;
+  parent_task_id: string | null;
   assignee_id: string | null;
   created_by: string;
+  start_date: Date | null;
+  due_date: Date | null;
+  estimated_hours: string | number | null;
+  logged_hours: string | number;
   version: number;
   created_at: Date;
   updated_at: Date;
@@ -32,8 +40,13 @@ export interface CreateTaskRepoInput {
   description?: string | undefined;
   status: TaskStatus;
   priority: TaskPriority;
+  issueType: IssueType;
+  parentTaskId?: string | undefined;
   assigneeId?: string | undefined;
   createdBy: string;
+  startDate?: string | undefined;
+  dueDate?: string | undefined;
+  estimatedHours?: number | undefined;
 }
 
 export interface UpdateTaskRepoInput {
@@ -43,12 +56,26 @@ export interface UpdateTaskRepoInput {
   status?: TaskStatus | undefined;
   priority?: TaskPriority | undefined;
   assigneeId?: string | null | undefined;
+  issueType?: IssueType | undefined;
+  parentTaskId?: string | null | undefined;
+  startDate?: string | null | undefined;
+  dueDate?: string | null | undefined;
+  estimatedHours?: number | null | undefined;
+  loggedHours?: number | undefined;
 }
+
+export type AssigneeFilter = { mode: "unassigned" } | { mode: "user"; userId: string };
 
 export interface ListTasksFilter {
   projectId?: string | undefined;
   status?: TaskStatus | undefined;
   priority?: TaskPriority | undefined;
+  issueType?: IssueType | undefined;
+  parentTaskId?: string | undefined;
+  assigneeFilter?: AssigneeFilter | undefined;
+  reporterId?: string | undefined;
+  dueBefore?: string | undefined;
+  dueAfter?: string | undefined;
   search?: string | undefined;
   cursorPayload?: { createdAt: string; id: string } | undefined;
   limit: number;
@@ -59,6 +86,13 @@ export interface UpdateTaskResult {
   previousAssigneeId: string | null;
   concurrencyConflict: boolean;
 }
+
+const TASK_SELECT_COLUMNS = `
+  id, tenant_id, project_id, number, title, description, status, priority,
+  issue_type, parent_task_id, assignee_id, created_by,
+  start_date, due_date, estimated_hours, logged_hours,
+  version, created_at, updated_at
+`;
 
 /**
  * Transforms a raw snake_case database row into the camelCase API response contract.
@@ -73,8 +107,14 @@ export function toTaskResponse(row: TaskRecord): TaskResponse {
     description: row.description,
     status: row.status,
     priority: row.priority,
+    issueType: row.issue_type,
+    parentTaskId: row.parent_task_id,
     assigneeId: row.assignee_id,
     createdBy: row.created_by,
+    startDate: row.start_date ? row.start_date.toISOString() : null,
+    dueDate: row.due_date ? row.due_date.toISOString() : null,
+    estimatedHours: row.estimated_hours !== null ? Number(row.estimated_hours) : null,
+    loggedHours: Number(row.logged_hours),
     version: row.version,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
@@ -115,10 +155,12 @@ export class TaskRepository {
     const run = async (c: PoolClient): Promise<TaskRecord> => {
       const sql = `
         INSERT INTO tasks (
-          id, tenant_id, project_id, number, title, description, status, priority, assignee_id, created_by, version
+          id, tenant_id, project_id, number, title, description, status, priority,
+          issue_type, parent_task_id, assignee_id, created_by,
+          start_date, due_date, estimated_hours, version
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 1)
-        RETURNING id, tenant_id, project_id, number, title, description, status, priority, assignee_id, created_by, version, created_at, updated_at;
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, 1)
+        RETURNING ${TASK_SELECT_COLUMNS};
       `;
       const result = await c.query<TaskRecord>(sql, [
         input.id,
@@ -129,8 +171,13 @@ export class TaskRepository {
         input.description ?? null,
         input.status,
         input.priority,
+        input.issueType,
+        input.parentTaskId ?? null,
         input.assigneeId ?? null,
         input.createdBy,
+        input.startDate ?? null,
+        input.dueDate ?? null,
+        input.estimatedHours ?? null,
       ]);
 
       const row = result.rows[0];
@@ -149,7 +196,7 @@ export class TaskRepository {
   async findById(tenantId: string, id: string, client?: PoolClient): Promise<TaskRecord | null> {
     const run = async (c: PoolClient): Promise<TaskRecord | null> => {
       const sql = `
-        SELECT id, tenant_id, project_id, number, title, description, status, priority, assignee_id, created_by, version, created_at, updated_at
+        SELECT ${TASK_SELECT_COLUMNS}
         FROM tasks
         WHERE tenant_id = $1 AND id = $2
         LIMIT 1;
@@ -162,7 +209,134 @@ export class TaskRepository {
   }
 
   /**
-   * Keyset pagination query supporting composite filtering and Full-Text Search.
+   * Walks upward from `proposedParentId` using a recursive CTE to detect whether
+   * setting `taskId.parent_task_id = proposedParentId` would create a cycle.
+   */
+  async wouldCreateCycle(
+    tenantId: string,
+    taskId: string,
+    proposedParentId: string,
+    client?: PoolClient,
+  ): Promise<boolean> {
+    const run = async (c: PoolClient): Promise<boolean> => {
+      const sql = `
+        WITH RECURSIVE ancestors AS (
+          SELECT id, parent_task_id, 1 AS depth
+          FROM tasks
+          WHERE tenant_id = $1 AND id = $2
+          UNION ALL
+          SELECT t.id, t.parent_task_id, a.depth + 1
+          FROM tasks t
+          INNER JOIN ancestors a ON t.id = a.parent_task_id AND t.tenant_id = $1
+          WHERE a.depth < 50
+        )
+        SELECT EXISTS (
+          SELECT 1 FROM ancestors WHERE id = $3
+        ) AS has_cycle;
+      `;
+      const result = await c.query<{ has_cycle: boolean }>(sql, [
+        tenantId,
+        proposedParentId,
+        taskId,
+      ]);
+      return result.rows[0]?.has_cycle ?? false;
+    };
+
+    return client ? run(client) : withTenantTransaction(tenantId, run);
+  }
+
+  /**
+   * Checks whether any descendant task under `parentId` is still in a non-terminal status.
+   */
+  async hasOpenDescendants(
+    tenantId: string,
+    parentId: string,
+    client?: PoolClient,
+  ): Promise<boolean> {
+    const run = async (c: PoolClient): Promise<boolean> => {
+      const sql = `
+        WITH RECURSIVE descendants AS (
+          SELECT id, status, 1 AS depth
+          FROM tasks
+          WHERE tenant_id = $1 AND parent_task_id = $2
+          UNION ALL
+          SELECT t.id, t.status, d.depth + 1
+          FROM tasks t
+          INNER JOIN descendants d ON t.parent_task_id = d.id AND t.tenant_id = $1
+          WHERE d.depth < 50
+        )
+        SELECT EXISTS (
+          SELECT 1 FROM descendants WHERE status NOT IN ('DONE', 'CANCELED')
+        ) AS has_open;
+      `;
+      const result = await c.query<{ has_open: boolean }>(sql, [tenantId, parentId]);
+      return result.rows[0]?.has_open ?? false;
+    };
+
+    return client ? run(client) : withTenantTransaction(tenantId, run);
+  }
+
+  /**
+   * Lists direct subtasks of a parent task and computes a recursive progress rollup
+   * across all descendants.
+   */
+  async findSubtasksWithRollup(
+    tenantId: string,
+    parentId: string,
+    client?: PoolClient,
+  ): Promise<{ items: TaskRecord[]; progress: TaskProgressSummary }> {
+    const run = async (
+      c: PoolClient,
+    ): Promise<{ items: TaskRecord[]; progress: TaskProgressSummary }> => {
+      const childrenSql = `
+        SELECT ${TASK_SELECT_COLUMNS}
+        FROM tasks
+        WHERE tenant_id = $1 AND parent_task_id = $2
+        ORDER BY created_at ASC, id ASC;
+      `;
+
+      const rollupSql = `
+        WITH RECURSIVE descendants AS (
+          SELECT id, status, 1 AS depth
+          FROM tasks
+          WHERE tenant_id = $1 AND parent_task_id = $2
+          UNION ALL
+          SELECT t.id, t.status, d.depth + 1
+          FROM tasks t
+          INNER JOIN descendants d ON t.parent_task_id = d.id AND t.tenant_id = $1
+          WHERE d.depth < 50
+        )
+        SELECT
+          COUNT(*)::int AS total,
+          COUNT(*) FILTER (WHERE status = 'DONE')::int AS done,
+          COUNT(*) FILTER (WHERE status = 'CANCELED')::int AS canceled
+        FROM descendants;
+      `;
+
+      const [childrenResult, rollupResult] = await Promise.all([
+        c.query<TaskRecord>(childrenSql, [tenantId, parentId]),
+        c.query<{ total: number; done: number; canceled: number }>(rollupSql, [tenantId, parentId]),
+      ]);
+
+      const stats = rollupResult.rows[0] ?? { total: 0, done: 0, canceled: 0 };
+      const percentComplete = stats.total === 0 ? 0 : Math.round((stats.done / stats.total) * 100);
+
+      return {
+        items: childrenResult.rows,
+        progress: {
+          total: stats.total,
+          done: stats.done,
+          canceled: stats.canceled,
+          percentComplete,
+        },
+      };
+    };
+
+    return client ? run(client) : withTenantTransaction(tenantId, run);
+  }
+
+  /**
+   * Keyset pagination query supporting multi-dimensional filtering and Full-Text Search.
    * Fetches (limit + 1) rows to evaluate hasNextPage in a single round-trip.
    */
   async listWithKeyset(
@@ -179,25 +353,55 @@ export class TaskRepository {
       const values: unknown[] = [tenantId];
       let paramIndex = 2;
 
-      // Project filter
       if (filter.projectId) {
         conditions.push(`project_id = $${paramIndex++}`);
         values.push(filter.projectId);
       }
 
-      // Status filter
       if (filter.status) {
         conditions.push(`status = $${paramIndex++}`);
         values.push(filter.status);
       }
 
-      // Priority filter
       if (filter.priority) {
         conditions.push(`priority = $${paramIndex++}`);
         values.push(filter.priority);
       }
 
-      // Full-Text Search (TSVECTOR GIN + Trigram fallback)
+      if (filter.issueType) {
+        conditions.push(`issue_type = $${paramIndex++}`);
+        values.push(filter.issueType);
+      }
+
+      if (filter.parentTaskId) {
+        conditions.push(`parent_task_id = $${paramIndex++}`);
+        values.push(filter.parentTaskId);
+      }
+
+      if (filter.assigneeFilter) {
+        if (filter.assigneeFilter.mode === "unassigned") {
+          conditions.push(`assignee_id IS NULL`);
+        } else {
+          conditions.push(`assignee_id = $${paramIndex++}`);
+          values.push(filter.assigneeFilter.userId);
+        }
+      }
+
+      if (filter.reporterId) {
+        conditions.push(`created_by = $${paramIndex++}`);
+        values.push(filter.reporterId);
+      }
+
+      if (filter.dueBefore) {
+        conditions.push(`due_date <= $${paramIndex++}::timestamptz`);
+        values.push(filter.dueBefore);
+      }
+
+      if (filter.dueAfter) {
+        conditions.push(`due_date >= $${paramIndex++}::timestamptz`);
+        values.push(filter.dueAfter);
+      }
+
       if (filter.search) {
         conditions.push(
           `(tsv_search @@ websearch_to_tsquery('english', $${paramIndex}) OR title ILIKE $${paramIndex + 1} OR word_similarity($${paramIndex}, title) > 0.3)`,
@@ -207,7 +411,6 @@ export class TaskRepository {
         paramIndex += 2;
       }
 
-      // Keyset cursor condition: WHERE (created_at, id) < ($cursorCreatedAt, $cursorId)
       if (filter.cursorPayload) {
         conditions.push(
           `(created_at, id) < ($${paramIndex++}::timestamptz, $${paramIndex++}::uuid)`,
@@ -216,15 +419,13 @@ export class TaskRepository {
         values.push(filter.cursorPayload.id);
       }
 
-      // Request (limit + 1) rows
       const safeLimit = filter.limit && !isNaN(filter.limit) ? filter.limit : 20;
       const fetchLimit = safeLimit + 1;
       values.push(fetchLimit);
 
       const sql = `
         SELECT
-          id, tenant_id, project_id, number, title, description, status, priority,
-          assignee_id, created_by, version, created_at, updated_at,
+          ${TASK_SELECT_COLUMNS},
           to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_cursor
         FROM tasks
         WHERE ${conditions.join(" AND ")}
@@ -290,6 +491,36 @@ export class TaskRepository {
         values.push(input.assigneeId);
       }
 
+      if (input.issueType !== undefined) {
+        updates.push(`issue_type = $${paramIndex++}`);
+        values.push(input.issueType);
+      }
+
+      if (input.parentTaskId !== undefined) {
+        updates.push(`parent_task_id = $${paramIndex++}`);
+        values.push(input.parentTaskId);
+      }
+
+      if (input.startDate !== undefined) {
+        updates.push(`start_date = $${paramIndex++}`);
+        values.push(input.startDate);
+      }
+
+      if (input.dueDate !== undefined) {
+        updates.push(`due_date = $${paramIndex++}`);
+        values.push(input.dueDate);
+      }
+
+      if (input.estimatedHours !== undefined) {
+        updates.push(`estimated_hours = $${paramIndex++}`);
+        values.push(input.estimatedHours);
+      }
+
+      if (input.loggedHours !== undefined) {
+        updates.push(`logged_hours = $${paramIndex++}`);
+        values.push(input.loggedHours);
+      }
+
       const sql = `
         WITH previous AS (
           SELECT tenant_id, id, assignee_id
@@ -303,8 +534,9 @@ export class TaskRepository {
         WHERE t.tenant_id = p.tenant_id AND t.id = p.id
         RETURNING
           t.id, t.tenant_id, t.project_id, t.number, t.title, t.description,
-          t.status, t.priority, t.assignee_id, t.created_by, t.version,
-          t.created_at, t.updated_at,
+          t.status, t.priority, t.issue_type, t.parent_task_id, t.assignee_id,
+          t.created_by, t.start_date, t.due_date, t.estimated_hours, t.logged_hours,
+          t.version, t.created_at, t.updated_at,
           p.assignee_id AS previous_assignee_id;
       `;
 
@@ -320,13 +552,11 @@ export class TaskRepository {
         };
       }
 
-      // If no row was updated, check whether the task actually exists with an outdated version
       const existing = await this.findById(tenantId, id, c);
       if (!existing) {
         return { record: null, previousAssigneeId: null, concurrencyConflict: false };
       }
 
-      // Row exists but version was different -> Concurrency conflict!
       return { record: null, previousAssigneeId: null, concurrencyConflict: true };
     };
 

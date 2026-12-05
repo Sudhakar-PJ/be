@@ -288,30 +288,16 @@
 ### Sprint 5: Issue Hierarchy (Epics & Subtasks), Assignees & Scheduling
 *Upgrades simple tasks into Jira/Linear-grade issues with parent-child rollups and ownership.*
 
-- [ ] **5.1 Database Migration (Issue Hierarchy & Ownership):**
-  - Update `tasks` table:
-    - `assignee_id UUID REFERENCES users(id) ON DELETE SET NULL`
-    - `reporter_id UUID NOT NULL REFERENCES users(id)`
-    - `issue_type VARCHAR(20) NOT NULL DEFAULT 'TASK' CHECK (issue_type IN ('EPIC', 'TASK', 'BUG', 'SUBTASK'))`
-    - `parent_task_id UUID REFERENCES tasks(id) ON DELETE CASCADE`
-    - `due_date TIMESTAMPTZ`, `start_date TIMESTAMPTZ`
-    - `estimated_hours NUMERIC(6,2)`, `logged_hours NUMERIC(6,2) DEFAULT 0`
-  - Indexes: `idx_tasks_assignee (tenant_id, assignee_id)`, `idx_tasks_parent (parent_task_id)`.
-- [ ] **5.2 Issue Hierarchy & Subtask APIs:**
-  - `GET /api/v1/tasks/:id/subtasks` (Lists child tasks under a parent Epic or Task).
-  - Automatic progress calculation (calculates percentage of subtasks marked `DONE`).
-- [ ] **5.3 Task Scheduling & Workflows:**
-  - Workflow Statuses: `BACKLOG`, `TODO`, `IN_PROGRESS`, `IN_REVIEW`, `DONE`, `CANCELLED`.
-  - State machine transition rules (e.g. subtasks must be closed or confirmed before closing parent task).
-- [ ] **5.4 Multi-Dimensional Query Filtering:**
-  - Filter combinations:
-    - `?assignee=me|unassigned|<uuid>`
-    - `?reporter=<uuid>`
-    - `?issueType=BUG|TASK|EPIC`
-    - `?dueBefore=...&dueAfter=...`
-    - `?priority=URGENT|HIGH|MEDIUM|LOW`
-- [ ] **5.5 Automated Integration Tests:**
-  - Test assignee assignment, subtask cascade deletion, and hierarchical rollup.
+- [x] **5.1 Database Migration (Issue Hierarchy & Ownership):**
+  - Applied Migration `017_sprint5-issue-hierarchy` adding `issue_type` (`EPIC`, `TASK`, `BUG`, `SUBTASK`), `parent_task_id` with tenant-safe & project-safe composite FK (`fk_tasks_tenant_project_parent` `ON DELETE CASCADE`), `start_date`, `due_date`, `estimated_hours`, `logged_hours`, hierarchy/date `CHECK` constraints, and partial indexes (`idx_tasks_parent`, `idx_tasks_tenant_assignee`, `idx_tasks_tenant_due_date`) (reusing existing `assignee_id` and `created_by` reporter) (2026-12-05).
+- [x] **5.2 Issue Hierarchy & Subtask APIs:**
+  - `GET /api/v1/tasks/:id/subtasks` (`findSubtasksWithRollup` using a `WITH RECURSIVE` descendant CTE returning `{ parentId, progress: { total, done, canceled, percentComplete }, items }`).
+- [x] **5.3 Task Scheduling & Workflows:**
+  - Enforced `hasOpenDescendants` recursive guard blocking parent closure (`DONE`) while child tasks remain open (`409 OPEN_SUBTASKS_EXIST`), plus `wouldCreateCycle` recursive ancestor check blocking circular reparenting (`409 CIRCULAR_HIERARCHY_DETECTED`).
+- [x] **5.4 Multi-Dimensional Query Filtering:**
+  - Extended `GET /api/v1/tasks` with `?assignee=me|unassigned|<uuid>`, `?reporter=<uuid>`, `?issueType=EPIC|TASK|BUG|SUBTASK`, `?parentTaskId=<uuid>`, `?dueBefore=...`, and `?dueAfter=...`.
+- [x] **5.5 Automated Integration Tests:**
+  - Verified hierarchy validation, 3-level recursive rollup, parent closure guard, circular reparenting detection, multi-dimensional filtering, and cascade deletion in `tests/integration/sprint5-hierarchy.test.ts` (7/7 passing, 2026-12-05).
 
 ---
 

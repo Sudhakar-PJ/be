@@ -65,4 +65,13 @@ taskRouter.delete(
   asyncHandler((req, res) => taskController.deleteTask(req, res)),
 );
 
+// GET /api/v1/tasks/:id/subtasks (Minimum role: VIEWER, Scope: tasks:read)
+taskRouter.get(
+  "/:id/subtasks",
+  requireRole("VIEWER"),
+  requireScope("tasks:read"),
+  validate(taskIdParamSchema),
+  asyncHandler((req, res) => taskController.getSubtasks(req, res)),
+);
+
 export { taskRouter };
