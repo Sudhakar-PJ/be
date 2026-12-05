@@ -9,6 +9,7 @@ import {
   type TaskResponse,
   type TaskStatus,
 } from "./task.schema";
+import { type TaskDiffSnapshot } from "./task-activity.repository";
 
 export interface TaskRecord {
   id: string;
@@ -88,6 +89,7 @@ export interface ListTasksFilter {
 export interface UpdateTaskResult {
   record: TaskRecord | null;
   previousAssigneeId: string | null;
+  previousSnapshot: TaskDiffSnapshot | null;
   concurrencyConflict: boolean;
 }
 
@@ -469,7 +471,17 @@ export class TaskRepository {
     client?: PoolClient,
   ): Promise<UpdateTaskResult> {
     interface UpdatedTaskRow extends TaskRecord {
+      previous_title: string;
+      previous_description: string | null;
+      previous_status: string;
+      previous_priority: string;
+      previous_issue_type: string;
+      previous_parent_task_id: string | null;
       previous_assignee_id: string | null;
+      previous_start_date: Date | null;
+      previous_due_date: Date | null;
+      previous_estimated_hours: string | number | null;
+      previous_logged_hours: string | number;
     }
 
     const run = async (c: PoolClient): Promise<UpdateTaskResult> => {
@@ -539,7 +551,10 @@ export class TaskRepository {
 
       const sql = `
         WITH previous AS (
-          SELECT tenant_id, id, assignee_id
+          SELECT
+            tenant_id, id, title, description, status, priority,
+            issue_type, parent_task_id, assignee_id,
+            start_date, due_date, estimated_hours, logged_hours
           FROM tasks
           WHERE tenant_id = $1 AND id = $2 AND version = $3
           FOR UPDATE
@@ -553,27 +568,73 @@ export class TaskRepository {
           t.status, t.priority, t.issue_type, t.parent_task_id, t.assignee_id,
           t.created_by, t.start_date, t.due_date, t.estimated_hours, t.logged_hours,
           t.version, t.created_at, t.updated_at, t.custom_field_values,
-          p.assignee_id AS previous_assignee_id;
+          p.title AS previous_title,
+          p.description AS previous_description,
+          p.status AS previous_status,
+          p.priority AS previous_priority,
+          p.issue_type AS previous_issue_type,
+          p.parent_task_id AS previous_parent_task_id,
+          p.assignee_id AS previous_assignee_id,
+          p.start_date AS previous_start_date,
+          p.due_date AS previous_due_date,
+          p.estimated_hours AS previous_estimated_hours,
+          p.logged_hours AS previous_logged_hours;
       `;
 
       const result = await c.query<UpdatedTaskRow>(sql, values);
       const updatedRow = result.rows[0];
 
       if (updatedRow) {
-        const { previous_assignee_id, ...taskRecord } = updatedRow;
+        const {
+          previous_title,
+          previous_description,
+          previous_status,
+          previous_priority,
+          previous_issue_type,
+          previous_parent_task_id,
+          previous_assignee_id,
+          previous_start_date,
+          previous_due_date,
+          previous_estimated_hours,
+          previous_logged_hours,
+          ...taskRecord
+        } = updatedRow;
         return {
           record: taskRecord,
           previousAssigneeId: previous_assignee_id,
+          previousSnapshot: {
+            title: previous_title,
+            description: previous_description,
+            status: previous_status,
+            priority: previous_priority,
+            issue_type: previous_issue_type,
+            parent_task_id: previous_parent_task_id,
+            assignee_id: previous_assignee_id,
+            start_date: previous_start_date,
+            due_date: previous_due_date,
+            estimated_hours: previous_estimated_hours,
+            logged_hours: previous_logged_hours,
+          },
           concurrencyConflict: false,
         };
       }
 
       const existing = await this.findById(tenantId, id, c);
       if (!existing) {
-        return { record: null, previousAssigneeId: null, concurrencyConflict: false };
+        return {
+          record: null,
+          previousAssigneeId: null,
+          previousSnapshot: null,
+          concurrencyConflict: false,
+        };
       }
 
-      return { record: null, previousAssigneeId: null, concurrencyConflict: true };
+      return {
+        record: null,
+        previousAssigneeId: null,
+        previousSnapshot: null,
+        concurrencyConflict: true,
+      };
     };
 
     return client ? run(client) : withTenantTransaction(tenantId, run);

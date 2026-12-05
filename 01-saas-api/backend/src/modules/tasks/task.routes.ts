@@ -9,6 +9,7 @@ import { validate } from "../../middleware/validate";
 import { taskController } from "./task.controller";
 import {
   createTaskSchema,
+  listTaskActivityQuerySchema,
   listTasksQuerySchema,
   taskIdParamSchema,
   updateTaskSchema,
@@ -73,6 +74,15 @@ taskRouter.get(
   requireScope("tasks:read"),
   validate(taskIdParamSchema),
   asyncHandler((req, res) => taskController.getSubtasks(req, res)),
+);
+
+// GET /api/v1/tasks/:id/activity (Minimum role: VIEWER, Scope: tasks:read)
+taskRouter.get(
+  "/:id/activity",
+  requireRole("VIEWER"),
+  requireScope("tasks:read"),
+  validate(listTaskActivityQuerySchema),
+  asyncHandler((req, res) => taskController.listTaskActivity(req, res)),
 );
 
 // POST /api/v1/tasks/:id/relations (Minimum role: MEMBER, Scope: tasks:write)

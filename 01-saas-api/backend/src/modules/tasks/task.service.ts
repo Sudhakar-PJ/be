@@ -1,9 +1,11 @@
+import { type PoolClient } from "pg";
 import { uuidv7 } from "uuidv7";
 import { withTenantTransaction } from "../../config/database";
 import { logger } from "../../config/logger";
 import { ApiError, BadRequestError, ConflictError, NotFoundError } from "../../lib/apiError";
 import { getCorrelationId } from "../../lib/context";
-import { decodeCursor } from "../../lib/pagination";
+import { extractMentionTokens } from "../../lib/mentions";
+import { decodeCursor, type PaginatedResult } from "../../lib/pagination";
 import { tasksCreatedTotal } from "../../metrics/business.metrics";
 import { outboxRelayService, OutboxRelayService } from "../../services/outbox-relay.service";
 import { auditService } from "../audit/audit.service";
@@ -17,12 +19,19 @@ import {
 } from "./task.repository";
 import {
   type CreateTaskInput,
+  type ListTaskActivityQuery,
   type ListTasksQuery,
   type PaginatedTasksResponse,
   type SubtasksResponse,
   type TaskResponse,
   type UpdateTaskInput,
 } from "./task.schema";
+import {
+  computeTaskFieldDiffs,
+  taskActivityRepository,
+  TaskActivityRepository,
+  type TaskActivityResponse,
+} from "./task-activity.repository";
 import {
   taskRelationRepository,
   TaskRelationRepository,
@@ -39,7 +48,66 @@ export class TaskService {
     private readonly outboxRelay: OutboxRelayService = outboxRelayService,
     private readonly relationRepo: TaskRelationRepository = taskRelationRepository,
     private readonly customFieldSvc: CustomFieldService = customFieldService,
+    private readonly activityRepo: TaskActivityRepository = taskActivityRepository,
   ) {}
+
+  private async recordMentionEvents(
+    tenantId: string,
+    actorId: string,
+    task: { id: string; number: number; title: string; project_id: string },
+    text: string | null | undefined,
+    correlationId: string,
+    occurredAt: string,
+    client: PoolClient,
+  ): Promise<void> {
+    const tokens = extractMentionTokens(text);
+    if (tokens.length === 0) {
+      return;
+    }
+
+    const mentioned = await this.activityRepo.resolveMentionedMembers(
+      tenantId,
+      tokens,
+      actorId,
+      client,
+    );
+    if (mentioned.length === 0) {
+      return;
+    }
+
+    await this.activityRepo.insertMany(
+      tenantId,
+      mentioned.map((m) => ({
+        taskId: task.id,
+        actorId,
+        action: "USER_MENTIONED",
+        metadata: { mentionedUserId: m.id, mentionedEmail: m.email },
+      })),
+      client,
+    );
+
+    await this.outboxRepo.insert(
+      {
+        tenantId,
+        eventType: "webhook.fanout",
+        payload: {
+          tenantId,
+          actorId,
+          event: "task.mentioned",
+          data: {
+            taskId: task.id,
+            taskNumber: task.number,
+            taskTitle: task.title,
+            projectId: task.project_id,
+            mentionedUsers: mentioned.map((m) => ({ id: m.id, email: m.email })),
+          },
+          correlationId,
+          occurredAt,
+        },
+      },
+      client,
+    );
+  }
 
   /**
    * Creates a new task within a project and atomically records all downstream
@@ -186,6 +254,22 @@ export class TaskService {
             occurredAt,
           },
         },
+        client,
+      );
+
+      // 8. Record TASK_CREATED activity + @mentions
+      await this.activityRepo.insertMany(
+        tenantId,
+        [{ taskId: created.id, actorId: userId, action: "TASK_CREATED" }],
+        client,
+      );
+      await this.recordMentionEvents(
+        tenantId,
+        userId,
+        created,
+        input.description,
+        correlationId,
+        occurredAt,
         client,
       );
 
@@ -409,10 +493,11 @@ export class TaskService {
         );
       }
 
-      // 5. Execute OCC update and capture pre-update assignee atomically
+      // 5. Execute OCC update and capture pre-update assignee + snapshot atomically
       const {
         record: updated,
         previousAssigneeId,
+        previousSnapshot,
         concurrencyConflict,
       } = await this.taskRepo.updateWithOCC(
         tenantId,
@@ -455,6 +540,23 @@ export class TaskService {
         throw new NotFoundError(
           `Task with ID '${taskId}' was not found in this workspace`,
           "TASK_NOT_FOUND",
+        );
+      }
+
+      if (previousSnapshot) {
+        const diffs = computeTaskFieldDiffs(taskId, userId, previousSnapshot, updated);
+        await this.activityRepo.insertMany(tenantId, diffs, client);
+      }
+
+      if (input.description !== undefined) {
+        await this.recordMentionEvents(
+          tenantId,
+          userId,
+          updated,
+          input.description,
+          correlationId,
+          occurredAt,
+          client,
         );
       }
 
@@ -530,6 +632,35 @@ export class TaskService {
       });
 
     return response;
+  }
+
+  /**
+   * Lists chronological activity timeline for a task using keyset pagination.
+   */
+  async listTaskActivity(
+    tenantId: string,
+    taskId: string,
+    query: ListTaskActivityQuery,
+  ): Promise<PaginatedResult<TaskActivityResponse>> {
+    return withTenantTransaction(tenantId, async (client) => {
+      const task = await this.taskRepo.findById(tenantId, taskId, client);
+      if (!task) {
+        throw new NotFoundError(
+          `Task with ID '${taskId}' was not found in this workspace`,
+          "TASK_NOT_FOUND",
+        );
+      }
+
+      const cursorPayload = query.cursor ? decodeCursor(query.cursor) : undefined;
+      const limit = query.limit ? Number(query.limit) : 20;
+
+      return this.activityRepo.listByTask(
+        tenantId,
+        taskId,
+        { cursorPayload, limit: isNaN(limit) ? 20 : limit },
+        client,
+      );
+    });
   }
 
   /**

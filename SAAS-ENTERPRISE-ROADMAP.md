@@ -363,21 +363,13 @@
 ### Sprint 9: Human-Readable Changelogs, Mentions & Activity Stream
 *Provides full visibility into who changed what, with automated team mention notifications.*
 
-- [ ] **9.1 Database Migration (Activity Feed):**
-  - Table: `task_activities`:
-    - `id UUID PRIMARY KEY`, `tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE`
-    - `task_id UUID NOT NULL REFERENCES tasks(id) ON DELETE CASCADE`
-    - `actor_id UUID NOT NULL REFERENCES users(id)`
-    - `action VARCHAR(50) NOT NULL` (e.g., `STATUS_CHANGED`, `ASSIGNEE_UPDATED`, `COMMENT_ADDED`)
-    - `field_name VARCHAR(50)`, `old_value TEXT`, `new_value TEXT`
-    - `created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP`
-  - Index: `idx_task_activities_task ON task_activities(task_id, created_at DESC)`.
-- [ ] **9.2 Automated Change Interceptor / Audit Service:**
-  - Automatically captures field diffs on every `PATCH /api/v1/tasks/:id` (e.g. status changed from `TODO` to `DONE`, assignee changed from `Alice` to `Bob`).
-  - `GET /api/v1/tasks/:id/activity` (Returns paginated chronological timeline).
-- [ ] **9.3 Mentions Parsing Engine:**
-  - Parser utility that scans task descriptions and comments for `@username` patterns.
-  - Automatically identifies mentioned users and triggers in-app and email notifications.
+- [x] **9.1 Database Migration (Activity Feed):**
+  - Applied Migration `019_sprint9-task-activities` creating RLS-protected `task_activities` (tenant-safe composite FK to `tasks`, nullable `actor_id` with `ON DELETE SET NULL` for GDPR erasure, keyset index `idx_task_activities_task`, partial `idx_task_activities_actor_id`, and `app_runtime` DML grants) (2026-12-05).
+- [x] **9.2 Automated Change Interceptor / Audit Service:**
+  - Expanded `TaskRepository.updateWithOCC` `WITH previous AS (...)` CTE to return atomic before/after snapshots, wired `computeTaskFieldDiffs` + `TaskActivityRepository.insertMany` into `createTask`/`updateTask`, and exposed keyset-paginated `GET /api/v1/tasks/:id/activity`.
+- [x] **9.3 Mentions Parsing Engine:**
+  - Built `extractMentionTokens` (`src/lib/mentions.ts`) and workspace-scoped `resolveMentionedMembers` (`tenant_members` join, excluding self/outsiders), recording `USER_MENTIONED` activities and `task.mentioned` outbox events.
+  - Verified in `tests/integration/sprint9-activity-mentions.test.ts` (2/2 passing, 2026-12-05).
 
 ---
 

@@ -1,5 +1,10 @@
 import { type Request, type Response } from "express";
-import { type CreateTaskInput, type ListTasksQuery, type UpdateTaskInput } from "./task.schema";
+import {
+  type CreateTaskInput,
+  type ListTaskActivityQuery,
+  type ListTasksQuery,
+  type UpdateTaskInput,
+} from "./task.schema";
 import { taskService, TaskService } from "./task.service";
 import { BadRequestError } from "../../lib/apiError";
 import { CreateTaskRelationInput } from "./task-relation.schema";
@@ -152,6 +157,22 @@ export class TaskController {
     res.status(200).json({
       status: "success",
       data: { task },
+    });
+  }
+
+  /**
+   * GET /api/v1/tasks/:id/activity
+   */
+  async listTaskActivity(req: Request, res: Response): Promise<void> {
+    const tenantId = req.tenant!.id;
+    const taskId = req.params.id as string;
+    const query = req.query as unknown as ListTaskActivityQuery;
+
+    const result = await this.service.listTaskActivity(tenantId, taskId, query);
+
+    res.status(200).json({
+      status: "success",
+      data: result,
     });
   }
 
