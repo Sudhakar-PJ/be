@@ -10,6 +10,7 @@ import { redis } from "../config/redis";
 import { authTokenDenylistHitsTotal } from "../metrics/auth.metrics";
 import { authenticatedRateLimiter } from "./rate-limiter";
 import { cacheAside, patCacheKey } from "../lib/cache";
+import { userRevokedBeforeKey } from "../lib/revocation";
 
 interface PatLookupRow {
   id: string;
@@ -153,10 +154,12 @@ async function authenticatePat(token: string, req: Request): Promise<void> {
 async function authenticateJwt(token: string, req: Request): Promise<void> {
   const decoded = verifyAccessToken(token);
 
-  if (decoded.jti) {
+  // Always check the per-user "revoke everything before T" marker; check the per-token
+  // jti denylist too when the token carries a jti.
+  {
     const denylistKeys = decoded.jti
-      ? [`denylist:jwt:${decoded.jti}`, `denylist:user_before:${decoded.sub}`]
-      : [`denylist:user_before:${decoded.sub}`];
+      ? [`denylist:jwt:${decoded.jti}`, userRevokedBeforeKey(decoded.sub)]
+      : [userRevokedBeforeKey(decoded.sub)];
 
     let results: (string | null)[];
     try {
@@ -194,6 +197,8 @@ async function authenticateJwt(token: string, req: Request): Promise<void> {
     type: "JWT",
     scopes: ["*"],
     authMethod: decoded.authMethod ?? "password",
+    mfaVerified: decoded.mfa === true,
+    authTimeMs: decoded.authTime ?? decoded.issuedAtMs ?? decoded.iat * 1000,
   };
   const store = getRequestContext();
   if (store) {

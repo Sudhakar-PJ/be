@@ -12,13 +12,15 @@ import {
   verifyMfaToken,
   verifyPassword,
 } from "../../lib/crypto";
+import { authTokenAad, encryptSecret } from "../../lib/envelope-encryption";
+import { revokeAllAccessTokensForUser } from "../../lib/revocation";
 import {
   type AuthResponse,
   type LoginInput,
   type SignupInput,
   type UserResponse,
 } from "./auth.schemas";
-import { sessionRepository } from "./session.repository";
+import { sessionRepository, type SessionAuthMethod } from "./session.repository";
 import { userRepository, type UserRecord } from "../users/user.repository";
 import { withTransaction } from "../../config/database";
 import { outboxRepository } from "../outbox/outbox.repository";
@@ -49,6 +51,11 @@ export interface AuthSessionResult extends AuthResponse {
 export interface TokenRefreshResult {
   accessToken: string;
   rawRefreshToken: string;
+}
+
+export interface SessionAuthContext {
+  authMethod: SessionAuthMethod;
+  mfaVerified: boolean;
 }
 
 export type LoginResult =
@@ -135,10 +142,13 @@ export class AuthService {
 
     outboxRelayService.kick();
 
-    // 4. Mint stateless RS256 Access Token
+    // 4. Mint stateless RS256 Access Token (session row defaults: password, no MFA, now)
     const accessToken = signAccessToken({
       sub: user.id,
       email: user.email,
+      authMethod: "password",
+      mfa: false,
+      authTime: Date.now(),
     });
 
     return {
@@ -148,14 +158,21 @@ export class AuthService {
     };
   }
 
-  private async issueSessionAndTokens(
+  /**
+   * Creates a new session family and mints its first access token. The auth context
+   * (method, MFA, auth time) is persisted on the session so refresh can re-mint the
+   * same claims instead of silently downgrading them.
+   */
+  async issueSessionAndTokens(
     user: UserRecord,
     meta: RequestMetadata = {},
+    context: SessionAuthContext = { authMethod: "password", mfaVerified: false },
   ): Promise<AuthSessionResult> {
     const sessionId = uuidv7();
     const familyId = uuidv7();
     const { rawToken, tokenHash } = generateOpaqueToken();
     const expiresAt = new Date(Date.now() + env.JWT_REFRESH_EXPIRES_IN_DAYS * 24 * 60 * 60 * 1000);
+    const authenticatedAt = new Date();
 
     await sessionRepository.create({
       id: sessionId,
@@ -165,11 +182,17 @@ export class AuthService {
       expiresAt,
       userAgent: meta.userAgent ?? null,
       ipAddress: meta.ipAddress ?? null,
+      authMethod: context.authMethod,
+      mfaVerified: context.mfaVerified,
+      authenticatedAt,
     });
 
     const accessToken = signAccessToken({
       sub: user.id,
       email: user.email,
+      authMethod: context.authMethod,
+      mfa: context.mfaVerified,
+      authTime: authenticatedAt.getTime(),
     });
 
     return {
@@ -209,31 +232,41 @@ export class AuthService {
     if (await mfaRepository.isTotpEnabled(user.id)) {
       return {
         mfaRequired: true,
-        mfaToken: signMfaToken({ sub: user.id, email: user.email }),
+        mfaToken: signMfaToken({ sub: user.id, email: user.email, authMethod: "password" }),
       };
     }
 
-    const sessionResult = await this.issueSessionAndTokens(user, meta);
+    const sessionResult = await this.issueSessionAndTokens(user, meta, {
+      authMethod: "password",
+      mfaVerified: false,
+    });
     return {
       mfaRequired: false,
       ...sessionResult,
     };
   }
 
+  /**
+   * Second factor. The MFA token is single-use and attempt-limited (per token and per
+   * user) inside mfaService, so a stolen password alone cannot brute-force TOTP codes.
+   */
   async verifyMfaLogin(
     mfaToken: string,
     challenge: { totpCode?: string | undefined; backupCode?: string | undefined },
     meta: RequestMetadata = {},
   ): Promise<AuthSessionResult> {
     const payload = verifyMfaToken(mfaToken);
-    await mfaService.verifyChallenge(payload.sub, challenge);
+    await mfaService.verifyLoginChallenge(payload, challenge);
 
     const user = await userRepository.findById(payload.sub);
     if (!user) {
       throw new UnauthorizedError("User not found", "UNAUTHORIZED");
     }
 
-    return this.issueSessionAndTokens(user, meta);
+    return this.issueSessionAndTokens(user, meta, {
+      authMethod: payload.authMethod ?? "password",
+      mfaVerified: true,
+    });
   }
 
   /**
@@ -280,19 +313,24 @@ export class AuthService {
       throw new UnauthorizedError("User not found", "USER_NOT_FOUND");
     }
 
-    // 6. Rotate session atomically within a PostgreSQL transaction
+    // 6. Rotate session atomically within a PostgreSQL transaction.
+    //    The child inherits the parent's expiry (absolute session lifetime: refreshing
+    //    must not extend a stolen session forever) and its auth context (method, MFA,
+    //    auth time) so the new access token carries the same claims as the original.
     const newSessionId = uuidv7();
     const { rawToken: newRawToken, tokenHash: newTokenHash } = generateOpaqueToken();
-    const expiresAt = new Date(Date.now() + env.JWT_REFRESH_EXPIRES_IN_DAYS * 24 * 60 * 60 * 1000);
 
     const rotatedSession = await sessionRepository.rotate(session.id, {
       id: newSessionId,
       userId: user.id,
       tokenHash: newTokenHash,
       familyId: session.family_id,
-      expiresAt,
+      expiresAt: new Date(session.expires_at),
       userAgent: meta.userAgent ?? null,
       ipAddress: meta.ipAddress ?? null,
+      authMethod: session.auth_method,
+      mfaVerified: session.mfa_verified,
+      authenticatedAt: new Date(session.authenticated_at),
     });
 
     if (!rotatedSession) {
@@ -311,10 +349,13 @@ export class AuthService {
       );
     }
 
-    // 7. Mint fresh Access Token
+    // 7. Mint fresh Access Token with the session's original auth context
     const accessToken = signAccessToken({
       sub: user.id,
       email: user.email,
+      authMethod: session.auth_method,
+      mfa: session.mfa_verified,
+      authTime: new Date(session.authenticated_at).getTime(),
     });
 
     authTokenRefreshTotal.inc({ status: "success" });
@@ -387,7 +428,7 @@ export class AuthService {
             userId: user.id,
             email: user.email,
             name: user.full_name,
-            token: rawToken,
+            tokenEnvelope: encryptSecret(rawToken, authTokenAad(user.id)),
           },
         },
         client,
@@ -477,8 +518,8 @@ export class AuthService {
       return consumed.user_id;
     });
 
-    // Invalidate all existing access JWTs issued before this timestamp (15m TTL)
-    await redis.setex(`denylist:user_before:${userId}`, 15 * 60, String(Date.now()));
+    // Invalidate all existing access JWTs issued before this timestamp
+    await revokeAllAccessTokensForUser(userId);
     logger.info({ userId }, "Password reset completed; all sessions and JWTs revoked");
   }
 }

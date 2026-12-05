@@ -158,13 +158,24 @@ export const authRateLimiter = rateLimiter({
   keyGenerator: ipKeyGenerator,
 });
 
+export const PLAN_RATE_LIMITS: Record<TenantPlan, number> = {
+  FREE: 60,
+  PRO: 600,
+  ENTERPRISE: 3000,
+};
+
+/** Highest per-identity budget any plan grants; the outer limiters must not undercut it. */
+const MAX_PLAN_RATE_LIMIT = Math.max(...Object.values(PLAN_RATE_LIMITS));
+
 /**
- * Pre-Auth Edge API Rate Limiter: 100 requests per minute per sanitized IP.
- * Protects unauthenticated / forged-token floods before authenticate() runs.
+ * Pre-Auth Edge API Rate Limiter, per sanitized IP.
+ * Protects against unauthenticated / forged-token floods before authenticate() runs.
+ * Set above the top plan limit (with headroom for several users behind one NAT) so it
+ * never becomes the effective cap for a paying tenant; plan quotas live in tieredRateLimiter.
  */
 export const apiRateLimiter = rateLimiter({
   windowMs: 60 * 1000, // 1 minute
-  limit: 100,
+  limit: MAX_PLAN_RATE_LIMIT * 2,
   keyPrefix: "rl:api:ip",
   keyGenerator: ipKeyGenerator,
   skip: (req: Request) => {
@@ -179,30 +190,37 @@ export const apiRateLimiter = rateLimiter({
 });
 
 /**
- * Post-Auth Identity Rate Limiter: 100 requests per minute per verified User ID or PAT ID.
- * Runs inside authenticate() only after JWT/PAT verification succeeds.
+ * Post-Auth Identity Rate Limiter: per verified User ID or PAT ID, across all tenants.
+ * Runs inside authenticate() only after JWT/PAT verification succeeds. It is a global
+ * ceiling, not the plan quota: it previously sat at 100/min, which silently capped
+ * PRO (600) and ENTERPRISE (3000) tenants at 100.
  */
 export const authenticatedRateLimiter = rateLimiter({
   windowMs: 60 * 1000, // 1 minute
-  limit: 100,
+  limit: MAX_PLAN_RATE_LIMIT,
   keyPrefix: "rl:api:identity",
   keyGenerator: identityKeyGenerator,
 });
 
-export const PLAN_RATE_LIMITS: Record<TenantPlan, number> = {
-  FREE: 60,
-  PRO: 600,
-  ENTERPRISE: 3000,
-};
+/**
+ * Rate-limit bucket for the tiered limiter.
+ * FREE workspaces share one bucket per tenant, so inviting more members (or minting
+ * more PATs) cannot multiply the free quota. Paid plans get a bucket per identity.
+ */
+export function tierKeyGenerator(req: Request): string {
+  const tenantId = req.tenant?.id ?? "none";
+  if ((req.tenant?.plan ?? "FREE") === "FREE") return `${tenantId}:tenant`;
+  return `${tenantId}:${identityKeyGenerator(req)}`;
+}
 
 /**
  * Post-Tenant Tiered Rate Limiter:
- * Enforces workspace subscription SLA (FREE: 60/min, PRO: 600/min, ENTERPRISE: 3,000/min)
- * keyed by (tenantId, verified identity).
+ * Enforces workspace subscription SLA (FREE: 60/min per workspace,
+ * PRO: 600/min and ENTERPRISE: 3,000/min per identity within the workspace).
  */
 export const tieredRateLimiter = rateLimiter({
   windowMs: 60 * 1000,
   limit: (req: Request) => PLAN_RATE_LIMITS[req.tenant?.plan ?? "FREE"],
   keyPrefix: "rl:tier",
-  keyGenerator: (req: Request) => `${req.tenant?.id ?? "none"}:${identityKeyGenerator(req)}`,
+  keyGenerator: tierKeyGenerator,
 });

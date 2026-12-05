@@ -94,6 +94,13 @@ export class TenantController {
    * POST /api/v1/tenants/:id/export
    * Streams all workspace projects, tasks, and audit logs as gzip-compressed NDJSON
    * in constant-memory keyset batches (O(500) rows in RAM regardless of workspace size).
+   *
+   * Each batch is read in its own short transaction and written to the client
+   * *outside* it. Holding one transaction for the whole export meant a slow reader
+   * (TCP backpressure) left the session idle-in-transaction past the 15s limit, so
+   * Postgres killed it mid-export; and a client that disconnected left `drain` pending
+   * forever, leaking the pooled connection. Trade-off: batches are not one snapshot,
+   * so rows written during a long export may or may not be included.
    */
   async exportWorkspace(req: Request, res: Response): Promise<void> {
     const tenantId = req.tenant!.id;
@@ -110,62 +117,94 @@ export class TenantController {
     const gzip = createGzip();
     gzip.pipe(res);
 
+    let aborted = false;
+    const abortWaiters = new Set<() => void>();
+    const onClose = (): void => {
+      if (res.writableFinished) return;
+      aborted = true;
+      gzip.unpipe(res);
+      gzip.destroy();
+      for (const wake of abortWaiters) wake();
+      abortWaiters.clear();
+    };
+    res.on("close", onClose);
+
     const writeChunk = (line: string): Promise<void> =>
-      new Promise((resolve, reject) => {
-        const ok = gzip.write(line, (err) => {
-          if (err) reject(err);
-        });
-        if (ok) resolve();
-        else gzip.once("drain", resolve);
+      new Promise((resolve) => {
+        if (aborted) return resolve();
+        if (gzip.write(line)) return resolve();
+        const done = (): void => {
+          gzip.off("drain", done);
+          abortWaiters.delete(done);
+          resolve();
+        };
+        gzip.once("drain", done);
+        abortWaiters.add(done);
       });
 
-    await withTenantTransaction(tenantId, async (client) => {
-      const streamTable = async (
-        entityType: "project" | "task" | "audit_log",
-        tableName: "projects" | "tasks" | "audit_logs",
-      ): Promise<void> => {
-        let lastCreatedAt: string | null = null;
-        let lastId: string | null = null;
+    const streamTable = async (
+      entityType: "project" | "task" | "audit_log",
+      tableName: "projects" | "tasks" | "audit_logs",
+    ): Promise<void> => {
+      let lastCreatedAt: string | null = null;
+      let lastId: string | null = null;
 
-        while (true) {
-          const sql: string = lastCreatedAt
-            ? `SELECT *, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_ts
-               FROM ${tableName}
-               WHERE tenant_id = $1 AND (created_at, id) > ($2::timestamptz, $3::uuid)
-               ORDER BY created_at ASC, id ASC
-               LIMIT $4;`
-            : `SELECT *, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_ts
-               FROM ${tableName}
-               WHERE tenant_id = $1
-               ORDER BY created_at ASC, id ASC
-               LIMIT $2;`;
+      while (!aborted) {
+        const sql: string = lastCreatedAt
+          ? `SELECT *, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_ts
+             FROM ${tableName}
+             WHERE tenant_id = $1 AND (created_at, id) > ($2::timestamptz, $3::uuid)
+             ORDER BY created_at ASC, id ASC
+             LIMIT $4;`
+          : `SELECT *, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_ts
+             FROM ${tableName}
+             WHERE tenant_id = $1
+             ORDER BY created_at ASC, id ASC
+             LIMIT $2;`;
 
-          const params: unknown[] = lastCreatedAt
-            ? [tenantId, lastCreatedAt, lastId, batchSize]
-            : [tenantId, batchSize];
+        const params: unknown[] = lastCreatedAt
+          ? [tenantId, lastCreatedAt, lastId, batchSize]
+          : [tenantId, batchSize];
 
+        // Short transaction: fetch one batch, release the connection, then write.
+        const rows = await withTenantTransaction(tenantId, async (client) => {
           const result = await client.query<{ id: string; cursor_ts: string }>(sql, params);
-          if (result.rows.length === 0) break;
+          return result.rows;
+        });
+        if (rows.length === 0) break;
 
-          for (const row of result.rows) {
-            const { cursor_ts, ...data } = row;
-            await writeChunk(`${JSON.stringify({ type: entityType, data })}\n`);
-            lastCreatedAt = cursor_ts;
-            lastId = row.id;
-          }
-
-          if (result.rows.length < batchSize) break;
+        for (const row of rows) {
+          if (aborted) return;
+          const { cursor_ts, ...data } = row;
+          await writeChunk(`${JSON.stringify({ type: entityType, data })}
+`);
+          lastCreatedAt = cursor_ts;
+          lastId = row.id;
         }
-      };
 
+        if (rows.length < batchSize) break;
+      }
+    };
+
+    try {
       await streamTable("project", "projects");
       await streamTable("task", "tasks");
       await streamTable("audit_log", "audit_logs");
-    });
+    } catch (err) {
+      // Headers are already sent; the only honest signal left is a truncated stream.
+      gzip.destroy();
+      res.destroy(err instanceof Error ? err : undefined);
+      return;
+    } finally {
+      res.off("close", onClose);
+    }
+
+    if (aborted) return;
 
     await new Promise<void>((resolve, reject) => {
       gzip.on("error", reject);
       res.on("finish", resolve);
+      res.on("close", resolve);
       gzip.end();
     });
   }

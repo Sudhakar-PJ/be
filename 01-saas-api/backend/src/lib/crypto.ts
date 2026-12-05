@@ -18,6 +18,10 @@ export interface AccessTokenPayload {
   email: string;
   role?: string;
   authMethod?: "password" | "oidc";
+  /** True only if this session passed an MFA challenge at login (like the OIDC `amr` claim). */
+  mfa?: boolean;
+  /** Epoch ms of the user's last active authentication (OIDC `auth_time`); refresh keeps it. */
+  authTime?: number;
 }
 
 export interface DecodedAccessToken extends AccessTokenPayload {
@@ -159,12 +163,25 @@ export interface MfaChallengePayload {
   sub: string;
   email: string;
   purpose: "mfa_challenge";
+  /** How the first factor was satisfied, carried into the session once MFA passes. */
+  authMethod?: "password" | "oidc";
+  jti: string;
+  exp: number;
 }
 
-export function signMfaToken(payload: { sub: string; email: string }): string {
+export function signMfaToken(payload: {
+  sub: string;
+  email: string;
+  authMethod?: "password" | "oidc";
+}): string {
   const privateKey = normalizeKey(env.JWT_ACCESS_PRIVATE_KEY);
   return jwt.sign(
-    { sub: payload.sub, email: payload.email, purpose: "mfa_challenge" },
+    {
+      sub: payload.sub,
+      email: payload.email,
+      purpose: "mfa_challenge",
+      authMethod: payload.authMethod ?? "password",
+    },
     privateKey,
     {
       algorithm: "RS256",

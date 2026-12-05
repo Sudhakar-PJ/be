@@ -12,6 +12,8 @@ export const envSchema = z
     METRICS_PORT: z.coerce.number().int().positive().default(9100),
     LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace"]).default("info"),
     CORS_ORIGIN: z.string().default("http://localhost:3000"),
+    /** Public base URL the OIDC providers redirect back to (must match provider config). */
+    OIDC_REDIRECT_BASE_URL: z.string().url().optional(),
 
     // PostgreSQL Configuration
     DATABASE_URL: z.string().url("DATABASE_URL must be a valid PostgreSQL connection URL"),

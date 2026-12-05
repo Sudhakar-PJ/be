@@ -1,6 +1,7 @@
 import { logger } from "../config/logger";
 import { TaskAssignedPayload, WelcomeEmailPayload, AuthTokenEmailPayload } from "../jobs/contracts";
 import { emailsSentTotal, emailSendDurationSeconds } from "../metrics/queue.metrics";
+import { authTokenAad, decryptSecret } from "../lib/envelope-encryption";
 
 export interface SentEmailRecord {
   to: string;
@@ -125,12 +126,21 @@ class MockEmailService implements IEmailService {
     }
   }
 
+  /**
+   * Builds what the email body would carry: the decrypted one-time token goes into the
+   * rendered message only, never back into queues, logs, or the database.
+   */
+  private renderAuthTokenEmail(payload: AuthTokenEmailPayload): Record<string, unknown> {
+    const token = decryptSecret(payload.tokenEnvelope, authTokenAad(payload.userId));
+    return { userId: payload.userId, name: payload.name, token };
+  }
+
   async sendVerificationEmail(payload: AuthTokenEmailPayload): Promise<void> {
     await this.recordMockEmail(
       "email-verification",
       payload.email,
       "Verify your email address",
-      { ...payload },
+      this.renderAuthTokenEmail(payload),
       "📧 [EMAIL DISPATCHED] Email verification link delivered",
     );
   }
@@ -140,7 +150,7 @@ class MockEmailService implements IEmailService {
       "password-reset",
       payload.email,
       "Reset your password",
-      { ...payload },
+      this.renderAuthTokenEmail(payload),
       "📧 [EMAIL DISPATCHED] Password reset link delivered",
     );
   }

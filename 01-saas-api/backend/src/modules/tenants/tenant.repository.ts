@@ -1,5 +1,15 @@
 import { type PoolClient } from "pg";
-import { pool, withTenantTransaction, withTransaction } from "../../config/database";
+import {
+  pool,
+  setSystemTenantContext,
+  withTenantTransaction,
+  withTransaction,
+} from "../../config/database";
+import {
+  deleteUserProjectMembershipsInCurrentTenant,
+  listUserPatHashesInCurrentTenant,
+  revokeUserPatsInCurrentTenant,
+} from "../../services/user-access.service";
 import { type TenantRole } from "../../types/express";
 
 export interface TenantRecord {
@@ -104,15 +114,19 @@ export class TenantRepository {
   }
 
   async getSummary(tenantId: string): Promise<TenantSummaryRecord | null> {
-    const result = await pool.query<TenantSummaryRecord>(
-      `SELECT t.id, t.name, t.slug, t.avatar_url, t.enforce_2fa, t.sso_required,
+    // projects is under FORCE RLS: counted outside a tenant context it is always 0.
+    const result = await withTenantTransaction(tenantId, (client) =>
+      client.query<TenantSummaryRecord>(
+        `SELECT t.id, t.name, t.slug, t.avatar_url, t.enforce_2fa, t.sso_required,
               t.deleted_at, t.created_at, t.updated_at,
               (SELECT COUNT(*)::int FROM tenant_members tm WHERE tm.tenant_id = t.id) AS member_count,
-              (SELECT COUNT(*)::int FROM projects p WHERE p.tenant_id = t.id) AS project_count
+              (SELECT COUNT(*)::int FROM projects p
+                WHERE p.tenant_id = t.id AND p.deleted_at IS NULL) AS project_count
        FROM tenants t
        WHERE t.id = $1 AND t.deleted_at IS NULL
        LIMIT 1;`,
-      [tenantId],
+        [tenantId],
+      ),
     );
     return result.rows[0] ?? null;
   }
@@ -304,7 +318,9 @@ export class TenantRepository {
   async removeMember(
     tenantId: string,
     targetUserId: string,
-  ): Promise<"OK" | "NOT_FOUND" | "LAST_OWNER"> {
+  ): Promise<
+    { outcome: "OK"; patTokenHashes: string[] } | { outcome: "NOT_FOUND" | "LAST_OWNER" }
+  > {
     return withTransaction(async (client) => {
       await client.query(`SELECT id FROM tenants WHERE id = $1 FOR UPDATE;`, [tenantId]);
 
@@ -313,7 +329,7 @@ export class TenantRepository {
         [tenantId, targetUserId],
       );
       const existing = memberRes.rows[0];
-      if (!existing) return "NOT_FOUND";
+      if (!existing) return { outcome: "NOT_FOUND" as const };
 
       if (existing.role === "OWNER") {
         const countRes = await client.query<{ cnt: number }>(
@@ -321,7 +337,7 @@ export class TenantRepository {
           [tenantId],
         );
         if ((countRes.rows[0]?.cnt ?? 0) <= 1) {
-          return "LAST_OWNER";
+          return { outcome: "LAST_OWNER" as const };
         }
       }
 
@@ -329,8 +345,21 @@ export class TenantRepository {
         tenantId,
         targetUserId,
       ]);
-      return "OK";
+
+      // A removed member must lose project-level grants and API tokens in this tenant
+      // too; both tables are under FORCE RLS, so set the tenant context first.
+      await setSystemTenantContext(client, tenantId);
+      await deleteUserProjectMembershipsInCurrentTenant(client, tenantId, targetUserId);
+      const patTokenHashes = await revokeUserPatsInCurrentTenant(client, tenantId, targetUserId);
+      return { outcome: "OK" as const, patTokenHashes };
     });
+  }
+
+  /** Token hashes of a member's PATs in this tenant (for cache invalidation). */
+  async listMemberPatHashes(tenantId: string, userId: string): Promise<string[]> {
+    return withTenantTransaction(tenantId, (client) =>
+      listUserPatHashesInCurrentTenant(client, tenantId, userId),
+    );
   }
 
   async transferOwnership(

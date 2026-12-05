@@ -2,7 +2,7 @@ import request from "supertest";
 import { uuidv7 } from "uuidv7";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { app } from "../../src/app";
-import { pool } from "../../src/config/database";
+import { pool, withTenantTransaction } from "../../src/config/database";
 import { redis } from "../../src/config/redis";
 import { auditService } from "../../src/modules/audit/audit.service";
 
@@ -159,15 +159,36 @@ describe("Sprint 14: Streaming Export, Recycle Bin & GDPR Erasure", { timeout: 3
     // Sole OWNER cannot anonymize without transferring ownership
     const ownerAnon = await request(app)
       .post("/api/v1/users/me/anonymize")
-      .set("Authorization", `Bearer ${ownerToken}`);
+      .set("Authorization", `Bearer ${ownerToken}`)
+      .send({ currentPassword: password });
     expect(ownerAnon.status).toBe(409);
     expect(ownerAnon.body.code).toBe("SOLE_OWNER_CANNOT_ANONYMIZE");
+
+    // Erasure requires step-up re-auth: wrong / missing password is refused
+    const noReauth = await request(app)
+      .post("/api/v1/users/me/anonymize")
+      .set("Authorization", `Bearer ${memberToken}`);
+    expect(noReauth.status).toBe(403);
+    expect(noReauth.body.code).toBe("REAUTH_REQUIRED");
 
     // Member anonymizes account
     const memberAnon = await request(app)
       .post("/api/v1/users/me/anonymize")
-      .set("Authorization", `Bearer ${memberToken}`);
+      .set("Authorization", `Bearer ${memberToken}`)
+      .send({ currentPassword: password });
     expect(memberAnon.status).toBe(200);
+
+    // Tenant-scoped credentials are really gone (FORCE RLS: count under tenant context)
+    const leftovers = await withTenantTransaction(tenantId, async (client) => {
+      const pats = await client.query(`SELECT 1 FROM personal_access_tokens WHERE user_id = $1`, [
+        memberId,
+      ]);
+      const pms = await client.query(`SELECT 1 FROM project_members WHERE user_id = $1`, [
+        memberId,
+      ]);
+      return { pats: pats.rowCount ?? 0, projectMembers: pms.rowCount ?? 0 };
+    });
+    expect(leftovers).toEqual({ pats: 0, projectMembers: 0 });
 
     // Active JWT is immediately rejected via Redis denylist
     const afterJwt = await request(app)

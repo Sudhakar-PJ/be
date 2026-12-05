@@ -6,9 +6,17 @@ import { env } from "../../config/env";
 import { logger } from "../../config/logger";
 import { redis } from "../../config/redis";
 import { BadRequestError, ForbiddenError, UnauthorizedError } from "../../lib/apiError";
-import { generateOpaqueToken, signAccessToken } from "../../lib/crypto";
+import { signMfaToken } from "../../lib/crypto";
+import { revokeAllAccessTokensForUser } from "../../lib/revocation";
+import {
+  invalidateUserAccessCaches,
+  revokeUserPatsAcrossTenants,
+  type UserAccessCleanupResult,
+} from "../../services/user-access.service";
 import { userRepository } from "../users/user.repository";
-import { type AuthSessionResult, type RequestMetadata } from "./auth.service";
+import { authTokenRepository } from "./auth-token.repository";
+import { authService, type LoginResult, type RequestMetadata } from "./auth.service";
+import { mfaRepository } from "./mfa.repository";
 import { oidcRepository } from "./oidc.repository";
 import { sessionRepository } from "./session.repository";
 
@@ -20,6 +28,11 @@ export interface OidcProviderConfig {
   jwksUri: string;
   issuer: string;
   redirectUri: string;
+  /**
+   * Multi-tenant issuers (Microsoft "common") put the tenant id in the `iss` claim.
+   * When set, `iss` must equal this template with "{tid}" replaced by the token's `tid`.
+   */
+  issuerTemplate?: string;
 }
 
 interface StoredOidcState {
@@ -40,13 +53,18 @@ interface OidcIdTokenClaims {
   nonce?: string;
   iss: string;
   aud: string | string[];
+  tid?: string;
 }
 
 export class OidcService {
   private readonly providers = new Map<string, OidcProviderConfig>();
 
   constructor() {
-    const base = `http://localhost:${env.PORT}/api/v1/auth/oidc`;
+    const publicBase = (env.OIDC_REDIRECT_BASE_URL ?? `http://localhost:${env.PORT}`).replace(
+      /\/+$/,
+      "",
+    );
+    const base = `${publicBase}/api/v1/auth/oidc`;
     if (process.env.OIDC_GOOGLE_CLIENT_ID && process.env.OIDC_GOOGLE_CLIENT_SECRET) {
       this.providers.set("google", {
         clientId: process.env.OIDC_GOOGLE_CLIENT_ID,
@@ -66,6 +84,7 @@ export class OidcService {
         tokenEndpoint: "https://login.microsoftonline.com/common/oauth2/v2.0/token",
         jwksUri: "https://login.microsoftonline.com/common/discovery/v2.0/keys",
         issuer: "https://login.microsoftonline.com/common/v2.0",
+        issuerTemplate: "https://login.microsoftonline.com/{tid}/v2.0",
         redirectUri: `${base}/microsoft/callback`,
       });
     }
@@ -124,7 +143,7 @@ export class OidcService {
     providerName: string,
     params: { code: string; state: string },
     meta: RequestMetadata = {},
-  ): Promise<AuthSessionResult> {
+  ): Promise<LoginResult> {
     const normalizedProvider = providerName.toLowerCase();
     const provider = this.getProvider(normalizedProvider);
 
@@ -168,7 +187,11 @@ export class OidcService {
       throw new UnauthorizedError("OIDC id_token missing email claim", "OIDC_MISSING_EMAIL");
     }
 
-    // 4. Resolve or safely link user identity
+    // 4. Resolve or safely link user identity.
+    // Cutoff for revoking the previous holder's access tokens; taken before any new
+    // token is issued so the session we create below stays valid.
+    const takeoverCutoffMs = Date.now();
+    let takeover: UserAccessCleanupResult | null = null;
     const user = await withTransaction(async (client) => {
       const existingIdentity = await oidcRepository.findByProviderSubject(
         normalizedProvider,
@@ -203,8 +226,22 @@ export class OidcService {
           client,
         );
       } else if (!targetUser.is_verified) {
+        // Pre-account-takeover defense: an unverified account may have been registered
+        // by an attacker who guessed the victim would later sign in with SSO. The
+        // provider just proved email ownership, so the old password and everything
+        // issued under it (sessions, PATs, pending verify/reset links) is discarded.
         await userRepository.markVerified(targetUser.id, client);
+        await userRepository.clearPasswordHash(targetUser.id, client);
+        await sessionRepository.revokeAllForUser(targetUser.id, client);
+        await authTokenRepository.invalidateActiveForUser(
+          targetUser.id,
+          "EMAIL_VERIFICATION",
+          client,
+        );
+        await authTokenRepository.invalidateActiveForUser(targetUser.id, "PASSWORD_RESET", client);
+        takeover = await revokeUserPatsAcrossTenants(client, targetUser.id);
         targetUser.is_verified = true;
+        targetUser.password_hash = null;
       }
 
       await oidcRepository.linkIdentity(
@@ -221,41 +258,31 @@ export class OidcService {
       return targetUser;
     });
 
-    // 5. Issue local session & RS256 access token tagged authMethod: "oidc"
-    const sessionId = uuidv7();
-    const familyId = uuidv7();
-    const { rawToken, tokenHash } = generateOpaqueToken();
-    const expiresAt = new Date(Date.now() + env.JWT_REFRESH_EXPIRES_IN_DAYS * 24 * 60 * 60 * 1000);
+    if (takeover) {
+      await revokeAllAccessTokensForUser(user.id, takeoverCutoffMs);
+      await invalidateUserAccessCaches(user.id, takeover);
+      logger.warn(
+        { userId: user.id, provider: normalizedProvider },
+        "OIDC login took over an unverified account; prior credentials revoked",
+      );
+    }
 
-    await sessionRepository.create({
-      id: sessionId,
-      userId: user.id,
-      tokenHash,
-      familyId,
-      expiresAt,
-      userAgent: meta.userAgent ?? null,
-      ipAddress: meta.ipAddress ?? null,
-    });
+    // 5. SSO does not bypass the user's own second factor.
+    if (await mfaRepository.isTotpEnabled(user.id)) {
+      return {
+        mfaRequired: true,
+        mfaToken: signMfaToken({ sub: user.id, email: user.email, authMethod: "oidc" }),
+      };
+    }
 
-    const accessToken = signAccessToken({
-      sub: user.id,
-      email: user.email,
+    // 6. Issue local session & access token through the shared path (auth context persisted).
+    const session = await authService.issueSessionAndTokens(user, meta, {
       authMethod: "oidc",
+      mfaVerified: false,
     });
 
     logger.info({ userId: user.id, provider: normalizedProvider }, "OIDC login succeeded");
-
-    return {
-      user: {
-        id: user.id,
-        email: user.email,
-        fullName: user.full_name,
-        isVerified: user.is_verified,
-        createdAt: user.created_at,
-      },
-      accessToken,
-      rawRefreshToken: rawToken,
-    };
+    return { mfaRequired: false, ...session };
   }
 
   private async verifyIdToken(
@@ -289,7 +316,8 @@ export class OidcService {
     try {
       verified = jwt.verify(idToken, publicKey, {
         algorithms: ["RS256"],
-        issuer: provider.issuer,
+        // Multi-tenant providers: `iss` is checked against the tid-specific value below.
+        ...(provider.issuerTemplate ? {} : { issuer: provider.issuer }),
         audience: provider.clientId,
       }) as OidcIdTokenClaims;
     } catch {
@@ -297,6 +325,17 @@ export class OidcService {
         "Invalid OIDC id_token signature or claims",
         "OIDC_INVALID_ID_TOKEN",
       );
+    }
+
+    if (provider.issuerTemplate) {
+      const tid = verified.tid;
+      if (
+        !tid ||
+        !/^[0-9a-f-]{36}$/i.test(tid) ||
+        verified.iss !== provider.issuerTemplate.replace("{tid}", tid)
+      ) {
+        throw new UnauthorizedError("OIDC id_token issuer mismatch", "OIDC_INVALID_ID_TOKEN");
+      }
     }
 
     if (!verified.nonce || verified.nonce !== expectedNonce) {

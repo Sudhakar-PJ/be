@@ -333,7 +333,7 @@ export class ProjectRepository {
       const res = await client.query<ProjectRecord>(
         `UPDATE projects
          SET status = $3, updated_at = CURRENT_TIMESTAMP
-         WHERE tenant_id = $1 AND id = $2
+         WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL
          RETURNING ${PROJECT_COLUMNS};`,
         [tenantId, projectId, status],
       );

@@ -56,3 +56,7 @@ export interface SessionSummaryResponse {
   createdAt: Date;
   expiresAt: Date;
 }
+
+export const anonymizeAccountSchema = z.object({
+  body: z.object({ currentPassword: z.string().min(1).max(256).optional() }).default({}),
+});

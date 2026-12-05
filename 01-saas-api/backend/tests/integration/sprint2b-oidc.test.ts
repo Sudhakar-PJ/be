@@ -29,6 +29,21 @@ describe("Proposed Sprint: OAuth 2.0 / OIDC PKCE & Tenant SSO", { timeout: 30000
   const ssoTenantId = uuidv7();
   const createdUserIds: string[] = [];
 
+  /** Starts a flow and returns the state/nonce plus the browser-binding cookie. */
+  async function startFlow(): Promise<{ state: string; nonce: string; cookie: string }> {
+    const res = await request(app).get("/api/v1/auth/oidc/mock-google");
+    expect(res.status).toBe(200);
+    const url = new URL(res.body.data.authorizationUrl as string);
+    const setCookie = ([] as string[]).concat(res.headers["set-cookie"] ?? []);
+    const stateCookie = setCookie.find((c) => c.startsWith("oidc_state="));
+    expect(stateCookie).toBeTruthy();
+    return {
+      state: url.searchParams.get("state")!,
+      nonce: url.searchParams.get("nonce")!,
+      cookie: stateCookie!.split(";")[0]!,
+    };
+  }
+
   beforeAll(async () => {
     mockIdpServer = http.createServer((req, res) => {
       if (req.method === "GET" && req.url === "/.well-known/jwks.json") {
@@ -102,9 +117,8 @@ describe("Proposed Sprint: OAuth 2.0 / OIDC PKCE & Tenant SSO", { timeout: 30000
     const startRes = await request(app).get("/api/v1/auth/oidc/mock-google");
     expect(startRes.status).toBe(200);
     const authUrl = new URL(startRes.body.data.authorizationUrl as string);
-    const state = authUrl.searchParams.get("state")!;
-    const nonce = authUrl.searchParams.get("nonce")!;
     expect(authUrl.searchParams.get("code_challenge_method")).toBe("S256");
+    const { state, nonce, cookie } = await startFlow();
 
     nextIdTokenClaims = {
       sub: `google-sub-${Date.now()}`,
@@ -114,9 +128,17 @@ describe("Proposed Sprint: OAuth 2.0 / OIDC PKCE & Tenant SSO", { timeout: 30000
       nonce,
     };
 
-    // 2. Callback succeeds
+    // 2a. Callback without the browser-binding cookie is refused (login CSRF)
+    const noCookieRes = await request(app)
+      .get("/api/v1/auth/oidc/mock-google/callback")
+      .query({ code: "auth-code-123", state });
+    expect(noCookieRes.status).toBe(401);
+    expect(noCookieRes.body.code).toBe("OIDC_STATE_MISMATCH");
+
+    // 2b. Callback succeeds
     const cbRes = await request(app)
       .get("/api/v1/auth/oidc/mock-google/callback")
+      .set("Cookie", cookie)
       .query({ code: "auth-code-123", state });
     expect(cbRes.status).toBe(200);
     const oidcUserId = cbRes.body.data.user.id as string;
@@ -126,6 +148,7 @@ describe("Proposed Sprint: OAuth 2.0 / OIDC PKCE & Tenant SSO", { timeout: 30000
     // 3. Replaying the same state (CSRF / replay) fails
     const replayStateRes = await request(app)
       .get("/api/v1/auth/oidc/mock-google/callback")
+      .set("Cookie", cookie)
       .query({ code: "auth-code-123", state });
     expect(replayStateRes.status).toBe(401);
     expect(replayStateRes.body.code).toBe("OIDC_INVALID_STATE");
@@ -144,8 +167,7 @@ describe("Proposed Sprint: OAuth 2.0 / OIDC PKCE & Tenant SSO", { timeout: 30000
 
   it("blocks ID token nonce mismatch and unverified email account takeover, and blocks password login on SSO tenant", async () => {
     // 1. Nonce mismatch
-    const start1 = await request(app).get("/api/v1/auth/oidc/mock-google");
-    const state1 = start1.body.data.state as string;
+    const { state: state1, cookie: cookie1 } = await startFlow();
     nextIdTokenClaims = {
       sub: "evil-sub-1",
       email: "evil@acme.com",
@@ -154,6 +176,7 @@ describe("Proposed Sprint: OAuth 2.0 / OIDC PKCE & Tenant SSO", { timeout: 30000
     };
     const badNonceRes = await request(app)
       .get("/api/v1/auth/oidc/mock-google/callback")
+      .set("Cookie", cookie1)
       .query({ code: "c1", state: state1 });
     expect(badNonceRes.status).toBe(401);
     expect(badNonceRes.body.code).toBe("OIDC_INVALID_NONCE");
@@ -170,9 +193,7 @@ describe("Proposed Sprint: OAuth 2.0 / OIDC PKCE & Tenant SSO", { timeout: 30000
     const victimPasswordToken = victimRes.body.data.accessToken as string;
     createdUserIds.push(victimId);
 
-    const start2 = await request(app).get("/api/v1/auth/oidc/mock-google");
-    const state2 = start2.body.data.state as string;
-    const nonce2 = new URL(start2.body.data.authorizationUrl as string).searchParams.get("nonce")!;
+    const { state: state2, nonce: nonce2, cookie: cookie2 } = await startFlow();
     nextIdTokenClaims = {
       sub: "attacker-sub-2",
       email: victimEmail,
@@ -182,6 +203,7 @@ describe("Proposed Sprint: OAuth 2.0 / OIDC PKCE & Tenant SSO", { timeout: 30000
 
     const takeoverRes = await request(app)
       .get("/api/v1/auth/oidc/mock-google/callback")
+      .set("Cookie", cookie2)
       .query({ code: "c2", state: state2 });
     expect(takeoverRes.status).toBe(403);
     expect(takeoverRes.body.code).toBe("OIDC_EMAIL_NOT_VERIFIED");
@@ -197,5 +219,58 @@ describe("Proposed Sprint: OAuth 2.0 / OIDC PKCE & Tenant SSO", { timeout: 30000
       .set("X-Tenant-ID", ssoTenantId);
     expect(blockedPwdRes.status).toBe(403);
     expect(blockedPwdRes.body.code).toBe("SSO_REQUIRED");
+  });
+
+  it("SSO login on an unverified pre-registered account revokes the pre-registrant's credentials", async () => {
+    // Attacker pre-registers the victim's email with a password they control (never verified)
+    const victimEmail = `prehijack_${Date.now()}@acme.com`;
+    const attackerPassword = "AttackerPassword123!";
+    const preReg = await request(app).post("/api/v1/auth/signup").send({
+      email: victimEmail,
+      password: attackerPassword,
+      fullName: "Squatter",
+    });
+    expect(preReg.status).toBe(201);
+    const accountId = preReg.body.data.user.id as string;
+    const attackerToken = preReg.body.data.accessToken as string;
+    createdUserIds.push(accountId);
+
+    // Real owner signs in with a provider-verified email
+    const { state, nonce, cookie } = await startFlow();
+    nextIdTokenClaims = {
+      sub: `owner-sub-${Date.now()}`,
+      email: victimEmail,
+      email_verified: true,
+      nonce,
+    };
+    const cb = await request(app)
+      .get("/api/v1/auth/oidc/mock-google/callback")
+      .set("Cookie", cookie)
+      .query({ code: "c3", state });
+    expect(cb.status).toBe(200);
+    expect(cb.body.data.user.id).toBe(accountId);
+    const ownerToken = cb.body.data.accessToken as string;
+
+    // The squatter's password and live token no longer work; the owner's session does
+    const attackerLogin = await request(app)
+      .post("/api/v1/auth/login")
+      .send({ email: victimEmail, password: attackerPassword });
+    expect(attackerLogin.status).toBe(401);
+
+    const attackerMe = await request(app)
+      .get("/api/v1/users/me")
+      .set("Authorization", `Bearer ${attackerToken}`);
+    expect(attackerMe.status).toBe(401);
+
+    const ownerMe = await request(app)
+      .get("/api/v1/users/me")
+      .set("Authorization", `Bearer ${ownerToken}`);
+    expect(ownerMe.status).toBe(200);
+
+    const sessions = await pool.query(
+      `SELECT 1 FROM sessions WHERE user_id = $1 AND is_revoked = FALSE AND auth_method = 'password'`,
+      [accountId],
+    );
+    expect(sessions.rowCount).toBe(0);
   });
 });

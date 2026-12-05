@@ -125,6 +125,25 @@ async function executeInTransaction<T>(
   }
 }
 
+/**
+ * Switches the RLS tenant context *inside an already-open transaction* to a
+ * system context for `tenantId` (no acting user / role, so user-level policies
+ * such as private-project visibility do not filter rows).
+ *
+ * Use only for trusted cross-tenant maintenance (account anonymization, credential
+ * revocation) that must stay atomic across several tenants. `set_config(..., true)`
+ * is transaction-local, so the context disappears at COMMIT/ROLLBACK.
+ */
+export async function setSystemTenantContext(client: PoolClient, tenantId: string): Promise<void> {
+  await client.query(
+    `SELECT
+      set_config('app.current_tenant', $1, true),
+      set_config('app.current_user', '', true),
+      set_config('app.current_tenant_role', '', true)`,
+    [tenantId],
+  );
+}
+
 export async function withTransaction<T>(callback: (client: PoolClient) => Promise<T>): Promise<T> {
   return executeInTransaction(callback);
 }

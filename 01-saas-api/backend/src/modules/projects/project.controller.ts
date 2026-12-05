@@ -63,7 +63,10 @@ export class ProjectController {
     const projectId = req.params.id as string;
     const body = req.body as UpdateProjectInput;
 
-    const project = await this.service.updateProject(tenantId, projectId, body);
+    const project = await this.service.updateProject(tenantId, projectId, body, {
+      userId: req.user!.id,
+      tenantRole: req.tenant!.role,
+    });
 
     res.status(200).json({
       status: "success",

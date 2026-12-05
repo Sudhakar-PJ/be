@@ -58,7 +58,13 @@ export const AuthTokenEmailPayloadSchema = JobMetadataSchema.extend({
   userId: z.string().uuid(),
   email: z.string().email(),
   name: z.string().min(1),
-  token: z.string().min(1),
+  /**
+   * Envelope-encrypted (AES-256-GCM) one-time token, bound to `authTokenAad(userId)`.
+   * The raw token must never sit in outbox_events or Redis/BullMQ job data: anyone
+   * with DB, backup, or Redis read access could otherwise take over the account.
+   * Only the email sender decrypts it, at the last moment.
+   */
+  tokenEnvelope: z.string().startsWith("v1:"),
 });
 export type AuthTokenEmailPayload = z.infer<typeof AuthTokenEmailPayloadSchema>;
 

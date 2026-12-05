@@ -13,7 +13,7 @@ import { logger } from "../config/logger";
 import { type WebhookDeliveryPayload } from "../jobs/contracts";
 import { signWebhookPayload } from "../lib/webhook-signature";
 import { webhookRepository, WebhookRepository } from "../modules/webhooks/webhook.repository";
-import { decryptSecret } from "../lib/envelope-encryption";
+import { decryptSecret, encryptSecret } from "../lib/envelope-encryption";
 
 const DELIVERY_TIMEOUT_MS = 5000;
 const MAX_RESPONSE_BODY_BYTES = 2048;
@@ -213,17 +213,14 @@ export class WebhookDeliveryService {
     }
 
     const rawBody = JSON.stringify(jobPayload.payload);
-    const signingSecret = subscription.secret.startsWith("v1:")
-      ? decryptSecret(subscription.secret, `${subscription.tenant_id}:${subscription.id}`)
-      : subscription.secret;
-    const signed = signWebhookPayload(rawBody, signingSecret);
+    const secretAad = `${subscription.tenant_id}:${subscription.id}`;
+    const isLegacyPlaintextSecret = !subscription.secret.startsWith("v1:");
 
     const requestHeaders: Record<string, string> = {
       "Content-Type": "application/json",
       "User-Agent": "SaaS-API-Webhooks/1.0",
       "X-Webhook-Event": jobPayload.event,
       "X-Webhook-Delivery": jobPayload.deliveryId,
-      "X-Webhook-Signature": signed.header,
     };
 
     const startTime = performance.now();
@@ -233,6 +230,37 @@ export class WebhookDeliveryService {
     let isPermanentFailure = false;
 
     try {
+      // A secret that cannot be decrypted (rotated master key, corrupted row) used to
+      // throw before anything was recorded: BullMQ retried blindly and the tenant saw
+      // no delivery at all. Now it is a recorded, permanent (non-retryable) failure.
+      let signingSecret: string;
+      try {
+        signingSecret = isLegacyPlaintextSecret
+          ? subscription.secret
+          : decryptSecret(subscription.secret, secretAad);
+      } catch {
+        throw new UnrecoverableError(
+          "Webhook signing secret could not be decrypted; rotate the subscription secret",
+        );
+      }
+      requestHeaders["X-Webhook-Signature"] = signWebhookPayload(rawBody, signingSecret).header;
+
+      // Legacy rows created before envelope encryption: upgrade in place, best-effort.
+      if (isLegacyPlaintextSecret) {
+        this.repo
+          .rotateSecret(
+            subscription.tenant_id,
+            subscription.id,
+            encryptSecret(subscription.secret, secretAad),
+          )
+          .catch((err: unknown) =>
+            logger.warn(
+              { err, subscriptionId: subscription.id },
+              "Legacy webhook secret upgrade failed",
+            ),
+          );
+      }
+
       const response = await undiciFetch(subscription.url, {
         method: "POST",
         headers: requestHeaders,

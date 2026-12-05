@@ -1,6 +1,7 @@
 import { type Request, type Response } from "express";
 import { type ChangePasswordInput, type UpdateProfileInput } from "./user.schema";
 import { userService, UserService } from "./user.service";
+import { assertRecentlyAuthenticated } from "../auth/reauth";
 
 export class UserController {
   constructor(private readonly service: UserService = userService) {}
@@ -60,6 +61,8 @@ export class UserController {
   }
 
   async anonymizeMe(req: Request, res: Response): Promise<void> {
+    const { currentPassword } = (req.body ?? {}) as { currentPassword?: string };
+    await assertRecentlyAuthenticated(req, currentPassword);
     await userService.anonymizeAccount(req.user!.id);
     res.clearCookie("refreshToken", { path: "/api/v1/auth" });
     res.status(200).json({

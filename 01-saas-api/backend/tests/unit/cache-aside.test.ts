@@ -11,6 +11,20 @@ const { store, mockRedis } = vi.hoisted(() => {
     del: vi.fn(async (key: string) => {
       return store.delete(key) ? 1 : 0;
     }),
+    // Minimal emulation of the two Lua scripts in src/lib/cache.ts.
+    eval: vi.fn(
+      async (script: string, _n: number, key: string, genKey: string, ...args: string[]) => {
+        if (script.includes("INCR")) {
+          const next = String(Number(store.get(genKey)?.value ?? "0") + 1);
+          store.set(genKey, { value: next, ttl: Number(args[0]) });
+          return store.delete(key) ? 1 : 0;
+        }
+        const [expected, value, ttl] = args as [string, string, string];
+        if ((store.get(genKey)?.value ?? "0") !== expected) return 0;
+        store.set(key, { value, ttl: Number(ttl) });
+        return 1;
+      },
+    ),
   };
   return { store, mockRedis };
 });
@@ -127,5 +141,28 @@ describe("0.21 Read-Through Cache-Aside Utility", () => {
 
     expect(result).toBe("OWNER");
     expect(loader).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not re-cache a stale value when invalidated during the load", async () => {
+    let role = "ADMIN";
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const loader = vi.fn(async () => {
+      const snapshot = role; // loader reads the OLD row...
+      await gate;
+      return snapshot;
+    });
+
+    const pending = cacheAside({ key: "cache:tenant_member:t1:u5", ttlSeconds: 60, loader });
+    await new Promise((r) => setTimeout(r, 5));
+    role = "VIEWER"; // ...an admin demotes the user and invalidates meanwhile
+    await invalidateCache("cache:tenant_member:t1:u5");
+    release();
+
+    expect(await pending).toBe("ADMIN");
+    expect(store.has("cache:tenant_member:t1:u5")).toBe(false);
+    expect(await cacheAside({ key: "cache:tenant_member:t1:u5", ttlSeconds: 60, loader })).toBe(
+      "VIEWER",
+    );
   });
 });

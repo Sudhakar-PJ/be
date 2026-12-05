@@ -65,9 +65,17 @@ describe(
     });
 
     it("sets up encrypted TOTP, verifies RFC 6238 code, and blocks same-window replay", async () => {
-      const setupRes = await request(app)
+      // Step-up re-auth: a bare access token is not enough to enroll an authenticator
+      const noReauth = await request(app)
         .post("/api/v1/auth/mfa/totp/setup")
         .set("Authorization", `Bearer ${accessToken}`);
+      expect(noReauth.status).toBe(403);
+      expect(noReauth.body.code).toBe("REAUTH_REQUIRED");
+
+      const setupRes = await request(app)
+        .post("/api/v1/auth/mfa/totp/setup")
+        .set("Authorization", `Bearer ${accessToken}`)
+        .send({ currentPassword: password });
       expect(setupRes.status).toBe(200);
       totpSecret = setupRes.body.data.secret as string;
       expect(setupRes.body.data.otpauthUri).toContain("otpauth://totp/");
@@ -84,7 +92,7 @@ describe(
       const badEnable = await request(app)
         .post("/api/v1/auth/mfa/totp/enable")
         .set("Authorization", `Bearer ${accessToken}`)
-        .send({ code: "000000" });
+        .send({ code: "000000", currentPassword: password });
       expect(badEnable.status).toBe(401);
 
       // Valid code enables TOTP
@@ -92,7 +100,7 @@ describe(
       const enableRes = await request(app)
         .post("/api/v1/auth/mfa/totp/enable")
         .set("Authorization", `Bearer ${accessToken}`)
-        .send({ code: currentCode });
+        .send({ code: currentCode, currentPassword: password });
       expect(enableRes.status).toBe(200);
 
       // Login now returns two-step mfaToken (no accessToken yet!)
@@ -122,14 +130,51 @@ describe(
         .send({ mfaToken, totpCode: nextStepCode });
       expect(verifyRes.status).toBe(200);
       expect(verifyRes.body.data.accessToken).toBeTruthy();
+      const passwordOnlyToken = accessToken;
       accessToken = verifyRes.body.data.accessToken as string;
+
+      // The MFA challenge token is single-use: it cannot mint a second session
+      const reuseRes = await request(app)
+        .post("/api/v1/auth/mfa/verify")
+        .send({ mfaToken, totpCode: generateTotpCode(totpSecret, Date.now() + 60_000) });
+      expect(reuseRes.status).toBe(401);
+      expect(reuseRes.body.code).toBe("MFA_TOKEN_USED");
+
+      // A session that never passed MFA is refused by an enforce_2fa workspace even
+      // though the user is now enrolled
+      const notMfaSession = await request(app)
+        .get("/api/v1/projects")
+        .set("Authorization", `Bearer ${passwordOnlyToken}`)
+        .set("X-Tenant-ID", tenantId);
+      expect(notMfaSession.status).toBe(403);
+      expect(notMfaSession.body.code).toBe("MFA_REQUIRED");
+    });
+
+    it("locks an MFA challenge token after repeated wrong codes", async () => {
+      const loginRes = await request(app).post("/api/v1/auth/login").send({ email, password });
+      const mfaToken = loginRes.body.data.mfaToken as string;
+
+      for (let i = 0; i < 5; i++) {
+        const bad = await request(app)
+          .post("/api/v1/auth/mfa/verify")
+          .send({ mfaToken, backupCode: `wrong-code-${i}` });
+        expect(bad.status).toBe(401);
+      }
+      const locked = await request(app)
+        .post("/api/v1/auth/mfa/verify")
+        .send({ mfaToken, totpCode: generateTotpCode(totpSecret, Date.now() + 90_000) });
+      expect(locked.status).toBe(401);
+      expect(locked.body.code).toBe("MFA_TOKEN_LOCKED");
+
+      await redis.del(`mfa:fail:user:${userId}`);
     });
 
     it("generates single-use backup codes and enforces tenant-level 2FA policy", async () => {
       // 1. Generate 10 backup codes
       const genRes = await request(app)
         .post("/api/v1/auth/mfa/backup-codes/generate")
-        .set("Authorization", `Bearer ${accessToken}`);
+        .set("Authorization", `Bearer ${accessToken}`)
+        .send({ currentPassword: password });
       expect(genRes.status).toBe(200);
       backupCodes = genRes.body.data.backupCodes as string[];
       expect(backupCodes).toHaveLength(10);

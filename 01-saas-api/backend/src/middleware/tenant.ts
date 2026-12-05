@@ -26,6 +26,105 @@ interface TenantMembershipCacheValue {
   plan: TenantPlan;
 }
 
+function loadMembership(tenantId: string, userId: string) {
+  return cacheAside<TenantMembershipCacheValue>({
+    key: tenantMembershipCacheKey(tenantId, userId),
+    ttlSeconds: 60,
+    jitterSeconds: 15,
+    negativeTtlSeconds: 15,
+    loader: async () => {
+      const result = await query<{
+        role: TenantRole;
+        enforce_2fa: boolean;
+        sso_required: boolean;
+        allowed_sso_domains: string[];
+        plan: TenantPlan;
+      }>(
+        `SELECT tm.role, t.enforce_2fa, t.sso_required, t.allowed_sso_domains, t.plan
+         FROM tenant_members tm
+         JOIN tenants t ON t.id = tm.tenant_id
+         WHERE tm.tenant_id = $1 AND tm.user_id = $2
+         LIMIT 1`,
+        [tenantId, userId],
+      );
+      const row = result.rows[0];
+      return row
+        ? {
+            role: row.role,
+            enforce2fa: row.enforce_2fa,
+            ssoRequired: row.sso_required,
+            allowedSsoDomains: row.allowed_sso_domains ?? [],
+            plan: row.plan ?? "FREE",
+          }
+        : null;
+    },
+  });
+}
+
+async function hasLinkedSsoIdentity(userId: string): Promise<boolean> {
+  const result = await query(`SELECT 1 FROM user_identities WHERE user_id = $1 LIMIT 1`, [userId]);
+  return (result.rowCount ?? 0) > 0;
+}
+
+/**
+ * Workspace security policy, applied to every credential type.
+ *
+ * JWT: the *session* must satisfy the policy (MFA passed at login, signed in via SSO).
+ * PAT: a token cannot do an interactive MFA/SSO step per request, so its *owner* must
+ * satisfy it: 2FA enrolled, an SSO identity linked, and an allowed email domain.
+ * Without this, a PAT minted before the policy was switched on would keep working.
+ */
+async function enforceTenantSecurityPolicy(
+  req: Request,
+  membership: TenantMembershipCacheValue,
+): Promise<void> {
+  const user = req.user!;
+  const isPat = req.auth?.type === "PAT";
+
+  if (membership.enforce2fa) {
+    const enrolled = await mfaRepository.isTotpEnabled(user.id);
+    if (!enrolled) {
+      throw new ForbiddenError(
+        "This workspace enforces Multi-Factor Authentication. Enable 2FA to continue.",
+        "MFA_SETUP_REQUIRED",
+      );
+    }
+    if (!isPat && req.auth?.mfaVerified !== true) {
+      throw new ForbiddenError(
+        "This workspace requires a session that completed Multi-Factor Authentication. Sign in again.",
+        "MFA_REQUIRED",
+      );
+    }
+  }
+
+  if (membership.ssoRequired) {
+    if (isPat) {
+      if (!(await hasLinkedSsoIdentity(user.id))) {
+        throw new ForbiddenError(
+          "This workspace requires Single Sign-On. The token owner has no linked SSO identity.",
+          "SSO_REQUIRED",
+        );
+      }
+    } else if (req.auth?.authMethod !== "oidc") {
+      throw new ForbiddenError(
+        "This workspace requires Single Sign-On (OIDC) authentication.",
+        "SSO_REQUIRED",
+      );
+    }
+
+    if (membership.allowedSsoDomains.length > 0) {
+      const emailDomain = user.email.split("@")[1]?.toLowerCase();
+      const allowed = membership.allowedSsoDomains.map((d) => d.toLowerCase());
+      if (!emailDomain || !allowed.includes(emailDomain)) {
+        throw new ForbiddenError(
+          "Your email domain is not permitted by this workspace's SSO policy.",
+          "SSO_DOMAIN_NOT_ALLOWED",
+        );
+      }
+    }
+  }
+}
+
 /**
  * Validates that the request contains a valid X-Tenant-ID header
  * and that the authenticated user is an active member of that tenant.
@@ -54,6 +153,18 @@ export async function requireTenant(
           "TENANT_MISMATCH",
         );
       }
+
+      const patMembership = await loadMembership(req.tenant.id, req.user.id);
+      if (!patMembership) {
+        throw new UnauthorizedError(
+          "The token creator is no longer an active member of this tenant",
+          "PAT_TENANT_ACCESS_LOST",
+        );
+      }
+      await enforceTenantSecurityPolicy(req, patMembership);
+      req.tenant = { id: req.tenant.id, role: patMembership.role, plan: patMembership.plan };
+      const patStore = getRequestContext();
+      if (patStore) patStore.tenantRole = patMembership.role;
       return tieredRateLimiter(req, _res, next);
     }
 
@@ -71,38 +182,7 @@ export async function requireTenant(
 
     const tenantId = parseResult.data;
 
-    const membership = await cacheAside<TenantMembershipCacheValue>({
-      key: tenantMembershipCacheKey(tenantId, req.user.id),
-      ttlSeconds: 60,
-      jitterSeconds: 15,
-      negativeTtlSeconds: 15,
-      loader: async () => {
-        const result = await query<{
-          role: TenantRole;
-          enforce_2fa: boolean;
-          sso_required: boolean;
-          allowed_sso_domains: string[];
-          plan: TenantPlan;
-        }>(
-          `SELECT tm.role, t.enforce_2fa, t.sso_required, t.allowed_sso_domains, t.plan
-           FROM tenant_members tm
-           JOIN tenants t ON t.id = tm.tenant_id
-           WHERE tm.tenant_id = $1 AND tm.user_id = $2
-           LIMIT 1`,
-          [tenantId, req.user!.id],
-        );
-        const row = result.rows[0];
-        return row
-          ? {
-              role: row.role,
-              enforce2fa: row.enforce_2fa,
-              ssoRequired: row.sso_required,
-              allowedSsoDomains: row.allowed_sso_domains ?? [],
-              plan: row.plan ?? "FREE",
-            }
-          : null;
-      },
-    });
+    const membership = await loadMembership(tenantId, req.user.id);
 
     if (!membership) {
       throw new ForbiddenError(
@@ -111,35 +191,7 @@ export async function requireTenant(
       );
     }
 
-    if (membership.enforce2fa) {
-      const has2fa = await mfaRepository.isTotpEnabled(req.user.id);
-      if (!has2fa) {
-        throw new ForbiddenError(
-          "This workspace enforces Multi-Factor Authentication. Enable 2FA to continue.",
-          "MFA_SETUP_REQUIRED",
-        );
-      }
-    }
-
-    if (membership.ssoRequired) {
-      if (req.auth?.type === "JWT" && req.auth.authMethod !== "oidc") {
-        throw new ForbiddenError(
-          "This workspace requires Single Sign-On (OIDC) authentication.",
-          "SSO_REQUIRED",
-        );
-      }
-
-      if (membership.allowedSsoDomains.length > 0) {
-        const emailDomain = req.user.email.split("@")[1]?.toLowerCase();
-        const allowed = membership.allowedSsoDomains.map((d) => d.toLowerCase());
-        if (!emailDomain || !allowed.includes(emailDomain)) {
-          throw new ForbiddenError(
-            "Your email domain is not permitted by this workspace's SSO policy.",
-            "SSO_DOMAIN_NOT_ALLOWED",
-          );
-        }
-      }
-    }
+    await enforceTenantSecurityPolicy(req, membership);
 
     req.tenant = {
       id: tenantId,

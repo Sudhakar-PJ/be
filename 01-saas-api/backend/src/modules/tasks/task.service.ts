@@ -59,8 +59,12 @@ export class TaskService {
     correlationId: string,
     occurredAt: string,
     client: PoolClient,
+    previousText?: string | null,
   ): Promise<void> {
-    const tokens = extractMentionTokens(text);
+    // On edits, only *newly added* mentions notify; re-saving a description must not
+    // re-ping everyone already mentioned in it.
+    const alreadyMentioned = new Set(extractMentionTokens(previousText));
+    const tokens = extractMentionTokens(text).filter((t) => !alreadyMentioned.has(t));
     if (tokens.length === 0) {
       return;
     }
@@ -70,6 +74,7 @@ export class TaskService {
       tokens,
       actorId,
       client,
+      task.project_id,
     );
     if (mentioned.length === 0) {
       return;
@@ -125,7 +130,7 @@ export class TaskService {
     const { record, response } = await withTenantTransaction(tenantId, async (client) => {
       // 1. Lock the project row for update: serializes task numbering within this project
       const projectRes = await client.query(
-        `SELECT id FROM projects WHERE id = $1 AND tenant_id = $2 FOR UPDATE;`,
+        `SELECT id FROM projects WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL FOR UPDATE;`,
         [input.projectId, tenantId],
       );
 
@@ -416,6 +421,7 @@ export class TaskService {
 
       // 2. Validate reparenting & cycle detection if parentTaskId is being set
       if (input.parentTaskId) {
+        await this.taskRepo.acquireHierarchyWriteLock(tenantId, client);
         if (input.parentTaskId === taskId) {
           throw new ConflictError("A task cannot be its own parent", "CIRCULAR_HIERARCHY_DETECTED");
         }
@@ -460,6 +466,17 @@ export class TaskService {
           throw new ConflictError(
             "Reparenting this task would create a circular hierarchy",
             "CIRCULAR_HIERARCHY_DETECTED",
+          );
+        }
+      }
+
+      // 2b. A task that has children cannot become a SUBTASK (SUBTASKs are leaves)
+      if (input.issueType === "SUBTASK") {
+        await this.taskRepo.acquireHierarchyWriteLock(tenantId, client);
+        if (await this.taskRepo.hasChildren(tenantId, taskId, client)) {
+          throw new BadRequestError(
+            "A task with child tasks cannot be converted to a SUBTASK",
+            "INVALID_ISSUE_TYPE_CHANGE",
           );
         }
       }
@@ -557,6 +574,7 @@ export class TaskService {
           correlationId,
           occurredAt,
           client,
+          previousSnapshot?.description ?? null,
         );
       }
 

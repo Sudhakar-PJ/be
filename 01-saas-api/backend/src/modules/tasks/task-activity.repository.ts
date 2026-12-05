@@ -239,6 +239,7 @@ export class TaskActivityRepository {
     tokens: string[],
     excludeUserId: string,
     client?: PoolClient,
+    projectId?: string,
   ): Promise<MentionedMember[]> {
     if (tokens.length === 0) {
       return [];
@@ -246,6 +247,8 @@ export class TaskActivityRepository {
 
     const run = async (c: PoolClient): Promise<MentionedMember[]> => {
       const sql = `
+        -- Only members who can actually see the task's project are notified;
+        -- mentioning someone on a PRIVATE project must not leak its content to them.
         SELECT DISTINCT u.id, u.email, u.full_name
         FROM users u
         INNER JOIN tenant_members tm ON tm.user_id = u.id
@@ -254,12 +257,25 @@ export class TaskActivityRepository {
           AND (
             LOWER(u.email) = ANY($3::text[])
             OR LOWER(SPLIT_PART(u.email, '@', 1)) = ANY($3::text[])
+          )
+          AND (
+            $4::uuid IS NULL
+            OR tm.role IN ('OWNER', 'ADMIN')
+            OR EXISTS (
+              SELECT 1 FROM projects p
+              WHERE p.tenant_id = $1 AND p.id = $4::uuid AND p.visibility = 'WORKSPACE'
+            )
+            OR EXISTS (
+              SELECT 1 FROM project_members pm
+              WHERE pm.tenant_id = $1 AND pm.project_id = $4::uuid AND pm.user_id = u.id
+            )
           );
       `;
       const result = await c.query<{ id: string; email: string; full_name: string | null }>(sql, [
         tenantId,
         excludeUserId,
         tokens,
+        projectId ?? null,
       ]);
 
       return result.rows.map((r) => ({

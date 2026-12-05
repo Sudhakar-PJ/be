@@ -86,6 +86,15 @@ groups:
 
   - name: saas-operational-alerts
     rules:
+      - alert: ApiDown
+        expr: up{job="saas-api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "API metrics target unreachable"
+          description: "Prometheus cannot scrape saas-api on :9100/metrics for > 1 minute."
+
       - alert: WorkerDown
         expr: up{job="saas-worker"} == 0
         for: 1m

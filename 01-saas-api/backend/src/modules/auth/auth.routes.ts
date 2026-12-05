@@ -5,6 +5,7 @@ import { authController } from "./auth.controller";
 import {
   disableTotpSchema,
   enableTotpSchema,
+  reauthOnlySchema,
   forgotPasswordSchema,
   loginSchema,
   resendVerificationSchema,
@@ -76,6 +77,7 @@ authRouter.post(
   "/mfa/totp/setup",
   authenticate,
   requireUserSession,
+  validate(reauthOnlySchema),
   asyncHandler((req, res) => authController.setupTotp(req, res)),
 );
 
@@ -99,6 +101,7 @@ authRouter.post(
   "/mfa/backup-codes/generate",
   authenticate,
   requireUserSession,
+  validate(reauthOnlySchema),
   asyncHandler((req, res) => authController.generateBackupCodes(req, res)),
 );
 

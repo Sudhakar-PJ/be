@@ -4,6 +4,7 @@ import { env } from "../config/env";
 const ALGORITHM = "aes-256-gcm";
 const IV_BYTES = 12; // 96-bit NIST-recommended GCM nonce
 const DEK_BYTES = 32; // 256-bit Data Encryption Key
+const AUTH_TAG_BYTES = 16; // full 128-bit GCM tag
 const ENVELOPE_VERSION = "v1";
 
 function getMasterKey(): Buffer {
@@ -31,12 +32,23 @@ function openWithKey(key: Buffer, packed: string, aad?: string): Buffer {
   const authTag = Buffer.from(tagB64, "base64url");
   const ciphertext = Buffer.from(cipherB64, "base64url");
 
-  const decipher = crypto.createDecipheriv(ALGORITHM, key, iv);
+  // Reject truncated tags: GCM accepts short tags unless told otherwise, and a short
+  // tag makes forgery dramatically easier.
+  if (iv.length !== IV_BYTES || authTag.length !== AUTH_TAG_BYTES) {
+    throw new Error("Malformed encrypted segment");
+  }
+
+  const decipher = crypto.createDecipheriv(ALGORITHM, key, iv, { authTagLength: AUTH_TAG_BYTES });
   decipher.setAuthTag(authTag);
   if (aad) {
     decipher.setAAD(Buffer.from(aad, "utf8"));
   }
   return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+}
+
+/** AAD for one-time auth tokens (verification / reset) carried in job payloads. */
+export function authTokenAad(userId: string): string {
+  return `auth-token:${userId}`;
 }
 
 /**

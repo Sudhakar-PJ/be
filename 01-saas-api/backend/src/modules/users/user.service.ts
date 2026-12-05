@@ -1,7 +1,12 @@
 import { withTransaction } from "../../config/database";
 import { logger } from "../../config/logger";
-import { redis } from "../../config/redis";
 import { ConflictError, NotFoundError, UnauthorizedError } from "../../lib/apiError";
+import { revokeAllAccessTokensForUser } from "../../lib/revocation";
+import {
+  invalidateUserAccessCaches,
+  purgeUserTenantDataAcrossTenants,
+} from "../../services/user-access.service";
+import { authTokenRepository } from "../auth/auth-token.repository";
 import { hashPassword, hashToken, verifyPassword } from "../../lib/crypto";
 import { sessionRepository, type SessionRecord } from "../auth/session.repository";
 import { userRepository, type UserRecord } from "./user.repository";
@@ -75,9 +80,11 @@ export class UserService {
     await withTransaction(async (client) => {
       await userRepository.updatePasswordHash(userId, newHash, client);
       await sessionRepository.revokeAllForUser(userId, client);
+      // Outstanding reset links must not survive a password change.
+      await authTokenRepository.invalidateActiveForUser(userId, "PASSWORD_RESET", client);
     });
 
-    await redis.setex(`denylist:user_before:${userId}`, 15 * 60, String(Date.now()));
+    await revokeAllAccessTokensForUser(userId);
     logger.info({ userId }, "Password changed; all sessions and JWTs revoked");
   }
 
@@ -104,7 +111,7 @@ export class UserService {
    * and immediately revokes active JWTs via Redis denylist.
    */
   async anonymizeAccount(userId: string): Promise<void> {
-    await withTransaction(async (client) => {
+    const cleanup = await withTransaction(async (client) => {
       // 1. Enforce last-OWNER invariant across all active workspaces
       const soleOwnerRes = await client.query<{ tenant_id: string }>(
         `SELECT tm.tenant_id
@@ -130,7 +137,17 @@ export class UserService {
         );
       }
 
-      // 2. Scrub PII on users row in-place (preserving FK references in audit_logs/task_activities)
+      // 2. Capture the original email (needed to scrub copies of it elsewhere), then
+      //    scrub PII on the users row in place (preserving FK references).
+      const original = await client.query<{ email: string }>(
+        `SELECT email FROM users WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,
+        [userId],
+      );
+      const originalEmail = original.rows[0]?.email;
+      if (!originalEmail) {
+        throw new NotFoundError("User not found or already anonymized", "USER_NOT_FOUND");
+      }
+
       const anonymizedEmail = `deleted-${userId}@anonymized.local`;
       const updateRes = await client.query(
         `UPDATE users
@@ -149,21 +166,35 @@ export class UserService {
         throw new NotFoundError("User not found or already anonymized", "USER_NOT_FOUND");
       }
 
-      // 3. Purge ephemeral credentials, MFA secrets, PATs, and workspace memberships
-      await Promise.all([
-        client.query(`DELETE FROM sessions WHERE user_id = $1;`, [userId]),
-        client.query(`DELETE FROM auth_tokens WHERE user_id = $1;`, [userId]),
-        client.query(`DELETE FROM user_identities WHERE user_id = $1;`, [userId]),
-        client.query(`DELETE FROM user_mfa_settings WHERE user_id = $1;`, [userId]),
-        client.query(`DELETE FROM user_backup_codes WHERE user_id = $1;`, [userId]),
-        client.query(`DELETE FROM personal_access_tokens WHERE user_id = $1;`, [userId]),
-        client.query(`DELETE FROM project_members WHERE user_id = $1;`, [userId]),
-        client.query(`DELETE FROM tenant_members WHERE user_id = $1;`, [userId]),
-      ]);
+      // 3. Tenant-scoped rows (PATs, project memberships) live under FORCE RLS, so they
+      //    must be deleted per tenant with the tenant context set. Do this BEFORE
+      //    tenant_members is deleted, because the tenant list is derived from it.
+      const tenantCleanup = await purgeUserTenantDataAcrossTenants(client, userId);
+
+      // 4. Scrub PII the user left in tenant-scoped tables (outbox payloads, activity
+      //    metadata, invitations, webhook delivery logs) via the SECURITY DEFINER
+      //    function from migration 022 (it must see across tenants).
+      await client.query(`SELECT gdpr_scrub_user_pii($1, $2)`, [userId, originalEmail]);
+
+      // 5. Purge global (non-RLS) credentials and memberships. Sequential on purpose:
+      //    one pg client runs queries one at a time anyway, and a failure must abort
+      //    the transaction before later statements are queued.
+      await client.query(`DELETE FROM sessions WHERE user_id = $1;`, [userId]);
+      await client.query(`DELETE FROM auth_tokens WHERE user_id = $1;`, [userId]);
+      await client.query(`DELETE FROM user_identities WHERE user_id = $1;`, [userId]);
+      await client.query(`DELETE FROM user_mfa_settings WHERE user_id = $1;`, [userId]);
+      await client.query(`DELETE FROM user_backup_codes WHERE user_id = $1;`, [userId]);
+      await client.query(`DELETE FROM tenant_members WHERE user_id = $1;`, [userId]);
+
+      return tenantCleanup;
     });
 
-    await redis.setex(`denylist:user_before:${userId}`, 15 * 60, String(Date.now()));
-    logger.info({ userId }, "GDPR user anonymization completed");
+    await revokeAllAccessTokensForUser(userId);
+    await invalidateUserAccessCaches(userId, cleanup);
+    logger.info(
+      { userId, tenants: cleanup.tenantIds.length, patsDeleted: cleanup.patTokenHashes.length },
+      "GDPR user anonymization completed",
+    );
   }
 }
 

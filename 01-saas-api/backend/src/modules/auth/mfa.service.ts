@@ -1,6 +1,11 @@
 import { redis } from "../../config/redis";
-import { BadRequestError, UnauthorizedError } from "../../lib/apiError";
-import { hashToken, verifyPassword } from "../../lib/crypto";
+import {
+  BadRequestError,
+  ServiceUnavailableError,
+  TooManyRequestsError,
+  UnauthorizedError,
+} from "../../lib/apiError";
+import { hashToken, verifyPassword, type MfaChallengePayload } from "../../lib/crypto";
 import { decryptSecret, encryptSecret } from "../../lib/envelope-encryption";
 import {
   buildOtpAuthUri,
@@ -10,6 +15,10 @@ import {
 } from "../../lib/totp";
 import { userRepository } from "../users/user.repository";
 import { mfaRepository } from "./mfa.repository";
+
+const MFA_MAX_FAILURES_PER_TOKEN = 5;
+const MFA_MAX_FAILURES_PER_USER = 10;
+const MFA_USER_FAILURE_WINDOW_SECONDS = 15 * 60;
 
 function mfaAad(userId: string): string {
   return `mfa:${userId}`;
@@ -97,6 +106,79 @@ export class MfaService {
     const hashes = plainCodes.map((c) => hashToken(c.toLowerCase()));
     await mfaRepository.replaceBackupCodes(userId, hashes);
     return plainCodes;
+  }
+
+  /**
+   * Login-time MFA check with brute-force protection:
+   *  - each MFA challenge token allows at most MFA_MAX_FAILURES_PER_TOKEN wrong codes,
+   *  - each user allows at most MFA_MAX_FAILURES_PER_USER wrong codes per window
+   *    (re-running the password step to get a fresh token does not reset this),
+   *  - a challenge token is single-use: once it has produced a session it is spent.
+   * Fails closed if Redis is unavailable (no counters means no protection).
+   */
+  async verifyLoginChallenge(
+    challenge: MfaChallengePayload,
+    input: { totpCode?: string | undefined; backupCode?: string | undefined },
+  ): Promise<void> {
+    const userId = challenge.sub;
+    const tokenFailKey = `mfa:fail:token:${challenge.jti}`;
+    const userFailKey = `mfa:fail:user:${userId}`;
+    const tokenUsedKey = `mfa:used:token:${challenge.jti}`;
+    const tokenTtlSeconds = Math.max(1, challenge.exp - Math.floor(Date.now() / 1000));
+
+    let tokenFails: number;
+    let userFails: number;
+    let alreadyUsed: boolean;
+    try {
+      const [tf, uf, used] = await redis.mget(tokenFailKey, userFailKey, tokenUsedKey);
+      tokenFails = Number(tf ?? 0);
+      userFails = Number(uf ?? 0);
+      alreadyUsed = used !== null;
+    } catch {
+      throw new ServiceUnavailableError(
+        "MFA verification is temporarily unavailable",
+        "MFA_UNAVAILABLE",
+      );
+    }
+
+    if (alreadyUsed) {
+      throw new UnauthorizedError("MFA challenge token has already been used", "MFA_TOKEN_USED");
+    }
+    if (userFails >= MFA_MAX_FAILURES_PER_USER) {
+      throw new TooManyRequestsError(
+        "Too many failed MFA attempts. Try again later.",
+        "MFA_LOCKED",
+      );
+    }
+    if (tokenFails >= MFA_MAX_FAILURES_PER_TOKEN) {
+      throw new UnauthorizedError(
+        "Too many failed attempts for this MFA challenge. Log in again.",
+        "MFA_TOKEN_LOCKED",
+      );
+    }
+
+    try {
+      await this.verifyChallenge(userId, input);
+    } catch (err) {
+      if (err instanceof UnauthorizedError) {
+        await redis
+          .multi()
+          .incr(tokenFailKey)
+          .expire(tokenFailKey, tokenTtlSeconds)
+          .incr(userFailKey)
+          .expire(userFailKey, MFA_USER_FAILURE_WINDOW_SECONDS)
+          .exec()
+          .catch(() => undefined);
+      }
+      throw err;
+    }
+
+    // Spend the token atomically; a concurrent second use of the same token loses.
+    const spent = await redis.set(tokenUsedKey, "1", "EX", tokenTtlSeconds, "NX");
+    if (!spent) {
+      throw new UnauthorizedError("MFA challenge token has already been used", "MFA_TOKEN_USED");
+    }
+    await redis.del(userFailKey).catch(() => undefined);
   }
 
   async verifyChallenge(

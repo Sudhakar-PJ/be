@@ -25,7 +25,7 @@ export class CustomFieldService {
     return withTenantTransaction(tenantId, async (client) => {
       if (input.projectId) {
         const proj = await client.query(
-          `SELECT 1 FROM projects WHERE tenant_id = $1 AND id = $2;`,
+          `SELECT 1 FROM projects WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL;`,
           [tenantId, input.projectId],
         );
         if (proj.rows.length === 0) {

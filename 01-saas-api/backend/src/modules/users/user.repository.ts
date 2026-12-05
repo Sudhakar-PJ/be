@@ -149,6 +149,20 @@ export class UserRepository {
     );
   }
 
+  /**
+   * Removes the password credential. Used when an SSO login takes over an unverified
+   * account: whoever registered it with that password never proved they own the email.
+   */
+  async clearPasswordHash(userId: string, client?: PoolClient): Promise<void> {
+    const db = client ?? pool;
+    await db.query(
+      `UPDATE users
+       SET password_hash = NULL, updated_at = CURRENT_TIMESTAMP
+       WHERE id = $1;`,
+      [userId],
+    );
+  }
+
   async updatePasswordHash(
     userId: string,
     passwordHash: string,

@@ -228,15 +228,18 @@ export class TaskRepository {
   ): Promise<boolean> {
     const run = async (c: PoolClient): Promise<boolean> => {
       const sql = `
+        -- Full ancestor walk (no depth cap: a 50-level cap let a cycle be created
+        -- through a chain deeper than 50). UNION dedups rows, so even a corrupted
+        -- cyclic chain terminates. Deleted ancestors are included on purpose: they can
+        -- be restored from trash, which must not resurrect a cycle.
         WITH RECURSIVE ancestors AS (
-          SELECT id, parent_task_id, 1 AS depth
+          SELECT id, parent_task_id
           FROM tasks
-          WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL
-          UNION ALL
-          SELECT t.id, t.parent_task_id, a.depth + 1
+          WHERE tenant_id = $1 AND id = $2
+          UNION
+          SELECT t.id, t.parent_task_id
           FROM tasks t
           INNER JOIN ancestors a ON t.id = a.parent_task_id AND t.tenant_id = $1
-          WHERE a.depth < 50 AND t.deleted_at IS NULL
         )
         SELECT EXISTS (
           SELECT 1 FROM ancestors WHERE id = $3
@@ -254,6 +257,24 @@ export class TaskRepository {
   }
 
   /**
+   * Serializes hierarchy mutations per tenant. Without it two concurrent reparents
+   * (A under B, B under A) each pass the cycle check against the pre-commit state.
+   */
+  async acquireHierarchyWriteLock(tenantId: string, client: PoolClient): Promise<void> {
+    await client.query(`SELECT pg_advisory_xact_lock(hashtext('task_hierarchy:' || $1::text));`, [
+      tenantId,
+    ]);
+  }
+
+  async hasChildren(tenantId: string, taskId: string, client: PoolClient): Promise<boolean> {
+    const res = await client.query(
+      `SELECT 1 FROM tasks WHERE tenant_id = $1 AND parent_task_id = $2 AND deleted_at IS NULL LIMIT 1`,
+      [tenantId, taskId],
+    );
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  /**
    * Checks whether any descendant task under `parentId` is still in a non-terminal status.
    */
   async hasOpenDescendants(
@@ -264,14 +285,14 @@ export class TaskRepository {
     const run = async (c: PoolClient): Promise<boolean> => {
       const sql = `
         WITH RECURSIVE descendants AS (
-          SELECT id, status, 1 AS depth
+          SELECT id, status
           FROM tasks
           WHERE tenant_id = $1 AND parent_task_id = $2 AND deleted_at IS NULL
-          UNION ALL
-          SELECT t.id, t.status, d.depth + 1
+          UNION
+          SELECT t.id, t.status
           FROM tasks t
           INNER JOIN descendants d ON t.parent_task_id = d.id AND t.tenant_id = $1
-          WHERE d.depth < 50 AND t.deleted_at IS NULL
+          WHERE t.deleted_at IS NULL
         )
         SELECT EXISTS (
           SELECT 1 FROM descendants WHERE status NOT IN ('DONE', 'CANCELED')
@@ -305,14 +326,14 @@ export class TaskRepository {
 
       const rollupSql = `
         WITH RECURSIVE descendants AS (
-          SELECT id, status, 1 AS depth
+          SELECT id, status
           FROM tasks
           WHERE tenant_id = $1 AND parent_task_id = $2 AND deleted_at IS NULL
-          UNION ALL
-          SELECT t.id, t.status, d.depth + 1
+          UNION
+          SELECT t.id, t.status
           FROM tasks t
           INNER JOIN descendants d ON t.parent_task_id = d.id AND t.tenant_id = $1
-          WHERE d.depth < 50 AND t.deleted_at IS NULL
+          WHERE t.deleted_at IS NULL
         )
         SELECT
           COUNT(*)::int AS total,
@@ -650,7 +671,7 @@ export class TaskRepository {
         SELECT id
         FROM tasks
         WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL
-        UNION ALL
+        UNION -- dedup: terminates even if the hierarchy were ever cyclic
         SELECT t.id
         FROM tasks t
         INNER JOIN descendants d ON t.parent_task_id = d.id AND t.tenant_id = $1

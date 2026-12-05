@@ -16,7 +16,12 @@ export interface SessionRecord {
   updated_at: Date;
   device_name: string | null;
   last_active_at: Date;
+  auth_method: SessionAuthMethod;
+  mfa_verified: boolean;
+  authenticated_at: Date;
 }
+
+export type SessionAuthMethod = "password" | "oidc";
 
 export interface CreateSessionInput {
   id: string;
@@ -26,7 +31,16 @@ export interface CreateSessionInput {
   expiresAt: Date;
   userAgent?: string | null | undefined;
   ipAddress?: string | null | undefined;
+  /** How the session family was established. Defaults to "password". */
+  authMethod?: SessionAuthMethod | undefined;
+  /** Whether the family passed an MFA challenge at login. Defaults to false. */
+  mfaVerified?: boolean | undefined;
+  /** When the user last actively authenticated. Defaults to now. Rotations pass the parent's. */
+  authenticatedAt?: Date | undefined;
 }
+
+const SESSION_COLUMNS = `id, user_id, token_hash, family_id, is_revoked, expires_at, user_agent, ip_address,
+  created_at, updated_at, auth_method, mfa_verified, authenticated_at`;
 
 export class SessionRepository {
   /**
@@ -34,7 +48,7 @@ export class SessionRepository {
    */
   async findByTokenHash(tokenHash: string, client?: PoolClient): Promise<SessionRecord | null> {
     const query = `
-      SELECT id, user_id, token_hash, family_id, is_revoked, expires_at, user_agent, ip_address, created_at, updated_at
+      SELECT ${SESSION_COLUMNS}
       FROM sessions
       WHERE token_hash = $1
       LIMIT 1;
@@ -49,9 +63,12 @@ export class SessionRepository {
    */
   async create(input: CreateSessionInput, client?: PoolClient): Promise<SessionRecord> {
     const query = `
-      INSERT INTO sessions (id, user_id, token_hash, family_id, expires_at, user_agent, ip_address)
-      VALUES ($1, $2, $3, $4, $5, $6, $7)
-      RETURNING id, user_id, token_hash, family_id, is_revoked, expires_at, user_agent, ip_address, created_at, updated_at;
+      INSERT INTO sessions (
+        id, user_id, token_hash, family_id, expires_at, user_agent, ip_address,
+        auth_method, mfa_verified, authenticated_at
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+      RETURNING ${SESSION_COLUMNS};
     `;
     const db = client ?? pool;
     const values = [
@@ -62,6 +79,9 @@ export class SessionRepository {
       input.expiresAt,
       input.userAgent ?? null,
       input.ipAddress ?? null,
+      input.authMethod ?? "password",
+      input.mfaVerified ?? false,
+      input.authenticatedAt ?? new Date(),
     ];
     const result = await db.query<SessionRecord>(query, values);
     const row = result.rows[0];

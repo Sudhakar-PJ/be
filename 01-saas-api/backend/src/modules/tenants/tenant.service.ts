@@ -1,7 +1,7 @@
 import { uuidv7 } from "uuidv7";
 import { logger } from "../../config/logger";
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from "../../lib/apiError";
-import { invalidateCache, tenantMembershipCacheKey } from "../../lib/cache";
+import { invalidateCache, patCacheKey, tenantMembershipCacheKey } from "../../lib/cache";
 import { generateOpaqueToken, hashToken } from "../../lib/crypto";
 import { type TenantRole } from "../../types/express";
 import { tenantRepository } from "./tenant.repository";
@@ -14,6 +14,22 @@ import {
 const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
 export class TenantService {
+  /**
+   * Drops the member's cached tenant lookup AND cached PAT lookups (the PAT cache row
+   * carries `tenant_role`, so a demoted/removed member's tokens must be re-resolved).
+   */
+  private async invalidateMemberAccess(
+    tenantId: string,
+    userId: string,
+    patTokenHashes?: string[],
+  ): Promise<void> {
+    const hashes = patTokenHashes ?? (await tenantRepository.listMemberPatHashes(tenantId, userId));
+    await Promise.all([
+      invalidateCache(tenantMembershipCacheKey(tenantId, userId)),
+      ...hashes.map((h) => invalidateCache(patCacheKey(h))),
+    ]);
+  }
+
   async createWorkspace(userId: string, input: CreateTenantInput) {
     const tenant = await tenantRepository.createWorkspace({
       id: uuidv7(),
@@ -154,11 +170,12 @@ export class TenantService {
         "LAST_OWNER_REQUIRED",
       );
     }
-    await invalidateCache(tenantMembershipCacheKey(tenantId, targetUserId));
+    await this.invalidateMemberAccess(tenantId, targetUserId);
   }
 
   async removeMember(tenantId: string, targetUserId: string): Promise<void> {
-    const outcome = await tenantRepository.removeMember(tenantId, targetUserId);
+    const result = await tenantRepository.removeMember(tenantId, targetUserId);
+    const outcome = result.outcome;
     if (outcome === "NOT_FOUND") {
       throw new NotFoundError("Workspace member not found", "MEMBER_NOT_FOUND");
     }
@@ -168,7 +185,11 @@ export class TenantService {
         "LAST_OWNER_REQUIRED",
       );
     }
-    await invalidateCache(tenantMembershipCacheKey(tenantId, targetUserId));
+    await this.invalidateMemberAccess(
+      tenantId,
+      targetUserId,
+      result.outcome === "OK" ? result.patTokenHashes : [],
+    );
   }
 
   async transferOwnership(
@@ -184,8 +205,8 @@ export class TenantService {
       throw new NotFoundError("Target user is not a member of this workspace", "MEMBER_NOT_FOUND");
     }
     await Promise.all([
-      invalidateCache(tenantMembershipCacheKey(tenantId, currentOwnerId)),
-      invalidateCache(tenantMembershipCacheKey(tenantId, newOwnerId)),
+      this.invalidateMemberAccess(tenantId, currentOwnerId),
+      this.invalidateMemberAccess(tenantId, newOwnerId),
     ]);
   }
 }

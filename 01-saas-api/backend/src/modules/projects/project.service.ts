@@ -1,7 +1,9 @@
 import { uuidv7 } from "uuidv7";
 import { pool, withTenantTransaction } from "../../config/database";
 import { logger } from "../../config/logger";
-import { BadRequestError, ConflictError, NotFoundError } from "../../lib/apiError";
+import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from "../../lib/apiError";
+import { type PoolClient } from "pg";
+import { type TenantRole } from "../../types/express";
 import { getCorrelationId } from "../../lib/context";
 import { projectsCreatedTotal } from "../../metrics/business.metrics";
 import { outboxRelayService, OutboxRelayService } from "../../services/outbox-relay.service";
@@ -14,6 +16,31 @@ import {
   type UpdateProjectInput,
 } from "./project.schema";
 import { type KeysetOptions, type PaginatedResult } from "../../lib/pagination";
+
+export interface ProjectActor {
+  userId: string;
+  tenantRole: TenantRole;
+}
+
+/** Fields that change who can see / who leads a project: not plain content edits. */
+const PRIVILEGED_PROJECT_FIELDS = ["visibility", "leadId"] as const;
+
+async function assertWorkspaceMember(
+  client: PoolClient,
+  tenantId: string,
+  userId: string,
+): Promise<void> {
+  const res = await client.query(
+    `SELECT 1 FROM tenant_members WHERE tenant_id = $1 AND user_id = $2 LIMIT 1`,
+    [tenantId, userId],
+  );
+  if (res.rowCount === 0) {
+    throw new BadRequestError(
+      "Project lead must be a member of this workspace",
+      "INVALID_PROJECT_LEAD",
+    );
+  }
+}
 
 export class ProjectService {
   constructor(
@@ -36,6 +63,8 @@ export class ProjectService {
     const occurredAt = new Date().toISOString();
 
     const { record, response } = await withTenantTransaction(tenantId, async (client) => {
+      if (input.leadId) await assertWorkspaceMember(client, tenantId, input.leadId);
+
       // 1. Verify key uniqueness in this tenant
       const existing = await this.projectRepo.findByKey(tenantId, input.key, client);
       if (existing) {
@@ -58,6 +87,14 @@ export class ProjectService {
           leadId: input.leadId,
         },
         client,
+      );
+
+      // Creator becomes project LEAD so a PRIVATE project stays reachable for them.
+      await client.query(
+        `INSERT INTO project_members (project_id, user_id, tenant_id, role)
+         VALUES ($1, $2, $3, 'LEAD')
+         ON CONFLICT (project_id, user_id) DO NOTHING`,
+        [created.id, userId, tenantId],
       );
 
       const dto = toProjectResponse(created);
@@ -134,6 +171,7 @@ export class ProjectService {
     tenantId: string,
     projectId: string,
     input: UpdateProjectInput,
+    actor?: ProjectActor,
   ): Promise<ProjectResponse> {
     const correlationId = getCorrelationId() ?? projectId;
     const occurredAt = new Date().toISOString();
@@ -146,6 +184,28 @@ export class ProjectService {
           "PROJECT_NOT_FOUND",
         );
       }
+
+      const touchesPrivileged = PRIVILEGED_PROJECT_FIELDS.some((f) => input[f] !== undefined);
+      if (touchesPrivileged && actor && !["OWNER", "ADMIN"].includes(actor.tenantRole)) {
+        // A workspace MEMBER may edit content, but only the project lead may change who
+        // can see the project or who leads it (else any member could hide a project
+        // from colleagues or appoint themselves lead).
+        const lead = await client.query(
+          `SELECT 1 FROM project_members
+           WHERE tenant_id = $1 AND project_id = $2 AND user_id = $3 AND role = 'LEAD'
+           UNION ALL
+           SELECT 1 FROM projects WHERE tenant_id = $1 AND id = $2 AND lead_id = $3
+           LIMIT 1`,
+          [tenantId, projectId, actor.userId],
+        );
+        if (lead.rowCount === 0) {
+          throw new ForbiddenError(
+            "Only workspace admins or the project lead can change visibility or lead",
+            "PROJECT_LEAD_REQUIRED",
+          );
+        }
+      }
+      if (input.leadId) await assertWorkspaceMember(client, tenantId, input.leadId);
 
       const updated = await this.projectRepo.update(tenantId, projectId, input, client);
       if (!updated) {

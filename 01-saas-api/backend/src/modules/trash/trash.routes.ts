@@ -99,17 +99,42 @@ trashRouter.post(
 
     const restored = await withTenantTransaction(tenantId, async (client) => {
       // 1. Try restoring as a soft-deleted project within 30-day window
-      const projRes = await client.query<{ id: string }>(
-        `UPDATE projects
-         SET deleted_at = NULL, updated_at = CURRENT_TIMESTAMP
+      const projCheck = await client.query<{ id: string; key: string; deleted_at: Date }>(
+        `SELECT id, key, deleted_at FROM projects
          WHERE tenant_id = $1
            AND id = $2
            AND deleted_at IS NOT NULL
            AND deleted_at >= NOW() - INTERVAL '30 days'
-         RETURNING id;`,
+         FOR UPDATE;`,
         [tenantId, itemId],
       );
-      if ((projRes.rowCount ?? 0) > 0) {
+      const projRow = projCheck.rows[0];
+      if (projRow) {
+        // Keys are unique among live projects only, so the key may have been reused.
+        const keyTaken = await client.query(
+          `SELECT 1 FROM projects
+           WHERE tenant_id = $1 AND key = $2 AND deleted_at IS NULL AND id <> $3 LIMIT 1;`,
+          [tenantId, projRow.key, itemId],
+        );
+        if ((keyTaken.rowCount ?? 0) > 0) {
+          throw new ConflictError(
+            `Another project now uses key '${projRow.key}'. Rename it before restoring.`,
+            "PROJECT_KEY_ALREADY_EXISTS",
+          );
+        }
+
+        await client.query(
+          `UPDATE projects SET deleted_at = NULL, updated_at = CURRENT_TIMESTAMP
+           WHERE tenant_id = $1 AND id = $2;`,
+          [tenantId, itemId],
+        );
+        // Bring back the tasks that were trashed *by* the project delete (same
+        // timestamp: one transaction), not tasks that were deleted individually earlier.
+        await client.query(
+          `UPDATE tasks SET deleted_at = NULL, updated_at = CURRENT_TIMESTAMP
+           WHERE tenant_id = $1 AND project_id = $2 AND deleted_at = $3;`,
+          [tenantId, itemId, projRow.deleted_at],
+        );
         return { id: itemId, entityType: "PROJECT" as const };
       }
 
@@ -118,10 +143,17 @@ trashRouter.post(
         id: string;
         project_id: string;
         project_deleted_at: Date | null;
+        parent_deleted_at: Date | null;
+        has_parent: boolean;
+        deleted_at: Date;
       }>(
-        `SELECT t.id, t.project_id, p.deleted_at AS project_deleted_at
+        `SELECT t.id, t.project_id, t.deleted_at,
+                p.deleted_at AS project_deleted_at,
+                parent.deleted_at AS parent_deleted_at,
+                (t.parent_task_id IS NOT NULL) AS has_parent
          FROM tasks t
          INNER JOIN projects p ON p.tenant_id = t.tenant_id AND p.id = t.project_id
+         LEFT JOIN tasks parent ON parent.tenant_id = t.tenant_id AND parent.id = t.parent_task_id
          WHERE t.tenant_id = $1
            AND t.id = $2
            AND t.deleted_at IS NOT NULL
@@ -144,11 +176,27 @@ trashRouter.post(
         );
       }
 
+      if (taskRow.has_parent && taskRow.parent_deleted_at !== null) {
+        throw new ConflictError(
+          "Cannot restore a subtask while its parent task is still deleted. Restore the parent first.",
+          "PARENT_TASK_DELETED",
+        );
+      }
+
+      // Restore the task and the descendants that were trashed together with it
+      // (the recursive delete stamps the whole subtree with one timestamp).
       await client.query(
-        `UPDATE tasks
+        `WITH RECURSIVE subtree AS (
+           SELECT id FROM tasks WHERE tenant_id = $1 AND id = $2
+           UNION
+           SELECT c.id FROM tasks c
+           INNER JOIN subtree s ON c.parent_task_id = s.id AND c.tenant_id = $1
+           WHERE c.deleted_at = $3
+         )
+         UPDATE tasks
          SET deleted_at = NULL, updated_at = CURRENT_TIMESTAMP
-         WHERE tenant_id = $1 AND id = $2;`,
-        [tenantId, itemId],
+         WHERE tenant_id = $1 AND id IN (SELECT id FROM subtree);`,
+        [tenantId, itemId, taskRow.deleted_at],
       );
 
       return { id: itemId, entityType: "TASK" as const };

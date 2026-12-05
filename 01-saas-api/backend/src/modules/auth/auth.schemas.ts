@@ -84,8 +84,16 @@ export interface AuthResponse {
   refreshToken?: string;
 }
 
+/** Step-up re-auth: required when the account has a password (see reauth.ts). */
+const currentPasswordField = z.string().min(1).max(256).optional();
+
+export const reauthOnlySchema = z.object({
+  body: z.object({ currentPassword: currentPasswordField }).default({}),
+});
+
 export const enableTotpSchema = z.object({
   body: z.object({
+    currentPassword: currentPasswordField,
     code: z
       .string()
       .trim()

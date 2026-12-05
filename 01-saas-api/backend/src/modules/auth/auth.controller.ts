@@ -1,9 +1,11 @@
+import crypto from "crypto";
 import { type CookieOptions, type Request, type Response } from "express";
 import { env } from "../../config/env";
 import { BadRequestError, UnauthorizedError } from "../../lib/apiError";
 import { authService, type RequestMetadata } from "./auth.service";
 import { mfaService } from "./mfa.service";
 import { oidcService } from "./oidc.service";
+import { assertRecentlyAuthenticated } from "./reauth";
 
 const REFRESH_COOKIE_NAME = "refreshToken";
 
@@ -14,6 +16,27 @@ const COOKIE_OPTIONS: CookieOptions = {
   maxAge: env.JWT_REFRESH_EXPIRES_IN_DAYS * 24 * 60 * 60 * 1000,
   path: "/api/v1/auth", // Cookie is only sent to auth endpoints
 };
+
+/**
+ * Binds the OIDC `state` to the browser that started the flow (login-CSRF defense):
+ * without it an attacker could hand a victim a callback URL carrying the attacker's
+ * own code+state and sign the victim into the attacker's account.
+ * SameSite=Lax because the callback is a top-level cross-site redirect from the IdP.
+ */
+const OIDC_STATE_COOKIE_NAME = "oidc_state";
+const OIDC_STATE_COOKIE_OPTIONS: CookieOptions = {
+  httpOnly: true,
+  secure: env.NODE_ENV === "production",
+  sameSite: "lax",
+  maxAge: 10 * 60 * 1000,
+  path: "/api/v1/auth/oidc",
+};
+
+function safeEqual(a: string, b: string): boolean {
+  const ab = Buffer.from(a);
+  const bb = Buffer.from(b);
+  return ab.length === bb.length && crypto.timingSafeEqual(ab, bb);
+}
 
 function extractMetadata(req: Request): RequestMetadata {
   return {
@@ -186,12 +209,15 @@ export class AuthController {
   }
 
   async setupTotp(req: Request, res: Response): Promise<void> {
+    const { currentPassword } = (req.body ?? {}) as { currentPassword?: string };
+    await assertRecentlyAuthenticated(req, currentPassword);
     const data = await mfaService.setupTotp(req.user!.id, req.user!.email);
     res.status(200).json({ status: "success", data });
   }
 
   async enableTotp(req: Request, res: Response): Promise<void> {
-    const { code } = req.body as { code: string };
+    const { code, currentPassword } = req.body as { code: string; currentPassword?: string };
+    await assertRecentlyAuthenticated(req, currentPassword);
     await mfaService.enableTotp(req.user!.id, code);
     res.status(200).json({ status: "success", message: "TOTP MFA enabled successfully." });
   }
@@ -203,6 +229,8 @@ export class AuthController {
   }
 
   async generateBackupCodes(req: Request, res: Response): Promise<void> {
+    const { currentPassword } = (req.body ?? {}) as { currentPassword?: string };
+    await assertRecentlyAuthenticated(req, currentPassword);
     const codes = await mfaService.generateBackupCodes(req.user!.id);
     res.status(200).json({ status: "success", data: { backupCodes: codes } });
   }
@@ -229,6 +257,7 @@ export class AuthController {
   async oidcStart(req: Request, res: Response): Promise<void> {
     const provider = req.params.provider as string;
     const { authorizationUrl, state } = await oidcService.beginLogin(provider);
+    res.cookie(OIDC_STATE_COOKIE_NAME, state, OIDC_STATE_COOKIE_OPTIONS);
     res.status(200).json({
       status: "success",
       data: { authorizationUrl, state },
@@ -247,8 +276,26 @@ export class AuthController {
       );
     }
 
+    const cookies = req.cookies as Record<string, string | undefined> | undefined;
+    const boundState = cookies?.[OIDC_STATE_COOKIE_NAME];
+    res.clearCookie(OIDC_STATE_COOKIE_NAME, { path: OIDC_STATE_COOKIE_OPTIONS.path });
+    if (!boundState || !safeEqual(boundState, state)) {
+      throw new UnauthorizedError(
+        "OIDC state does not match this browser session",
+        "OIDC_STATE_MISMATCH",
+      );
+    }
+
     const meta = extractMetadata(req);
     const result = await oidcService.handleCallback(provider, { code, state }, meta);
+
+    if (result.mfaRequired) {
+      res.status(200).json({
+        status: "success",
+        data: { mfaRequired: true, mfaToken: result.mfaToken },
+      });
+      return;
+    }
 
     res.cookie(REFRESH_COOKIE_NAME, result.rawRefreshToken, COOKIE_OPTIONS);
     res.status(200).json({

@@ -7,7 +7,6 @@ import { canonicalizeJson } from "../modules/audit/audit.service";
 const IDEMPOTENCY_HEADER = "idempotency-key";
 const IN_FLIGHT_TTL_SECONDS = 120; // 2 minutes lock
 const CACHE_TTL_SECONDS = 86400; // 24 hours response cache
-const TRANSIENT_STATUS_CODES = new Set([401, 408, 429]);
 
 interface IdempotencyRecord {
   status: "PROCESSING" | "COMPLETED";
@@ -116,7 +115,11 @@ export function idempotency(options: { required?: boolean } = { required: false 
       const originalSend = res.send.bind(res);
 
       res.send = (body: unknown): Response => {
-        const shouldCache = res.statusCode < 500 && !TRANSIENT_STATUS_CODES.has(res.statusCode);
+        // Only successful outcomes are replayed. A 4xx means the mutation was rejected
+        // and its transaction rolled back, so nothing happened that a retry could
+        // duplicate. Caching it would pin a stale error for 24h: a 400 from a typo'd
+        // body, a 403 before the user's role was raised, a 409 that has since cleared.
+        const shouldCache = res.statusCode >= 200 && res.statusCode < 300;
 
         if (shouldCache) {
           let parsedBody = body;
@@ -138,7 +141,7 @@ export function idempotency(options: { required?: boolean } = { required: false 
           // Cache completed response in Redis for 24 hours (fire-and-forget)
           redis.set(redisKey, JSON.stringify(cacheRecord), "EX", CACHE_TTL_SECONDS).catch(() => {});
         } else {
-          // Release lock on 5xx or transient 401/408/429 so the client can safely retry
+          // Release the lock on any non-2xx so the client can safely retry
           redis.del(redisKey).catch(() => {});
         }
 

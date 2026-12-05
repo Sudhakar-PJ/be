@@ -4,6 +4,7 @@ import { authenticate, requireUserSession } from "../../middleware/authenticate"
 import { validate } from "../../middleware/validate";
 import { userController } from "./user.controller";
 import {
+  anonymizeAccountSchema,
   changePasswordSchema,
   revokeOtherSessionsSchema,
   revokeSessionParamsSchema,
@@ -51,6 +52,7 @@ userRouter.delete(
 
 userRouter.post(
   "/me/anonymize",
+  validate(anonymizeAccountSchema),
   asyncHandler((req, res) => userController.anonymizeMe(req, res)),
 );
 

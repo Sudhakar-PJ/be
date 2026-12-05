@@ -56,13 +56,15 @@ export class TaskRelationRepository {
           FROM task_relations
           WHERE tenant_id = $1 AND relation_type = 'BLOCKED_BY'
         ),
+        -- Full reachability over node ids. UNION (not UNION ALL) visits each node
+        -- once, so it terminates without a depth cap; the old cap of 50 let a cycle be
+        -- closed through a blocker chain longer than 50.
         reachable AS (
-          SELECT $2::uuid AS node_id, 0 AS depth
-          UNION ALL
-          SELECT e.blocked_id, r.depth + 1
+          SELECT $2::uuid AS node_id
+          UNION
+          SELECT e.blocked_id
           FROM blocking_edges e
           INNER JOIN reachable r ON e.blocker_id = r.node_id
-          WHERE r.depth < 50
         )
         SELECT EXISTS (
           SELECT 1 FROM reachable WHERE node_id = $3
@@ -120,10 +122,18 @@ export class TaskRelationRepository {
   ): Promise<TaskRelationRecord[]> {
     const run = async (c: PoolClient): Promise<TaskRelationRecord[]> => {
       const sql = `
-        SELECT id, tenant_id, source_task_id, target_task_id, relation_type, created_by, created_at
-        FROM task_relations
-        WHERE tenant_id = $1 AND (source_task_id = $2 OR target_task_id = $2)
-        ORDER BY created_at ASC, id ASC;
+        -- Both endpoints must be live and visible to the caller. tasks is under the
+        -- two-tier RLS policy, so the joins drop links to tasks in PRIVATE projects the
+        -- caller cannot see (which would otherwise leak their ids) and trashed tasks.
+        SELECT r.id, r.tenant_id, r.source_task_id, r.target_task_id, r.relation_type,
+               r.created_by, r.created_at
+        FROM task_relations r
+        INNER JOIN tasks s ON s.tenant_id = r.tenant_id AND s.id = r.source_task_id
+                          AND s.deleted_at IS NULL
+        INNER JOIN tasks t ON t.tenant_id = r.tenant_id AND t.id = r.target_task_id
+                          AND t.deleted_at IS NULL
+        WHERE r.tenant_id = $1 AND (r.source_task_id = $2 OR r.target_task_id = $2)
+        ORDER BY r.created_at ASC, r.id ASC;
       `;
       const result = await c.query<TaskRelationRecord>(sql, [tenantId, taskId]);
       return result.rows;
@@ -141,7 +151,11 @@ export class TaskRelationRepository {
     const run = async (c: PoolClient): Promise<boolean> => {
       const sql = `
         DELETE FROM task_relations
-        WHERE tenant_id = $1 AND id = $2 AND (source_task_id = $3 OR target_task_id = $3);
+        WHERE tenant_id = $1 AND id = $2 AND (source_task_id = $3 OR target_task_id = $3)
+          -- the caller must be able to see the task (RLS) and it must not be trashed
+          AND EXISTS (
+            SELECT 1 FROM tasks WHERE tenant_id = $1 AND id = $3 AND deleted_at IS NULL
+          );
       `;
       const result = await c.query(sql, [tenantId, relationId, taskId]);
       return (result.rowCount ?? 0) > 0;

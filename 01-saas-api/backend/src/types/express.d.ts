@@ -17,6 +17,10 @@ export interface AuthContext {
   scopes: readonly string[];
   patId?: string;
   authMethod?: "password" | "oidc";
+  /** JWT only: the session passed an MFA challenge at login. */
+  mfaVerified?: boolean;
+  /** JWT only: epoch ms of the user's last active authentication. */
+  authTimeMs?: number;
 }
 
 declare global {
