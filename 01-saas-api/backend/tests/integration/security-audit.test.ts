@@ -528,8 +528,8 @@ describe(
         const evalSpy = vi
           .spyOn(redis, "eval")
           .mockRejectedValueOnce(new Error("Command timed out"));
-        const existsSpy = vi
-          .spyOn(redis, "exists")
+        const mgetSpy = vi
+          .spyOn(redis, "mget")
           .mockRejectedValueOnce(new Error("Command timed out"));
 
         try {
@@ -542,7 +542,7 @@ describe(
           expect(res.body.code).toBe("AUTH_REVOCATION_UNAVAILABLE");
         } finally {
           evalSpy.mockRestore();
-          existsSpy.mockRestore();
+          mgetSpy.mockRestore();
         }
       });
 

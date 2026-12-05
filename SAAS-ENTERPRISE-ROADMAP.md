@@ -583,3 +583,15 @@ When Project #1 is complete and ready to host, **do not split the monorepo**:
 1. **Publish from CI:** Add `docker/login-action` + `docker push` to `.github/workflows/01-saas-api-ci.yml` (authenticated with `GITHUB_TOKEN`) to publish `ghcr.io/sudhakar-pj/01-saas-api:latest` (and commit-SHA tags) whenever `main` passes CI.
 2. **Pull & Run Anywhere:** Deploy that pre-built container image on Railway, Render, Fly.io, AWS ECS, Coolify, or a VPS (`docker compose pull && docker compose up -d`).
 3. **Single Image, Three Roles:** Use the exact same image for the one-shot `migrate` job (`npm run migrate:up`), the API `app` (`node dist/index.js`), and the BullMQ `worker` (`node dist/jobs/worker.js`).
+
+---
+
+## Post-Sprints Production Readiness Checklist (Before Live Hosting)
+
+- [ ] **P.1 Real Email Provider & HTML/Text Templates (`src/services/email.service.ts`):**
+  - Write HTML + plain-text email templates for `welcome-email`, `email-verification`, `password-reset`, `task-assigned`, and `workspace-invitation`.
+  - Implement a real `IEmailService` adapter (e.g., Resend, AWS SES, or Nodemailer SMTP) toggled via `EMAIL_PROVIDER=mock|resend|smtp` in `env.ts` (keep `MockEmailService` for automated tests).
+- [ ] **P.2 Workspace Invitation Email Delivery (`src/modules/tenants/tenant.service.ts`):**
+  - Dispatch `workspace-invitation` emails through the transactional outbox on `createInvitation`, and omit raw `inviteToken` from production API responses once live email delivery is enabled.
+- [ ] **P.3 Live Secrets & OIDC Credentials:**
+  - Provision production `ENCRYPTION_MASTER_KEY` (64 hex chars), rotate `app_runtime` DB password (`ALTER ROLE app_runtime WITH PASSWORD '...'`), and configure live `OIDC_GOOGLE_*` / `OIDC_MICROSOFT_*` credentials if SSO is enabled.
