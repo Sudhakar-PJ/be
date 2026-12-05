@@ -206,7 +206,7 @@ export class TaskRepository {
       const sql = `
         SELECT ${TASK_SELECT_COLUMNS}
         FROM tasks
-        WHERE tenant_id = $1 AND id = $2
+        WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL
         LIMIT 1;
       `;
       const result = await c.query<TaskRecord>(sql, [tenantId, id]);
@@ -231,12 +231,12 @@ export class TaskRepository {
         WITH RECURSIVE ancestors AS (
           SELECT id, parent_task_id, 1 AS depth
           FROM tasks
-          WHERE tenant_id = $1 AND id = $2
+          WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL
           UNION ALL
           SELECT t.id, t.parent_task_id, a.depth + 1
           FROM tasks t
           INNER JOIN ancestors a ON t.id = a.parent_task_id AND t.tenant_id = $1
-          WHERE a.depth < 50
+          WHERE a.depth < 50 AND t.deleted_at IS NULL
         )
         SELECT EXISTS (
           SELECT 1 FROM ancestors WHERE id = $3
@@ -266,12 +266,12 @@ export class TaskRepository {
         WITH RECURSIVE descendants AS (
           SELECT id, status, 1 AS depth
           FROM tasks
-          WHERE tenant_id = $1 AND parent_task_id = $2
+          WHERE tenant_id = $1 AND parent_task_id = $2 AND deleted_at IS NULL
           UNION ALL
           SELECT t.id, t.status, d.depth + 1
           FROM tasks t
           INNER JOIN descendants d ON t.parent_task_id = d.id AND t.tenant_id = $1
-          WHERE d.depth < 50
+          WHERE d.depth < 50 AND t.deleted_at IS NULL
         )
         SELECT EXISTS (
           SELECT 1 FROM descendants WHERE status NOT IN ('DONE', 'CANCELED')
@@ -299,7 +299,7 @@ export class TaskRepository {
       const childrenSql = `
         SELECT ${TASK_SELECT_COLUMNS}
         FROM tasks
-        WHERE tenant_id = $1 AND parent_task_id = $2
+        WHERE tenant_id = $1 AND parent_task_id = $2 AND deleted_at IS NULL
         ORDER BY created_at ASC, id ASC;
       `;
 
@@ -307,12 +307,12 @@ export class TaskRepository {
         WITH RECURSIVE descendants AS (
           SELECT id, status, 1 AS depth
           FROM tasks
-          WHERE tenant_id = $1 AND parent_task_id = $2
+          WHERE tenant_id = $1 AND parent_task_id = $2 AND deleted_at IS NULL
           UNION ALL
           SELECT t.id, t.status, d.depth + 1
           FROM tasks t
           INNER JOIN descendants d ON t.parent_task_id = d.id AND t.tenant_id = $1
-          WHERE d.depth < 50
+          WHERE d.depth < 50 AND t.deleted_at IS NULL
         )
         SELECT
           COUNT(*)::int AS total,
@@ -357,7 +357,7 @@ export class TaskRepository {
     }
 
     const run = async (c: PoolClient): Promise<PaginatedTasksResponse> => {
-      const conditions: string[] = ["tenant_id = $1"];
+      const conditions: string[] = ["tenant_id = $1", "deleted_at IS NULL"];
       const values: unknown[] = [tenantId];
       let paramIndex = 2;
 
@@ -556,7 +556,7 @@ export class TaskRepository {
             issue_type, parent_task_id, assignee_id,
             start_date, due_date, estimated_hours, logged_hours
           FROM tasks
-          WHERE tenant_id = $1 AND id = $2 AND version = $3
+          WHERE tenant_id = $1 AND id = $2 AND version = $3 AND deleted_at IS NULL
           FOR UPDATE
         )
         UPDATE tasks AS t
@@ -646,9 +646,20 @@ export class TaskRepository {
   async delete(tenantId: string, id: string, client?: PoolClient): Promise<boolean> {
     const run = async (c: PoolClient): Promise<boolean> => {
       const sql = `
-        DELETE FROM tasks
-        WHERE tenant_id = $1 AND id = $2;
-      `;
+      WITH RECURSIVE descendants AS (
+        SELECT id
+        FROM tasks
+        WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL
+        UNION ALL
+        SELECT t.id
+        FROM tasks t
+        INNER JOIN descendants d ON t.parent_task_id = d.id AND t.tenant_id = $1
+        WHERE t.deleted_at IS NULL
+      )
+      UPDATE tasks
+      SET deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+      WHERE tenant_id = $1 AND id IN (SELECT id FROM descendants);
+    `;
       const result = await c.query(sql, [tenantId, id]);
       return (result.rowCount ?? 0) > 0;
     };

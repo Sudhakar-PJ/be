@@ -122,7 +122,7 @@ export class ProjectRepository {
     const { cursorPayload, limit, fetchLimit } = resolveKeysetParams(options);
 
     const run = async (c: PoolClient): Promise<PaginatedResult<ProjectResponse>> => {
-      const conditions: string[] = ["tenant_id = $1"];
+      const conditions = ["tenant_id = $1", "deleted_at IS NULL"];
       const values: unknown[] = [tenantId];
       let paramIndex = 2;
 
@@ -160,7 +160,7 @@ export class ProjectRepository {
       const sql = `
         SELECT ${PROJECT_COLUMNS}
         FROM projects
-        WHERE tenant_id = $1 AND id = $2
+        WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL
         LIMIT 1;
       `;
       const result = await c.query<ProjectRecord>(sql, [tenantId, id]);
@@ -182,7 +182,7 @@ export class ProjectRepository {
       const sql = `
         SELECT ${PROJECT_COLUMNS}
         FROM projects
-        WHERE tenant_id = $1 AND key = $2
+        WHERE tenant_id = $1 AND key = $2 AND deleted_at IS NULL
         LIMIT 1;
       `;
       const result = await c.query<ProjectRecord>(sql, [tenantId, key]);
@@ -235,7 +235,7 @@ export class ProjectRepository {
       const sql = `
         UPDATE projects
         SET ${updates.join(", ")}
-        WHERE tenant_id = $1 AND id = $2
+        WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL
         RETURNING ${PROJECT_COLUMNS};
       `;
 
@@ -251,12 +251,22 @@ export class ProjectRepository {
    */
   async delete(tenantId: string, id: string, client?: PoolClient): Promise<boolean> {
     const run = async (c: PoolClient): Promise<boolean> => {
-      const sql = `
-        DELETE FROM projects
-        WHERE tenant_id = $1 AND id = $2;
-      `;
-      const result = await c.query(sql, [tenantId, id]);
-      return (result.rowCount ?? 0) > 0;
+      const res = await c.query(
+        `UPDATE projects
+       SET deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+       WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL;`,
+        [tenantId, id],
+      );
+      if ((res.rowCount ?? 0) === 0) {
+        return false;
+      }
+      await c.query(
+        `UPDATE tasks
+       SET deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+       WHERE tenant_id = $1 AND project_id = $2 AND deleted_at IS NULL;`,
+        [tenantId, id],
+      );
+      return true;
     };
 
     return client ? run(client) : withTenantTransaction(tenantId, run);

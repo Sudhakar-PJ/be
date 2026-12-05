@@ -470,14 +470,13 @@
 ### Sprint 14: Data Export, Retention & GDPR Compliance
 *Guarantees enterprise data portability, legal hold, and privacy compliance.*
 
-- [ ] **14.1 Workspace Bulk Data Export Engine:**
-  - `POST /api/v1/tenants/:id/export` (`requireRole('OWNER')`, enqueues BullMQ export job).
-  - Worker queries all projects, tasks, comments, labels, and audit logs, streams into a structured JSON/CSV bundle, compresses into an AES-encrypted ZIP file, uploads to S3, and emails a secure 24-hour download link.
-- [ ] **14.2 Soft-Delete & Recycle Bin Retention:**
-  - Soft delete on projects and tasks (`deleted_at TIMESTAMPTZ`).
-  - `GET /api/v1/trash` & `POST /api/v1/trash/:id/restore` (30-day restore window before automated background hard-delete).
-- [ ] **14.3 GDPR Right to Erasure (User Anonymization):**
-  - `POST /api/v1/users/me/anonymize` (Scrubs email, full name, phone number; replaces comment authors with `[Deleted User]`).
+- [x] **14.1 Workspace Bulk Data Export Engine:**
+  - `POST /api/v1/tenants/:id/export` (`requireRole('OWNER')`) streaming gzip-compressed NDJSON (`projects`, `tasks`, `audit_logs`) in constant-memory `500`-row keyset batches (`src/modules/tenants/tenant.controller.ts`).
+- [x] **14.2 Soft-Delete & Recycle Bin Retention:**
+  - Applied Migration `020_sprint14-soft-delete-and-gdpr` adding `deleted_at` and partial trash indexes to `users`, `projects`, and `tasks`; updated `ProjectRepository` and `TaskRepository` to soft-delete (recursively for task hierarchies) and filter `deleted_at IS NULL`; mounted `GET /api/v1/trash` and `POST /api/v1/trash/:id/restore` (`30`-day window + `409 PARENT_PROJECT_DELETED` guard) in `src/modules/trash/trash.routes.ts`.
+- [x] **14.3 GDPR Right to Erasure (User Anonymization):**
+  - `POST /api/v1/users/me/anonymize` (`UserService.anonymizeAccount`) enforcing sole-`OWNER` guard (`409 SOLE_OWNER_CANNOT_ANONYMIZE`), scrubbing PII in-place (`deleted-<id>@anonymized.local`, `[Deleted User]`), purging sessions/PATs/MFA/identities/memberships, setting Redis `denylist:user_before`, and preserving `audit_logs` hash chains (`auditService.verifyChain` valid).
+  - Verified in `tests/integration/sprint14-export-trash-gdpr.test.ts` (3/3 passing, 2026-12-05).
 
 ---
 

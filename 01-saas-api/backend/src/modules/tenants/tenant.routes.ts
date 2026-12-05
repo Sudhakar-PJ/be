@@ -159,4 +159,15 @@ invitationRouter.post(
   asyncHandler((req, res) => tenantController.acceptInvitation(req, res)),
 );
 
+tenantRouter.post(
+  "/:id/export",
+  authenticate,
+  requireUserSession,
+  validate(tenantIdParamsSchema),
+  bindTenantParam,
+  requireTenant,
+  requireRole("OWNER"),
+  asyncHandler((req, res) => tenantController.exportWorkspace(req, res)),
+);
+
 export { tenantRouter, invitationRouter };

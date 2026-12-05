@@ -24,6 +24,7 @@ import { metricsMiddleware } from "./middleware/metrics.middleware";
 import { apiRateLimiter } from "./middleware/rate-limiter";
 import { invitationRouter, tenantRouter } from "./modules/tenants/tenant.routes";
 import { customFieldRouter } from "./modules/custom-fields/custom-field.routes";
+import { trashRouter } from "./modules/trash/trash.routes";
 
 const app = express();
 
@@ -66,6 +67,7 @@ app.use("/api/v1/tasks", taskRouter);
 app.use("/api/v1/custom-fields", customFieldRouter);
 app.use("/api/v1/pats", patRouter);
 app.use("/api/v1/webhooks", webhookRouter);
+app.use("/api/v1/trash", trashRouter);
 
 // Public JWKS discovery endpoint for RS256 key rotation
 app.get("/.well-known/jwks.json", (_req: Request, res: Response) => {

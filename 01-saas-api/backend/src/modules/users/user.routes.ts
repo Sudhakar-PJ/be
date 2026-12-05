@@ -49,4 +49,9 @@ userRouter.delete(
   asyncHandler((req, res) => userController.revokeSession(req, res)),
 );
 
+userRouter.post(
+  "/me/anonymize",
+  asyncHandler((req, res) => userController.anonymizeMe(req, res)),
+);
+
 export { userRouter };

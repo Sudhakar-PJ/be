@@ -1,7 +1,7 @@
 import { withTransaction } from "../../config/database";
 import { logger } from "../../config/logger";
 import { redis } from "../../config/redis";
-import { NotFoundError, UnauthorizedError } from "../../lib/apiError";
+import { ConflictError, NotFoundError, UnauthorizedError } from "../../lib/apiError";
 import { hashPassword, hashToken, verifyPassword } from "../../lib/crypto";
 import { sessionRepository, type SessionRecord } from "../auth/session.repository";
 import { userRepository, type UserRecord } from "./user.repository";
@@ -96,6 +96,74 @@ export class UserService {
   async revokeOtherSessions(userId: string, currentRefreshToken?: string): Promise<number> {
     const currentHash = currentRefreshToken ? hashToken(currentRefreshToken) : undefined;
     return sessionRepository.revokeOtherForUser(userId, currentHash);
+  }
+
+  /**
+   * GDPR Right to Erasure: scrubs all PII on the user row in-place so immutable
+   * hash-chained audit_logs remain intact, purges credentials/tokens/memberships,
+   * and immediately revokes active JWTs via Redis denylist.
+   */
+  async anonymizeAccount(userId: string): Promise<void> {
+    await withTransaction(async (client) => {
+      // 1. Enforce last-OWNER invariant across all active workspaces
+      const soleOwnerRes = await client.query<{ tenant_id: string }>(
+        `SELECT tm.tenant_id
+         FROM tenant_members tm
+         INNER JOIN tenants t ON t.id = tm.tenant_id
+         WHERE tm.user_id = $1
+           AND tm.role = 'OWNER'
+           AND t.deleted_at IS NULL
+           AND NOT EXISTS (
+             SELECT 1 FROM tenant_members other
+             WHERE other.tenant_id = tm.tenant_id
+               AND other.role = 'OWNER'
+               AND other.user_id <> $1
+           )
+         LIMIT 1;`,
+        [userId],
+      );
+
+      if (soleOwnerRes.rows.length > 0) {
+        throw new ConflictError(
+          "You are the sole OWNER of an active workspace. Transfer ownership before anonymizing your account.",
+          "SOLE_OWNER_CANNOT_ANONYMIZE",
+        );
+      }
+
+      // 2. Scrub PII on users row in-place (preserving FK references in audit_logs/task_activities)
+      const anonymizedEmail = `deleted-${userId}@anonymized.local`;
+      const updateRes = await client.query(
+        `UPDATE users
+         SET email = $2,
+             full_name = '[Deleted User]',
+             password_hash = NULL,
+             avatar_url = NULL,
+             is_verified = FALSE,
+             deleted_at = CURRENT_TIMESTAMP,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = $1 AND deleted_at IS NULL;`,
+        [userId, anonymizedEmail],
+      );
+
+      if ((updateRes.rowCount ?? 0) === 0) {
+        throw new NotFoundError("User not found or already anonymized", "USER_NOT_FOUND");
+      }
+
+      // 3. Purge ephemeral credentials, MFA secrets, PATs, and workspace memberships
+      await Promise.all([
+        client.query(`DELETE FROM sessions WHERE user_id = $1;`, [userId]),
+        client.query(`DELETE FROM auth_tokens WHERE user_id = $1;`, [userId]),
+        client.query(`DELETE FROM user_identities WHERE user_id = $1;`, [userId]),
+        client.query(`DELETE FROM user_mfa_settings WHERE user_id = $1;`, [userId]),
+        client.query(`DELETE FROM user_backup_codes WHERE user_id = $1;`, [userId]),
+        client.query(`DELETE FROM personal_access_tokens WHERE user_id = $1;`, [userId]),
+        client.query(`DELETE FROM project_members WHERE user_id = $1;`, [userId]),
+        client.query(`DELETE FROM tenant_members WHERE user_id = $1;`, [userId]),
+      ]);
+    });
+
+    await redis.setex(`denylist:user_before:${userId}`, 15 * 60, String(Date.now()));
+    logger.info({ userId }, "GDPR user anonymization completed");
   }
 }
 

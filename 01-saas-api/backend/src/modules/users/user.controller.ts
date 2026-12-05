@@ -58,6 +58,15 @@ export class UserController {
     await this.service.revokeSession(req.user!.id, sessionId);
     res.status(204).send();
   }
+
+  async anonymizeMe(req: Request, res: Response): Promise<void> {
+    await userService.anonymizeAccount(req.user!.id);
+    res.clearCookie("refreshToken", { path: "/api/v1/auth" });
+    res.status(200).json({
+      status: "success",
+      message: "Account anonymized successfully",
+    });
+  }
 }
 
 export const userController = new UserController();
