@@ -19,6 +19,7 @@ import { shutdownTelemetry } from "../config/telemetry";
 import { register } from "../metrics/registry";
 import { outboxRelayService } from "../services/outbox-relay.service";
 import { bullmqJobDurationSeconds } from "../metrics/queue.metrics";
+import { AuthTokenEmailPayload, AuthTokenEmailPayloadSchema } from "./contracts";
 
 /**
  * Worker Processor: Routes incoming notification jobs to the appropriate domain service.
@@ -54,6 +55,18 @@ export async function processNotificationJob(job: Job): Promise<void> {
         case JobName.WELCOME_EMAIL: {
           const payload: WelcomeEmailPayload = WelcomeEmailPayloadSchema.parse(job.data);
           await emailService.sendWelcomeEmail(payload);
+          break;
+        }
+
+        case JobName.EMAIL_VERIFICATION: {
+          const payload: AuthTokenEmailPayload = AuthTokenEmailPayloadSchema.parse(job.data);
+          await emailService.sendVerificationEmail(payload);
+          break;
+        }
+
+        case JobName.PASSWORD_RESET: {
+          const payload: AuthTokenEmailPayload = AuthTokenEmailPayloadSchema.parse(job.data);
+          await emailService.sendPasswordResetEmail(payload);
           break;
         }
 

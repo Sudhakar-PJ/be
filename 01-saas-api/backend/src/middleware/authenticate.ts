@@ -143,6 +143,7 @@ async function authenticatePat(token: string, req: Request): Promise<void> {
   if (store) {
     store.userId = pat.user_id;
     store.tenantId = pat.tenant_id;
+    store.tenantRole = pat.tenant_role;
   }
 }
 
@@ -153,13 +154,17 @@ async function authenticateJwt(token: string, req: Request): Promise<void> {
   const decoded = verifyAccessToken(token);
 
   if (decoded.jti) {
-    let isRevoked: number;
+    const denylistKeys = decoded.jti
+      ? [`denylist:jwt:${decoded.jti}`, `denylist:user_before:${decoded.sub}`]
+      : [`denylist:user_before:${decoded.sub}`];
+
+    let results: (string | null)[];
     try {
-      isRevoked = await redis.exists(`denylist:jwt:${decoded.jti}`);
+      results = await redis.mget(...denylistKeys);
     } catch (err) {
       logger.error(
         { err: err instanceof Error ? err.message : String(err), jti: decoded.jti },
-        "Redis unavailable during JWT revocation denylist check — failing closed",
+        "Redis unavailable during JWT revocation check — failing closed",
       );
       throw new ServiceUnavailableError(
         "Authentication revocation service is temporarily unavailable",
@@ -167,7 +172,15 @@ async function authenticateJwt(token: string, req: Request): Promise<void> {
       );
     }
 
-    if (isRevoked === 1) {
+    const jtiRevoked = decoded.jti ? results[0] !== null : false;
+    const userBeforeRaw = decoded.jti ? results[1] : results[0];
+    const tokenIssuedMs = decoded.issuedAtMs ?? decoded.iat * 1000;
+    const userRevoked =
+      userBeforeRaw !== null &&
+      userBeforeRaw !== undefined &&
+      tokenIssuedMs <= Number(userBeforeRaw);
+
+    if (jtiRevoked || userRevoked) {
       authTokenDenylistHitsTotal.inc();
       throw new UnauthorizedError("Access token has been revoked", "TOKEN_REVOKED");
     }
@@ -180,6 +193,7 @@ async function authenticateJwt(token: string, req: Request): Promise<void> {
   req.auth = {
     type: "JWT",
     scopes: ["*"],
+    authMethod: decoded.authMethod ?? "password",
   };
   const store = getRequestContext();
   if (store) {

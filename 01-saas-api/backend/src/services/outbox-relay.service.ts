@@ -1,6 +1,11 @@
 import { logger } from "../config/logger";
 import { type TaskAssignedPayload, type WelcomeEmailPayload } from "../jobs/contracts";
-import { enqueueTaskAssignedNotification, enqueueWelcomeEmail } from "../jobs/queues";
+import {
+  enqueuePasswordResetEmail,
+  enqueueTaskAssignedNotification,
+  enqueueVerificationEmail,
+  enqueueWelcomeEmail,
+} from "../jobs/queues";
 import {
   outboxRepository,
   type OutboxEventRecord,
@@ -12,6 +17,7 @@ import {
   type WebhookDispatcherService,
 } from "./webhook-dispatcher.service";
 import { outboxEventsFailedTotal } from "../metrics/queue.metrics";
+import { AuthTokenEmailPayload } from "../jobs/contracts";
 
 const RELAY_ENQUEUE_TIMEOUT_MS = 2000;
 
@@ -141,6 +147,18 @@ export class OutboxRelayService {
           outboxEventId: event.id,
           throwOnFailure: true,
         });
+        break;
+      }
+
+      case "job.email_verification": {
+        const payload = event.payload as unknown as AuthTokenEmailPayload;
+        await enqueueVerificationEmail(payload, { jobId: event.id });
+        break;
+      }
+
+      case "job.password_reset": {
+        const payload = event.payload as unknown as AuthTokenEmailPayload;
+        await enqueuePasswordResetEmail(payload, { jobId: event.id });
         break;
       }
 

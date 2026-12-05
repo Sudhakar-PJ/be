@@ -14,6 +14,8 @@ export interface SessionRecord {
   ip_address: string | null;
   created_at: Date;
   updated_at: Date;
+  device_name: string | null;
+  last_active_at: Date;
 }
 
 export interface CreateSessionInput {
@@ -127,6 +129,75 @@ export class SessionRepository {
     const db = client ?? pool;
     const result = await db.query(query, [tokenHash]);
     return (result.rowCount ?? 0) > 0;
+  }
+
+  /**
+   * Revokes ALL active sessions for a user (used on password reset / password change).
+   */
+  async revokeAllForUser(userId: string, client?: PoolClient): Promise<number> {
+    const db = client ?? pool;
+    const result = await db.query(
+      `UPDATE sessions
+       SET is_revoked = TRUE, updated_at = CURRENT_TIMESTAMP
+       WHERE user_id = $1 AND is_revoked = FALSE;`,
+      [userId],
+    );
+    return result.rowCount ?? 0;
+  }
+
+  async listActiveForUser(userId: string, client?: PoolClient): Promise<SessionRecord[]> {
+    const db = client ?? pool;
+    const result = await db.query<SessionRecord>(
+      `SELECT id, user_id, token_hash, family_id, is_revoked, expires_at,
+              user_agent, ip_address, device_name, last_active_at, created_at, updated_at
+       FROM sessions
+       WHERE user_id = $1
+         AND is_revoked = FALSE
+         AND expires_at > CURRENT_TIMESTAMP
+       ORDER BY last_active_at DESC;`,
+      [userId],
+    );
+    return result.rows;
+  }
+
+  async revokeByIdForUser(
+    sessionId: string,
+    userId: string,
+    client?: PoolClient,
+  ): Promise<boolean> {
+    const db = client ?? pool;
+    const result = await db.query(
+      `UPDATE sessions
+       SET is_revoked = TRUE, updated_at = CURRENT_TIMESTAMP
+       WHERE id = $1 AND user_id = $2 AND is_revoked = FALSE;`,
+      [sessionId, userId],
+    );
+    return (result.rowCount ?? 0) > 0;
+  }
+
+  async revokeOtherForUser(
+    userId: string,
+    currentTokenHash?: string,
+    client?: PoolClient,
+  ): Promise<number> {
+    const db = client ?? pool;
+    if (currentTokenHash) {
+      const result = await db.query(
+        `UPDATE sessions
+         SET is_revoked = TRUE, updated_at = CURRENT_TIMESTAMP
+         WHERE user_id = $1 AND is_revoked = FALSE AND token_hash <> $2;`,
+        [userId, currentTokenHash],
+      );
+      return result.rowCount ?? 0;
+    }
+
+    const result = await db.query(
+      `UPDATE sessions
+       SET is_revoked = TRUE, updated_at = CURRENT_TIMESTAMP
+       WHERE user_id = $1 AND is_revoked = FALSE;`,
+      [userId],
+    );
+    return result.rowCount ?? 0;
   }
 }
 

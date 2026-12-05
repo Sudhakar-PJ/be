@@ -1,6 +1,6 @@
 import { type PoolClient } from "pg";
 import { withTenantTransaction } from "../../config/database";
-import { type ProjectResponse } from "./project.schema";
+import { type ProjectResponse, type ProjectStatus, type ProjectVisibility } from "./project.schema";
 import {
   buildKeysetPage,
   resolveKeysetParams,
@@ -14,6 +14,9 @@ export interface ProjectRecord {
   name: string;
   key: string;
   description: string | null;
+  lead_id: string | null;
+  status: ProjectStatus;
+  visibility: ProjectVisibility;
   created_by: string;
   created_at: Date;
   updated_at: Date;
@@ -24,13 +27,20 @@ export interface CreateProjectRepoInput {
   name: string;
   key: string;
   description?: string | undefined;
+  visibility?: ProjectVisibility | undefined;
+  leadId?: string | undefined;
   createdBy: string;
 }
 
 export interface UpdateProjectRepoInput {
   name?: string | undefined;
   description?: string | undefined;
+  leadId?: string | null | undefined;
+  visibility?: ProjectVisibility | undefined;
 }
+
+const PROJECT_COLUMNS =
+  "id, tenant_id, name, key, description, lead_id, status, visibility, created_by, created_at, updated_at";
 
 /**
  * Transforms a raw snake_case database row into a camelCase API response contract.
@@ -42,6 +52,9 @@ export function toProjectResponse(row: ProjectRecord): ProjectResponse {
     name: row.name,
     key: row.key,
     description: row.description,
+    leadId: row.lead_id,
+    status: row.status,
+    visibility: row.visibility,
     createdBy: row.created_by,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
@@ -60,9 +73,9 @@ export class ProjectRepository {
   ): Promise<ProjectRecord> {
     const run = async (c: PoolClient): Promise<ProjectRecord> => {
       const sql = `
-        INSERT INTO projects (id, tenant_id, name, key, description, created_by)
-        VALUES ($1, $2, $3, $4, $5, $6)
-        RETURNING id, tenant_id, name, key, description, created_by, created_at, updated_at;
+        INSERT INTO projects (id, tenant_id, name, key, description, visibility, lead_id, created_by)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        RETURNING ${PROJECT_COLUMNS};
       `;
       const result = await c.query<ProjectRecord>(sql, [
         input.id,
@@ -70,6 +83,8 @@ export class ProjectRepository {
         input.name,
         input.key,
         input.description ?? null,
+        input.visibility ?? "WORKSPACE",
+        input.leadId ?? input.createdBy,
         input.createdBy,
       ]);
 
@@ -77,6 +92,15 @@ export class ProjectRepository {
       if (!row) {
         throw new Error("Failed to insert project record");
       }
+
+      // Auto-assign creator as project LEAD so PRIVATE projects are immediately accessible to them
+      await c.query(
+        `INSERT INTO project_members (project_id, user_id, tenant_id, role)
+         VALUES ($1, $2, $3, 'LEAD')
+         ON CONFLICT (project_id, user_id) DO NOTHING;`,
+        [row.id, input.createdBy, tenantId],
+      );
+
       return row;
     };
 
@@ -84,8 +108,7 @@ export class ProjectRepository {
   }
 
   /**
-   * Lists all projects belonging to the active tenant, ordered newest first.
-   * Leverages composite index: idx_projects_tenant_created (tenant_id, created_at DESC).
+   * Lists all projects belonging to the active tenant (and visible to the caller under RLS).
    */
   async findAllByTenant(
     tenantId: string,
@@ -114,7 +137,7 @@ export class ProjectRepository {
 
       const sql = `
         SELECT
-          id, tenant_id, name, key, description, created_by, created_at, updated_at,
+          ${PROJECT_COLUMNS},
           to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_ts
         FROM projects
         WHERE ${conditions.join(" AND ")}
@@ -135,7 +158,7 @@ export class ProjectRepository {
   async findById(tenantId: string, id: string, client?: PoolClient): Promise<ProjectRecord | null> {
     const run = async (c: PoolClient): Promise<ProjectRecord | null> => {
       const sql = `
-        SELECT id, tenant_id, name, key, description, created_by, created_at, updated_at
+        SELECT ${PROJECT_COLUMNS}
         FROM projects
         WHERE tenant_id = $1 AND id = $2
         LIMIT 1;
@@ -157,7 +180,7 @@ export class ProjectRepository {
   ): Promise<ProjectRecord | null> {
     const run = async (c: PoolClient): Promise<ProjectRecord | null> => {
       const sql = `
-        SELECT id, tenant_id, name, key, description, created_by, created_at, updated_at
+        SELECT ${PROJECT_COLUMNS}
         FROM projects
         WHERE tenant_id = $1 AND key = $2
         LIMIT 1;
@@ -193,6 +216,16 @@ export class ProjectRepository {
         values.push(input.description);
       }
 
+      if (input.leadId !== undefined) {
+        updates.push(`lead_id = $${paramIndex++}`);
+        values.push(input.leadId);
+      }
+
+      if (input.visibility !== undefined) {
+        updates.push(`visibility = $${paramIndex++}`);
+        values.push(input.visibility);
+      }
+
       if (updates.length === 0) {
         return this.findById(tenantId, id, c);
       }
@@ -203,7 +236,7 @@ export class ProjectRepository {
         UPDATE projects
         SET ${updates.join(", ")}
         WHERE tenant_id = $1 AND id = $2
-        RETURNING id, tenant_id, name, key, description, created_by, created_at, updated_at;
+        RETURNING ${PROJECT_COLUMNS};
       `;
 
       const result = await c.query<ProjectRecord>(sql, values);
@@ -227,6 +260,75 @@ export class ProjectRepository {
     };
 
     return client ? run(client) : withTenantTransaction(tenantId, run);
+  }
+
+  async addMember(
+    tenantId: string,
+    projectId: string,
+    userId: string,
+    role: "LEAD" | "CONTRIBUTOR" | "VIEWER",
+  ): Promise<void> {
+    await withTenantTransaction(tenantId, async (client) => {
+      await client.query(
+        `INSERT INTO project_members (project_id, user_id, tenant_id, role)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (project_id, user_id) DO UPDATE SET role = EXCLUDED.role;`,
+        [projectId, userId, tenantId, role],
+      );
+    });
+  }
+
+  async removeMember(tenantId: string, projectId: string, userId: string): Promise<boolean> {
+    return withTenantTransaction(tenantId, async (client) => {
+      const res = await client.query(
+        `DELETE FROM project_members
+         WHERE tenant_id = $1 AND project_id = $2 AND user_id = $3;`,
+        [tenantId, projectId, userId],
+      );
+      return (res.rowCount ?? 0) > 0;
+    });
+  }
+
+  async listMembers(
+    tenantId: string,
+    projectId: string,
+  ): Promise<
+    Array<{ user_id: string; email: string; full_name: string; role: string; created_at: Date }>
+  > {
+    return withTenantTransaction(tenantId, async (client) => {
+      const res = await client.query<{
+        user_id: string;
+        email: string;
+        full_name: string;
+        role: string;
+        created_at: Date;
+      }>(
+        `SELECT pm.user_id, u.email, u.full_name, pm.role, pm.created_at
+         FROM project_members pm
+         JOIN users u ON u.id = pm.user_id
+         WHERE pm.tenant_id = $1 AND pm.project_id = $2
+         ORDER BY pm.created_at ASC;`,
+        [tenantId, projectId],
+      );
+      return res.rows;
+    });
+  }
+
+  async setStatus(
+    tenantId: string,
+    projectId: string,
+    status: ProjectStatus,
+  ): Promise<ProjectRecord | null> {
+    return withTenantTransaction(tenantId, async (client) => {
+      const res = await client.query<ProjectRecord>(
+        `UPDATE projects
+         SET status = $3, updated_at = CURRENT_TIMESTAMP
+         WHERE tenant_id = $1 AND id = $2
+         RETURNING ${PROJECT_COLUMNS};`,
+        [tenantId, projectId, status],
+      );
+      return res.rows[0] ?? null;
+    });
   }
 }
 

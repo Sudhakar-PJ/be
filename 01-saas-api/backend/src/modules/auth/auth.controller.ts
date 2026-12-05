@@ -1,7 +1,9 @@
 import { type CookieOptions, type Request, type Response } from "express";
 import { env } from "../../config/env";
-import { UnauthorizedError } from "../../lib/apiError";
+import { BadRequestError, UnauthorizedError } from "../../lib/apiError";
 import { authService, type RequestMetadata } from "./auth.service";
+import { mfaService } from "./mfa.service";
+import { oidcService } from "./oidc.service";
 
 const REFRESH_COOKIE_NAME = "refreshToken";
 
@@ -58,6 +60,17 @@ export class AuthController {
   async login(req: Request, res: Response): Promise<void> {
     const meta = extractMetadata(req);
     const result = await authService.login(req.body, meta);
+
+    if (result.mfaRequired) {
+      res.status(200).json({
+        status: "success",
+        data: {
+          mfaRequired: true,
+          mfaToken: result.mfaToken,
+        },
+      });
+      return;
+    }
 
     res.cookie(REFRESH_COOKIE_NAME, result.rawRefreshToken, COOKIE_OPTIONS);
 
@@ -118,6 +131,132 @@ export class AuthController {
     res.status(200).json({
       status: "success",
       message: "Logged out successfully",
+    });
+  }
+
+  /**
+   * POST /api/v1/auth/resend-verification
+   */
+  async resendVerification(req: Request, res: Response): Promise<void> {
+    const { email } = req.body as { email: string };
+    await authService.resendVerification(email);
+    res.status(200).json({
+      status: "success",
+      message: "If an unverified account exists for that email, a verification link has been sent.",
+    });
+  }
+
+  /**
+   * POST /api/v1/auth/verify-email
+   */
+  async verifyEmail(req: Request, res: Response): Promise<void> {
+    const { token } = req.body as { token: string };
+    await authService.verifyEmail(token);
+    res.status(200).json({
+      status: "success",
+      message: "Email verified successfully.",
+    });
+  }
+
+  /**
+   * POST /api/v1/auth/forgot-password
+   */
+  async forgotPassword(req: Request, res: Response): Promise<void> {
+    const { email } = req.body as { email: string };
+    await authService.forgotPassword(email);
+    res.status(200).json({
+      status: "success",
+      message: "If an account exists for that email, a password reset link has been sent.",
+    });
+  }
+
+  /**
+   * POST /api/v1/auth/reset-password
+   */
+  async resetPassword(req: Request, res: Response): Promise<void> {
+    const { token, newPassword } = req.body as { token: string; newPassword: string };
+    await authService.resetPassword(token, newPassword);
+    const { maxAge: _, ...clearCookieOptions } = COOKIE_OPTIONS;
+    res.clearCookie(REFRESH_COOKIE_NAME, clearCookieOptions);
+    res.clearCookie(REFRESH_COOKIE_NAME, { path: "/api/v1/auth" });
+    res.status(200).json({
+      status: "success",
+      message: "Password reset successfully. Please log in with your new password.",
+    });
+  }
+
+  async setupTotp(req: Request, res: Response): Promise<void> {
+    const data = await mfaService.setupTotp(req.user!.id, req.user!.email);
+    res.status(200).json({ status: "success", data });
+  }
+
+  async enableTotp(req: Request, res: Response): Promise<void> {
+    const { code } = req.body as { code: string };
+    await mfaService.enableTotp(req.user!.id, code);
+    res.status(200).json({ status: "success", message: "TOTP MFA enabled successfully." });
+  }
+
+  async disableTotp(req: Request, res: Response): Promise<void> {
+    const { password, code } = req.body as { password: string; code: string };
+    await mfaService.disableTotp(req.user!.id, password, code);
+    res.status(200).json({ status: "success", message: "TOTP MFA disabled successfully." });
+  }
+
+  async generateBackupCodes(req: Request, res: Response): Promise<void> {
+    const codes = await mfaService.generateBackupCodes(req.user!.id);
+    res.status(200).json({ status: "success", data: { backupCodes: codes } });
+  }
+
+  async verifyMfa(req: Request, res: Response): Promise<void> {
+    const { mfaToken, totpCode, backupCode } = req.body as {
+      mfaToken: string;
+      totpCode?: string;
+      backupCode?: string;
+    };
+    const meta = extractMetadata(req);
+    const result = await authService.verifyMfaLogin(mfaToken, { totpCode, backupCode }, meta);
+
+    res.cookie(REFRESH_COOKIE_NAME, result.rawRefreshToken, COOKIE_OPTIONS);
+    res.status(200).json({
+      status: "success",
+      data: {
+        user: result.user,
+        accessToken: result.accessToken,
+      },
+    });
+  }
+
+  async oidcStart(req: Request, res: Response): Promise<void> {
+    const provider = req.params.provider as string;
+    const { authorizationUrl, state } = await oidcService.beginLogin(provider);
+    res.status(200).json({
+      status: "success",
+      data: { authorizationUrl, state },
+    });
+  }
+
+  async oidcCallback(req: Request, res: Response): Promise<void> {
+    const provider = req.params.provider as string;
+    const code = req.query.code as string | undefined;
+    const state = req.query.state as string | undefined;
+
+    if (!code || !state) {
+      throw new BadRequestError(
+        "Missing required 'code' or 'state' query parameter",
+        "OIDC_MISSING_PARAMS",
+      );
+    }
+
+    const meta = extractMetadata(req);
+    const result = await oidcService.handleCallback(provider, { code, state }, meta);
+
+    res.cookie(REFRESH_COOKIE_NAME, result.rawRefreshToken, COOKIE_OPTIONS);
+    res.status(200).json({
+      status: "success",
+      data: {
+        user: result.user,
+        accessToken: result.accessToken,
+      },
     });
   }
 }

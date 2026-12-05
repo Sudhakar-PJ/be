@@ -1,0 +1,52 @@
+import { Router } from "express";
+import { asyncHandler } from "../../lib/asyncHandler";
+import { authenticate, requireUserSession } from "../../middleware/authenticate";
+import { validate } from "../../middleware/validate";
+import { userController } from "./user.controller";
+import {
+  changePasswordSchema,
+  revokeOtherSessionsSchema,
+  revokeSessionParamsSchema,
+  updateProfileSchema,
+} from "./user.schema";
+
+const userRouter = Router();
+
+userRouter.use(authenticate, requireUserSession);
+
+userRouter.get(
+  "/me",
+  asyncHandler((req, res) => userController.getMe(req, res)),
+);
+
+userRouter.patch(
+  "/me",
+  validate(updateProfileSchema),
+  asyncHandler((req, res) => userController.updateMe(req, res)),
+);
+
+userRouter.post(
+  "/me/change-password",
+  validate(changePasswordSchema),
+  asyncHandler((req, res) => userController.changePassword(req, res)),
+);
+
+userRouter.get(
+  "/me/sessions",
+  asyncHandler((req, res) => userController.listSessions(req, res)),
+);
+
+// IMPORTANT: Mount /other BEFORE /:id so Express doesn't match "other" as :id
+userRouter.delete(
+  "/me/sessions/other",
+  validate(revokeOtherSessionsSchema),
+  asyncHandler((req, res) => userController.revokeOtherSessions(req, res)),
+);
+
+userRouter.delete(
+  "/me/sessions/:id",
+  validate(revokeSessionParamsSchema),
+  asyncHandler((req, res) => userController.revokeSession(req, res)),
+);
+
+export { userRouter };

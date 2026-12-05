@@ -14,6 +14,7 @@ export interface AuthContext {
   type: "JWT" | "PAT";
   scopes: readonly string[];
   patId?: string;
+  authMethod?: "password" | "oidc";
 }
 
 declare global {

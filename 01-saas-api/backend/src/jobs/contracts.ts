@@ -19,6 +19,8 @@ export type JobMetadata = z.infer<typeof JobMetadataSchema>;
 export const JobName = {
   TASK_ASSIGNED: "task:assigned",
   WELCOME_EMAIL: "email:welcome",
+  EMAIL_VERIFICATION: "email:verification",
+  PASSWORD_RESET: "email:password-reset",
   WEBHOOK_DELIVERY: "webhook:delivery",
 } as const;
 
@@ -48,6 +50,17 @@ export const WelcomeEmailPayloadSchema = JobMetadataSchema.extend({
   name: z.string().min(1),
 });
 export type WelcomeEmailPayload = z.infer<typeof WelcomeEmailPayloadSchema>;
+
+/**
+ * Email Verification & Password Reset Job Payload
+ */
+export const AuthTokenEmailPayloadSchema = JobMetadataSchema.extend({
+  userId: z.string().uuid(),
+  email: z.string().email(),
+  name: z.string().min(1),
+  token: z.string().min(1),
+});
+export type AuthTokenEmailPayload = z.infer<typeof AuthTokenEmailPayloadSchema>;
 
 /**
  * Outbound Webhook Delivery Job Payload.

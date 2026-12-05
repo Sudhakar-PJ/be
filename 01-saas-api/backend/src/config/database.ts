@@ -2,6 +2,7 @@ import { Pool, PoolClient, QueryResult, QueryResultRow } from "pg";
 import { env } from "./env";
 import { logger } from "./logger";
 import { dbErrorsTotal, dbQueryDurationSeconds } from "../metrics/database.metrics";
+import { getRequestContext } from "../lib/context";
 
 const isNeon = env.DATABASE_URL.includes("neon.tech");
 const requireSsl = env.NODE_ENV === "production" || isNeon;
@@ -85,12 +86,15 @@ async function executeInTransaction<T>(
     await client.query("BEGIN");
     // Enforce transaction-local timeouts (works even behind PgBouncer/Neon pooler)
     if (tenantId !== undefined) {
+      const store = getRequestContext();
       await client.query(
         `SELECT
           set_config('statement_timeout', '10000', true),
           set_config('idle_in_transaction_session_timeout', '15000', true),
-          set_config('app.current_tenant', $1, true)`,
-        [tenantId],
+          set_config('app.current_tenant', $1, true),
+          set_config('app.current_user', $2, true),
+          set_config('app.current_tenant_role', $3, true)`,
+        [tenantId, store?.userId ?? "", store?.tenantRole ?? ""],
       );
     } else {
       await client.query(

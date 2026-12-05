@@ -3,8 +3,8 @@
 > **Purpose:** Central living reference and handoff document. Any developer or AI assistant working in this workspace must read this document first before giving any guidance or suggestions.  
 > **Learner:** PJ Sudhakar  
 > **Status:** Project #1 (Multi-Tenant SaaS API) — Milestones 1–6, 5.6 (`0.1`–`0.7`), 5.7 (`0.8`–`0.20`), **5.7b (`0.25`–`0.31`)**, and **5.8 (`0.21`–`0.24`)** complete!  
-> **CURRENT ACTIVE PHASE:** **Lean Enterprise Sprints (3–4 high-signal sprints)** — Ready to begin **Sprint 1: Identity Lifecycle, Password Reset & Session Tracking** in [SAAS-ENTERPRISE-ROADMAP.md](SAAS-ENTERPRISE-ROADMAP.md).  
-> **Last Updated:** 2026-12-04
+> **CURRENT ACTIVE PHASE:** **Enterprise Sprints (Non-Deferred Track)** — **Sprints 1–4 & OIDC/SSO Complete**; ready to begin **Sprint 5: Issue Hierarchy (Epics & Subtasks) *(slim)*** in [SAAS-ENTERPRISE-ROADMAP.md](SAAS-ENTERPRISE-ROADMAP.md).  
+> **Last Updated:** 2026-12-05
 
 > [!IMPORTANT]
 > **DOCUMENT HIERARCHY & INGESTION DIRECTIVE FOR AI ASSISTANTS:**
@@ -104,7 +104,7 @@ c:\Users\DMC\Desktop\be\
 
 ### Current Active Project: **Project #1 (Multi-Tenant SaaS API)**
 
-**Current Milestone:** **Sprint 1 — Identity Lifecycle, Password Reset & Session Tracking** (Milestones 5.7b & 5.8 Complete)
+**Current Milestone:** **Sprint 5 — Issue Hierarchy (Epics & Subtasks) *(slim)*** (Sprints 1–4 & OIDC/SSO Complete)
 
 #### Milestone 1 Checklist: (100% Complete)
 

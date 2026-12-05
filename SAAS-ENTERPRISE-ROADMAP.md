@@ -196,11 +196,11 @@
 
 *Enterprise SaaS customers expect "Sign in with Google/Microsoft" and SSO more than SMS OTP.*
 
-- [ ] **N.1** OIDC Authorization Code flow with PKCE as a **client** (Google / Microsoft): `state` + `nonce` validation, ID token verification via provider JWKS, account linking by verified email.
-- [ ] **N.2** Table `user_identities (user_id, provider, provider_subject, UNIQUE(provider, provider_subject))`.
-- [ ] **N.3** Tenant-level SSO enforcement (`tenants.sso_required`, allowed email domains).
-- [ ] **N.4** Study only (no build): SAML 2.0 vs OIDC, SCIM user provisioning.
-- [ ] **N.5** Adversarial tests: CSRF via missing `state`, ID token replay via `nonce`, account takeover via unverified email linking.
+- [x] **N.1** OIDC Authorization Code flow with PKCE as a **client** (`src/modules/auth/oidc.service.ts`): `state` (Redis atomic `GETDEL`) + `nonce` validation, ID token RS256 verification via provider JWKS (`crypto.createPublicKey({ format: "jwk" })`), and `email_verified === true` account linking.
+- [x] **N.2** Applied Migration `014_oidc-sso-identities` creating `user_identities (user_id, provider, provider_subject, UNIQUE(provider, provider_subject))` and making `users.password_hash` nullable.
+- [x] **N.3** Tenant-level SSO enforcement (`tenants.sso_required`, `tenants.allowed_sso_domains`) enforced in `requireTenant` (`src/middleware/tenant.ts`) using `authMethod: "oidc"` JWT claim.
+- [x] **N.4** Study only (no build): SAML 2.0 vs OIDC, SCIM user provisioning.
+- [x] **N.5** Adversarial tests: Verified PKCE OIDC flow, `state` replay CSRF blocking, `nonce` mismatch rejection, unverified email account takeover blocking, and `sso_required` enforcement in `tests/integration/sprint2b-oidc.test.ts` (2026-12-05).
 
 ---
 
@@ -209,71 +209,45 @@
 ### Sprint 1: Identity Lifecycle, Password Reset & Session Tracking
 *Ensures secure user onboarding, self-service recovery, and visibility over active devices.*
 
-- [ ] **1.1 Database Migration (Identity & Sessions):**
-  - Add to `users`: `verification_token_hash VARCHAR(64)`, `verification_token_expires_at TIMESTAMPTZ`, `timezone VARCHAR(50) DEFAULT 'UTC'`, `locale VARCHAR(10) DEFAULT 'en'`, `avatar_url VARCHAR(500)`.
-  - Add to `sessions`: `user_agent TEXT`, `ip_address VARCHAR(45)`, `device_name VARCHAR(100)`, `last_active_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP`.
-  - Table: `password_resets (id UUID PK, user_id UUID REFERENCES users, token_hash VARCHAR(64) UNIQUE, expires_at TIMESTAMPTZ, used_at TIMESTAMPTZ, created_at TIMESTAMPTZ)`.
-- [ ] **1.2 Email Verification Loop:**
-  - `POST /api/v1/auth/resend-verification` (Rate-limited, generates CSPRNG token, enqueues BullMQ email).
-  - `POST /api/v1/auth/verify-email` (Validates token hash, marks `is_verified = true`, invalidates token).
-- [ ] **1.3 Self-Service Password Reset ("Forgot Password"):**
-  - `POST /api/v1/auth/forgot-password` (Public, timing-safe lookup, generates 1-hour expiration token, enqueues BullMQ email).
-  - `POST /api/v1/auth/reset-password` (Validates token, Argon2id re-hashes new password, marks token used, atomically revokes all existing refresh tokens in `sessions` and denylists active JWTs).
-- [ ] **1.4 User Profile & Settings:**
+- [x] **1.1 Database Migration (Identity & Sessions):**
+  - Extended `users` (`timezone`, `locale`, `avatar_url`) and `sessions` (`device_name`, `last_active_at`, `idx_sessions_user_active`) via Migration `012_sprint1-identity-lifecycle`, reusing `auth_tokens` from Migration `001` (2026-12-05).
+- [x] **1.2 Email Verification Loop:**
+  - `POST /api/v1/auth/resend-verification` (Rate-limited, enumeration-safe, generates CSPRNG token, enqueues BullMQ email via transactional outbox).
+  - `POST /api/v1/auth/verify-email` (Atomically consumes single-use token hash, marks `is_verified = true`).
+- [x] **1.3 Self-Service Password Reset ("Forgot Password"):**
+  - `POST /api/v1/auth/forgot-password` (Public, enumeration-safe, 1-hour expiration token, enqueues BullMQ email via outbox).
+  - `POST /api/v1/auth/reset-password` (Atomically consumes token, Argon2id re-hashes new password, revokes all `sessions`, and sets `denylist:user_before:<userId>` in Redis with millisecond `issuedAtMs` cutoff).
+- [x] **1.4 User Profile & Settings:**
   - `GET /api/v1/users/me` (Profile details, global metadata).
-  - `PATCH /api/v1/users/me` (Update name, avatar URL, time zone, locale).
-  - `POST /api/v1/users/me/change-password` (Verifies current password via Argon2id before updating).
-- [ ] **1.5 Active Session & Device Manager:**
-  - `GET /api/v1/users/me/sessions` (Lists active logged-in devices with IP, browser, OS, and last active timestamp).
-  - `DELETE /api/v1/users/me/sessions/:id` (Revokes a specific remote session).
+  - `PATCH /api/v1/users/me` (Update `fullName`, `avatarUrl`, `timezone`, `locale`).
+  - `POST /api/v1/users/me/change-password` (Verifies current password via Argon2id before updating and revoking all sessions + JWTs).
+- [x] **1.5 Active Session & Device Manager:**
+  - `GET /api/v1/users/me/sessions` (Lists active logged-in devices with IP, user agent, device name, and last active timestamp).
+  - `DELETE /api/v1/users/me/sessions/:id` (Revokes a specific remote session owned by caller).
   - `DELETE /api/v1/users/me/sessions/other` (Revokes all active sessions except the current device).
-- [ ] **1.6 Automated Integration Tests:**
-  - Test verification token expiration and replay attacks.
-  - Test password reset cascade and immediate revocation of old sessions.
+- [x] **1.6 Automated Integration Tests:**
+  - Verified email verification replay blocking, password reset cascade revoking sessions + active JWTs, profile updates, change-password, and multi-device session management in `tests/integration/sprint1-identity.test.ts` (2026-12-05).
 
 ---
 
 ### Sprint 2: Multi-Factor Authentication Engine (TOTP, SMS/WhatsApp & Backup Codes)
 *Provides enterprise-grade multi-factor security compliant with SOC2/ISO27001 requirements.*
 
-- [ ] **2.1 Database Migration (MFA Credentials):**
-  - Table: `user_mfa_settings`:
-    - `user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE`
-    - `totp_enabled BOOLEAN NOT NULL DEFAULT FALSE`
-    - `totp_secret_encrypted TEXT` (Encrypted at rest using AES-256-GCM with application secret key)
-    - `sms_enabled BOOLEAN NOT NULL DEFAULT FALSE`
-    - `phone_number VARCHAR(20)`
-    - `whatsapp_enabled BOOLEAN NOT NULL DEFAULT FALSE`
-    - `created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP`, `updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP`
-  - Table: `user_backup_codes`:
-    - `id UUID PRIMARY KEY`, `user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE`
-    - `code_hash VARCHAR(64) NOT NULL` (SHA-256 hashed single-use codes)
-    - `used_at TIMESTAMPTZ`, `created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP`
-- [ ] **2.2 Authenticator App (TOTP - RFC 6238):**
-  - Compatible with Google Authenticator, Microsoft Authenticator, 1Password, and Authy.
-  - `POST /api/v1/auth/mfa/totp/setup` (Generates base32 secret, returns `otpauth://totp/SaaS:{email}?secret=...` URI and QR code data URI).
-  - `POST /api/v1/auth/mfa/totp/enable` (Verifies 6-digit TOTP code with time drift window ±30s, encrypts secret in DB, activates TOTP).
-  - `POST /api/v1/auth/mfa/totp/disable` (Requires password re-entry + valid TOTP code to disable).
-- [ ] **2.3 Phone OTP (SMS & WhatsApp Delivery):**
-  - Provider abstraction interface (`SmsProvider`, `WhatsAppProvider`).
-  - `POST /api/v1/auth/mfa/phone/send-otp` (Generates 6-digit cryptographically secure numeric OTP, hashes and stores in Redis with 5-minute TTL, rate-limited to 1 per 60s).
-  - `POST /api/v1/auth/mfa/phone/verify` (Validates OTP from Redis, marks phone verified).
-- [ ] **2.4 Emergency Backup Recovery Codes:**
-  - `POST /api/v1/auth/mfa/backup-codes/generate` (Generates 10 single-use formatted codes `xxxx-xxxx-xxxx`, stores SHA-256 hashes, displays plain codes to user once).
-- [ ] **2.5 Two-Step Authentication Cascade in Login:**
-  - Update `POST /api/v1/auth/login`:
-    - If user has 2FA enabled, password verification does **not** issue full tokens.
-    - Instead, returns `200 OK` with `{ "mfaRequired": true, "mfaToken": "..." }` (Short-lived 5-minute temporary token signed with RS256).
-  - `POST /api/v1/auth/mfa/verify`:
-    - Accepts `mfaToken` + (`totpCode` OR `phoneOtp` OR `backupCode`).
-    - Upon verification, issues genuine access token + HttpOnly refresh cookie.
-- [ ] **2.6 Organization-Level 2FA Enforcement Policy:**
-  - Add `enforce_2fa BOOLEAN DEFAULT FALSE` to `tenants` table.
-  - Middleware guard: If tenant enforces 2FA and member has not enabled 2FA, blocks access to tenant routes with `403 Forbidden` (`MFA_SETUP_REQUIRED`).
-- [ ] **2.7 Automated Integration Tests:**
-  - Test TOTP verification against RFC 6238 test vectors and drift tolerance.
-  - Test backup code single-use invalidation.
-  - Test login two-step cascade and 2FA tenant enforcement.
+- [x] **2.1 Database Migration (MFA Credentials):**
+  - Applied Migration `013_sprint2-mfa-totp-and-backup-codes` creating `user_mfa_settings` (`totp_secret_encrypted` AES-256-GCM envelope), `user_backup_codes` (SHA-256 hashes + partial lookup index), and `tenants.enforce_2fa` (2026-12-05).
+- [x] **2.2 Authenticator App (TOTP - RFC 6238):**
+  - Built zero-dependency RFC 6238/4226 TOTP engine (`src/lib/totp.ts`) with Base32 secrets, `otpauth://` URIs, ±30s drift tolerance, and Redis `SET NX EX 90` same-window replay prevention (`src/modules/auth/mfa.service.ts`).
+  - Wired `POST /api/v1/auth/mfa/totp/setup`, `POST /api/v1/auth/mfa/totp/enable`, and `POST /api/v1/auth/mfa/totp/disable`.
+- [ ] **2.3 Phone OTP (SMS & WhatsApp Delivery):** *(Deferred per Scope Recommendation — provider glue)*
+- [x] **2.4 Emergency Backup Recovery Codes:**
+  - `POST /api/v1/auth/mfa/backup-codes/generate` generates 10 single-use `xxxx-xxxx-xxxx` codes, stores SHA-256 hashes in `user_backup_codes`, and returns plain codes once.
+- [x] **2.5 Two-Step Authentication Cascade in Login:**
+  - Updated `POST /api/v1/auth/login` to return `{ mfaRequired: true, mfaToken }` (`audience: "saas-api-mfa"`, `purpose: "mfa_challenge"`, 5m expiry) without issuing API tokens.
+  - Wired `POST /api/v1/auth/mfa/verify` accepting `mfaToken` + (`totpCode` OR `backupCode`).
+- [x] **2.6 Organization-Level 2FA Enforcement Policy:**
+  - Updated `requireTenant` (`src/middleware/tenant.ts`) to cache `enforce_2fa` and block non-2FA members with `403 Forbidden` (`MFA_SETUP_REQUIRED`).
+- [x] **2.7 Automated Integration Tests:**
+  - Verified RFC 6238 test vectors (`tests/unit/totp.test.ts`), encrypted secret storage, same-window TOTP replay blocking, `mfaToken` Bearer rejection, single-use backup codes, and `enforce_2fa` tenant enforcement in `tests/integration/sprint2-mfa.test.ts` (2026-12-05).
 
 ---
 
@@ -282,61 +256,30 @@
 ### Sprint 3: Organization Workspaces & Cryptographic Team Invites
 *Transitions from test-seeded multi-tenancy to self-service organization lifecycle.*
 
-- [ ] **3.1 Database Migration (Workspace Invitations & Lifecycle):**
-  - Table: `tenant_invitations`:
-    - `id UUID PRIMARY KEY`, `tenant_id UUID REFERENCES tenants ON DELETE CASCADE`
-    - `email VARCHAR(255) NOT NULL`, `role VARCHAR(20) NOT NULL CHECK (role IN ('ADMIN', 'MEMBER', 'VIEWER'))`
-    - `token_hash VARCHAR(64) NOT NULL UNIQUE`, `invited_by UUID REFERENCES users`
-    - `status VARCHAR(20) NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'ACCEPTED', 'EXPIRED', 'REVOKED'))`
-    - `expires_at TIMESTAMPTZ NOT NULL`, `created_at`, `updated_at`
-  - Unique partial index: `(tenant_id, LOWER(email)) WHERE status = 'PENDING'`.
-  - Add to `tenants`: `avatar_url VARCHAR(500)`, `deleted_at TIMESTAMPTZ` (Soft deletion support).
-- [ ] **3.2 Workspace Provisioning & Directory API:**
-  - `POST /api/v1/tenants` (Creates workspace, automatically inserts caller into `tenant_members` as `OWNER`).
-  - `GET /api/v1/tenants` (Lists all workspaces the authenticated user belongs to with role badges).
-  - `GET /api/v1/tenants/:id` (Returns tenant metadata, member counts, project counts).
-  - `PATCH /api/v1/tenants/:id` (Update name, slug, logo; restricted to `OWNER` / `ADMIN`).
-- [ ] **3.3 Cryptographic Team Invitations Engine:**
-  - `POST /api/v1/tenants/:id/invitations` (`requireRole('ADMIN')`, creates CSPRNG token, stores SHA-256 hash, enqueues BullMQ invite email).
-  - `GET /api/v1/tenants/:id/invitations` (`requireRole('ADMIN')`, lists active pending invitations).
-  - `DELETE /api/v1/tenants/:id/invitations/:inviteId` (`requireRole('ADMIN')`, revokes invitation).
-  - `GET /api/v1/invitations/:token` (Public preview endpoint: returns workspace name, role, inviter name).
-  - `POST /api/v1/invitations/:token/accept` (`authenticate`, atomic transaction: verifies user email matches, sets status `ACCEPTED`, inserts into `tenant_members`).
-- [ ] **3.4 Role Management & Anti-Escalation Safeguards:**
-  - `GET /api/v1/tenants/:id/members` (Lists team members with joined dates and roles).
-  - `PATCH /api/v1/tenants/:id/members/:userId` (`requireRole('OWNER')`, promotes/demotes role).
-  - Invariant Guard: Prevent demoting the last `OWNER` (prevents orphaned tenants).
-  - `DELETE /api/v1/tenants/:id/members/:userId` (`requireRole('OWNER')`, removes user from workspace, cascading to all projects).
-  - `POST /api/v1/tenants/:id/transfer-ownership` (Transfers `OWNER` role to another admin atomically).
-- [ ] **3.5 Automated Integration Tests:**
-  - Test invitation token expiration, cross-account acceptance blocking, and anti-orphaning role checks.
+- [x] **3.1 Database Migration (Workspace Invitations & Lifecycle):**
+  - Applied Migration `015_sprint3-workspaces-and-invitations` adding `tenants.avatar_url`, `tenants.deleted_at`, RLS-protected `tenant_invitations` (with partial unique index on `(tenant_id, LOWER(email)) WHERE status = 'PENDING'`), and `SECURITY DEFINER` `resolve_invitation_by_hash` (2026-12-05).
+- [x] **3.2 Workspace Provisioning & Directory API:**
+  - `POST /api/v1/tenants` (atomic workspace + `OWNER` membership), `GET /api/v1/tenants`, `GET /api/v1/tenants/:id` (with member/project counts), and `PATCH /api/v1/tenants/:id` (`ADMIN+`).
+- [x] **3.3 Cryptographic Team Invitations Engine:**
+  - `POST /api/v1/tenants/:id/invitations`, `GET /api/v1/tenants/:id/invitations`, `DELETE /api/v1/tenants/:id/invitations/:inviteId`, public `GET /api/v1/invitations/:token`, and email-matched `POST /api/v1/invitations/:token/accept` with cache invalidation.
+- [x] **3.4 Role Management & Anti-Escalation Safeguards:**
+  - `GET /api/v1/tenants/:id/members`, `PATCH /api/v1/tenants/:id/members/:userId` (`OWNER`), `DELETE /api/v1/tenants/:id/members/:userId` (`OWNER`), and `POST /api/v1/tenants/:id/transfer-ownership` with `FOR UPDATE` row-locking enforcing the last-`OWNER` invariant.
+- [x] **3.5 Automated Integration Tests:**
+  - Verified workspace provisioning, invitation replay/cross-account blocking, concurrent last-`OWNER` race defense, and ownership transfer in `tests/integration/sprint3-workspaces.test.ts` (2026-12-05).
 
 ---
 
 ### Sprint 4: Two-Tier Authorization & Project-Level Memberships
 *Compartmentalizes projects so users only see and query projects they are explicitly assigned to.*
 
-- [ ] **4.1 Database Migration (Project Memberships & Scoped RLS):**
-  - Table: `project_members`:
-    - `project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE`
-    - `user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE`
-    - `role VARCHAR(20) NOT NULL DEFAULT 'CONTRIBUTOR' CHECK (role IN ('LEAD', 'CONTRIBUTOR', 'VIEWER'))`
-    - `created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP`
-    - `PRIMARY KEY (project_id, user_id)`
-  - Update `projects` table: add `lead_id UUID REFERENCES users(id)`, `status VARCHAR(20) DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'ARCHIVED'))`.
-  - Update PostgreSQL RLS Policy on `projects`:
-    - Accessible if user has `tenant_role IN ('OWNER', 'ADMIN')` **OR** exists in `project_members`.
-  - Update PostgreSQL RLS Policy on `tasks`:
-    - Scoped via project membership (if user can't see the project, they cannot query its tasks).
-- [ ] **4.2 Project Membership Management Endpoints:**
-  - `POST /api/v1/projects/:id/members` (Assigns user from `tenant_members` to the project).
-  - `DELETE /api/v1/projects/:id/members/:userId` (Removes member from project).
-  - `GET /api/v1/projects/:id/members` (Lists all users assigned to the project).
-- [ ] **4.3 Project Lifecycle & Archival:**
-  - `PATCH /api/v1/projects/:id` (Update description, lead, key).
-  - `POST /api/v1/projects/:id/archive` & `POST /api/v1/projects/:id/unarchive` (Read-only project freeze).
-- [ ] **4.4 Automated Integration Tests:**
-  - Adversarial test: Verify a `MEMBER` assigned to Project Alpha receives `404`/`403` when trying to query Project Beta or its tasks.
+- [x] **4.1 Database Migration (Project Memberships & Scoped RLS):**
+  - Applied Migration `016_sprint4-project-memberships-and-rls` adding `project_members` (with composite FK + RLS), `projects.lead_id`, `projects.status` (`ACTIVE`/`ARCHIVED`), `projects.visibility` (`WORKSPACE`/`PRIVATE`), and updated Two-Tier RLS policies on `projects` and `tasks` backed by transaction-local `app.current_user` & `app.current_tenant_role` (`src/config/database.ts`, `src/lib/context.ts`) (2026-12-05).
+- [x] **4.2 Project Membership Management Endpoints:**
+  - `POST /api/v1/projects/:id/members`, `DELETE /api/v1/projects/:id/members/:userId`, and `GET /api/v1/projects/:id/members`.
+- [x] **4.3 Project Lifecycle & Archival:**
+  - Updated `PATCH /api/v1/projects/:id` (`leadId`, `visibility`) and added `POST /api/v1/projects/:id/archive` & `POST /api/v1/projects/:id/unarchive`.
+- [x] **4.4 Automated Integration Tests:**
+  - Verified PostgreSQL Two-Tier RLS isolation for `PRIVATE` projects & tasks, archival/unarchival, and member removal in `tests/integration/sprint4-two-tier-authz.test.ts` (2026-12-05).
 
 ---
 

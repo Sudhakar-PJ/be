@@ -7,7 +7,13 @@ import { idempotency } from "../../middleware/idempotency";
 import { requireRole, requireTenant } from "../../middleware/tenant";
 import { validate } from "../../middleware/validate";
 import { projectController } from "./project.controller";
-import { createProjectSchema, projectIdParamSchema, updateProjectSchema } from "./project.schema";
+import {
+  addProjectMemberSchema,
+  createProjectSchema,
+  projectIdParamSchema,
+  projectMemberParamsSchema,
+  updateProjectSchema,
+} from "./project.schema";
 import { paginationQuerySchema } from "../../lib/pagination";
 
 const projectRouter = Router();
@@ -59,6 +65,46 @@ projectRouter.delete(
   requireScope("projects:write"),
   validate(projectIdParamSchema),
   asyncHandler((req, res) => projectController.deleteProject(req, res)),
+);
+
+projectRouter.get(
+  "/:id/members",
+  requireRole("VIEWER"),
+  requireScope("projects:read"),
+  validate(projectIdParamSchema),
+  asyncHandler((req, res) => projectController.listMembers(req, res)),
+);
+
+projectRouter.post(
+  "/:id/members",
+  requireRole("ADMIN"),
+  requireScope("projects:write"),
+  validate(addProjectMemberSchema),
+  asyncHandler((req, res) => projectController.addMember(req, res)),
+);
+
+projectRouter.delete(
+  "/:id/members/:userId",
+  requireRole("ADMIN"),
+  requireScope("projects:write"),
+  validate(projectMemberParamsSchema),
+  asyncHandler((req, res) => projectController.removeMember(req, res)),
+);
+
+projectRouter.post(
+  "/:id/archive",
+  requireRole("ADMIN"),
+  requireScope("projects:write"),
+  validate(projectIdParamSchema),
+  asyncHandler((req, res) => projectController.archiveProject(req, res)),
+);
+
+projectRouter.post(
+  "/:id/unarchive",
+  requireRole("ADMIN"),
+  requireScope("projects:write"),
+  validate(projectIdParamSchema),
+  asyncHandler((req, res) => projectController.unarchiveProject(req, res)),
 );
 
 export { projectRouter };

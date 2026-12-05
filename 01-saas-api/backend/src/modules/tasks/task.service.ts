@@ -7,7 +7,7 @@ import { decodeCursor } from "../../lib/pagination";
 import { tasksCreatedTotal } from "../../metrics/business.metrics";
 import { outboxRelayService, OutboxRelayService } from "../../services/outbox-relay.service";
 import { auditService } from "../audit/audit.service";
-import { userRepository, UserRepository } from "../auth/user.repository";
+import { userRepository, UserRepository } from "../users/user.repository";
 import { outboxRepository, OutboxRepository } from "../outbox/outbox.repository";
 import { projectRepository, ProjectRepository } from "../projects/project.repository";
 import { taskRepository, TaskRepository, toTaskResponse } from "./task.repository";

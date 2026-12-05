@@ -12,6 +12,7 @@ import {
   WebhookDeliveryPayloadSchema,
 } from "./contracts";
 import { bullmqJobsEnqueuedTotal } from "../metrics/queue.metrics";
+import { AuthTokenEmailPayload, AuthTokenEmailPayloadSchema } from "./contracts";
 
 /**
  * Default options applied to every job in the queue:
@@ -119,6 +120,22 @@ export async function enqueueWelcomeEmail(
     job_name: JobName.WELCOME_EMAIL,
   });
   logger.debug({ email: validated.email }, "Enqueued email:welcome job");
+}
+
+export async function enqueueVerificationEmail(
+  payload: AuthTokenEmailPayload,
+  options?: JobsOptions,
+): Promise<void> {
+  const validated = AuthTokenEmailPayloadSchema.parse(payload);
+  await notificationsQueue.add(JobName.EMAIL_VERIFICATION, validated, options);
+}
+
+export async function enqueuePasswordResetEmail(
+  payload: AuthTokenEmailPayload,
+  options?: JobsOptions,
+): Promise<void> {
+  const validated = AuthTokenEmailPayloadSchema.parse(payload);
+  await notificationsQueue.add(JobName.PASSWORD_RESET, validated, options);
 }
 
 export async function enqueueWebhookDelivery(

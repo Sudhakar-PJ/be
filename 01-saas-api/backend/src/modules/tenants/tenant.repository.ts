@@ -1,0 +1,363 @@
+import { type PoolClient } from "pg";
+import { pool, withTenantTransaction, withTransaction } from "../../config/database";
+import { type TenantRole } from "../../types/express";
+
+export interface TenantRecord {
+  id: string;
+  name: string;
+  slug: string;
+  avatar_url: string | null;
+  enforce_2fa: boolean;
+  sso_required: boolean;
+  deleted_at: Date | null;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface TenantWithRoleRecord extends TenantRecord {
+  role: TenantRole;
+}
+
+export interface TenantSummaryRecord extends TenantRecord {
+  member_count: number;
+  project_count: number;
+}
+
+export interface TenantMemberDetailRecord {
+  user_id: string;
+  email: string;
+  full_name: string;
+  role: TenantRole;
+  created_at: Date;
+}
+
+export interface InvitationRecord {
+  id: string;
+  tenant_id: string;
+  email: string;
+  role: "ADMIN" | "MEMBER" | "VIEWER";
+  token_hash: string;
+  invited_by: string | null;
+  status: "PENDING" | "ACCEPTED" | "EXPIRED" | "REVOKED";
+  expires_at: Date;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface ResolvedInvitationRecord {
+  id: string;
+  tenant_id: string;
+  tenant_name: string;
+  email: string;
+  role: "ADMIN" | "MEMBER" | "VIEWER";
+  status: "PENDING" | "ACCEPTED" | "EXPIRED" | "REVOKED";
+  expires_at: Date;
+  inviter_name: string | null;
+}
+
+export class TenantRepository {
+  async createWorkspace(
+    input: {
+      id: string;
+      name: string;
+      slug: string;
+      avatarUrl?: string | undefined;
+      ownerUserId: string;
+    },
+    client?: PoolClient,
+  ): Promise<TenantRecord> {
+    const run = async (c: PoolClient): Promise<TenantRecord> => {
+      const tenantRes = await c.query<TenantRecord>(
+        `INSERT INTO tenants (id, name, slug, avatar_url)
+         VALUES ($1, $2, $3, $4)
+         RETURNING id, name, slug, avatar_url, enforce_2fa, sso_required, deleted_at, created_at, updated_at;`,
+        [input.id, input.name, input.slug.toLowerCase(), input.avatarUrl ?? null],
+      );
+      const tenant = tenantRes.rows[0];
+      if (!tenant) {
+        throw new Error("Failed to create tenant workspace");
+      }
+
+      await c.query(
+        `INSERT INTO tenant_members (tenant_id, user_id, role)
+         VALUES ($1, $2, 'OWNER');`,
+        [tenant.id, input.ownerUserId],
+      );
+
+      return tenant;
+    };
+
+    return client ? run(client) : withTransaction(run);
+  }
+
+  async listForUser(userId: string): Promise<TenantWithRoleRecord[]> {
+    const result = await pool.query<TenantWithRoleRecord>(
+      `SELECT t.id, t.name, t.slug, t.avatar_url, t.enforce_2fa, t.sso_required,
+              t.deleted_at, t.created_at, t.updated_at, tm.role
+       FROM tenants t
+       JOIN tenant_members tm ON tm.tenant_id = t.id
+       WHERE tm.user_id = $1 AND t.deleted_at IS NULL
+       ORDER BY t.created_at DESC;`,
+      [userId],
+    );
+    return result.rows;
+  }
+
+  async getSummary(tenantId: string): Promise<TenantSummaryRecord | null> {
+    const result = await pool.query<TenantSummaryRecord>(
+      `SELECT t.id, t.name, t.slug, t.avatar_url, t.enforce_2fa, t.sso_required,
+              t.deleted_at, t.created_at, t.updated_at,
+              (SELECT COUNT(*)::int FROM tenant_members tm WHERE tm.tenant_id = t.id) AS member_count,
+              (SELECT COUNT(*)::int FROM projects p WHERE p.tenant_id = t.id) AS project_count
+       FROM tenants t
+       WHERE t.id = $1 AND t.deleted_at IS NULL
+       LIMIT 1;`,
+      [tenantId],
+    );
+    return result.rows[0] ?? null;
+  }
+
+  async updateTenant(
+    tenantId: string,
+    input: {
+      name?: string | undefined;
+      slug?: string | undefined;
+      avatarUrl?: string | null | undefined;
+    },
+  ): Promise<TenantRecord | null> {
+    const sets: string[] = [];
+    const values: unknown[] = [tenantId];
+    let idx = 2;
+
+    if (input.name !== undefined) {
+      sets.push(`name = $${idx++}`);
+      values.push(input.name);
+    }
+    if (input.slug !== undefined) {
+      sets.push(`slug = $${idx++}`);
+      values.push(input.slug.toLowerCase());
+    }
+    if (input.avatarUrl !== undefined) {
+      sets.push(`avatar_url = $${idx++}`);
+      values.push(input.avatarUrl);
+    }
+
+    if (sets.length === 0) {
+      const existing = await pool.query<TenantRecord>(
+        `SELECT id, name, slug, avatar_url, enforce_2fa, sso_required, deleted_at, created_at, updated_at
+         FROM tenants WHERE id = $1 AND deleted_at IS NULL LIMIT 1;`,
+        [tenantId],
+      );
+      return existing.rows[0] ?? null;
+    }
+
+    sets.push("updated_at = CURRENT_TIMESTAMP");
+    const result = await pool.query<TenantRecord>(
+      `UPDATE tenants
+       SET ${sets.join(", ")}
+       WHERE id = $1 AND deleted_at IS NULL
+       RETURNING id, name, slug, avatar_url, enforce_2fa, sso_required, deleted_at, created_at, updated_at;`,
+      values,
+    );
+    return result.rows[0] ?? null;
+  }
+
+  async listMembers(tenantId: string): Promise<TenantMemberDetailRecord[]> {
+    const result = await pool.query<TenantMemberDetailRecord>(
+      `SELECT tm.user_id, u.email, u.full_name, tm.role, tm.created_at
+       FROM tenant_members tm
+       JOIN users u ON u.id = tm.user_id
+       WHERE tm.tenant_id = $1
+       ORDER BY tm.created_at ASC;`,
+      [tenantId],
+    );
+    return result.rows;
+  }
+
+  async createInvitation(
+    tenantId: string,
+    input: {
+      id: string;
+      email: string;
+      role: "ADMIN" | "MEMBER" | "VIEWER";
+      tokenHash: string;
+      invitedBy: string;
+      expiresAt: Date;
+    },
+  ): Promise<InvitationRecord> {
+    return withTenantTransaction(tenantId, async (client) => {
+      const result = await client.query<InvitationRecord>(
+        `INSERT INTO tenant_invitations (id, tenant_id, email, role, token_hash, invited_by, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         RETURNING id, tenant_id, email, role, token_hash, invited_by, status, expires_at, created_at, updated_at;`,
+        [
+          input.id,
+          tenantId,
+          input.email.toLowerCase(),
+          input.role,
+          input.tokenHash,
+          input.invitedBy,
+          input.expiresAt,
+        ],
+      );
+      const row = result.rows[0];
+      if (!row) throw new Error("Failed to create invitation");
+      return row;
+    });
+  }
+
+  async listPendingInvitations(tenantId: string): Promise<InvitationRecord[]> {
+    return withTenantTransaction(tenantId, async (client) => {
+      const result = await client.query<InvitationRecord>(
+        `SELECT id, tenant_id, email, role, token_hash, invited_by, status, expires_at, created_at, updated_at
+         FROM tenant_invitations
+         WHERE tenant_id = $1 AND status = 'PENDING' AND expires_at > CURRENT_TIMESTAMP
+         ORDER BY created_at DESC;`,
+        [tenantId],
+      );
+      return result.rows;
+    });
+  }
+
+  async revokeInvitation(tenantId: string, inviteId: string): Promise<boolean> {
+    return withTenantTransaction(tenantId, async (client) => {
+      const result = await client.query(
+        `UPDATE tenant_invitations
+         SET status = 'REVOKED', updated_at = CURRENT_TIMESTAMP
+         WHERE id = $1 AND tenant_id = $2 AND status = 'PENDING';`,
+        [inviteId, tenantId],
+      );
+      return (result.rowCount ?? 0) > 0;
+    });
+  }
+
+  async resolveInvitationByHash(tokenHash: string): Promise<ResolvedInvitationRecord | null> {
+    const result = await pool.query<ResolvedInvitationRecord>(
+      `SELECT id, tenant_id, tenant_name, email, role, status, expires_at, inviter_name
+       FROM resolve_invitation_by_hash($1);`,
+      [tokenHash],
+    );
+    return result.rows[0] ?? null;
+  }
+
+  async acceptInvitation(
+    inviteId: string,
+    tenantId: string,
+    userId: string,
+    role: "ADMIN" | "MEMBER" | "VIEWER",
+  ): Promise<boolean> {
+    return withTenantTransaction(tenantId, async (client) => {
+      const updateRes = await client.query(
+        `UPDATE tenant_invitations
+         SET status = 'ACCEPTED', updated_at = CURRENT_TIMESTAMP
+         WHERE id = $1 AND tenant_id = $2 AND status = 'PENDING' AND expires_at > CURRENT_TIMESTAMP
+         RETURNING id;`,
+        [inviteId, tenantId],
+      );
+      if ((updateRes.rowCount ?? 0) === 0) {
+        return false;
+      }
+
+      await client.query(
+        `INSERT INTO tenant_members (tenant_id, user_id, role)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (tenant_id, user_id) DO NOTHING;`,
+        [tenantId, userId, role],
+      );
+      return true;
+    });
+  }
+
+  async updateMemberRole(
+    tenantId: string,
+    targetUserId: string,
+    newRole: TenantRole,
+  ): Promise<"OK" | "NOT_FOUND" | "LAST_OWNER"> {
+    return withTransaction(async (client) => {
+      await client.query(`SELECT id FROM tenants WHERE id = $1 FOR UPDATE;`, [tenantId]);
+
+      const memberRes = await client.query<{ role: TenantRole }>(
+        `SELECT role FROM tenant_members WHERE tenant_id = $1 AND user_id = $2 FOR UPDATE;`,
+        [tenantId, targetUserId],
+      );
+      const existing = memberRes.rows[0];
+      if (!existing) return "NOT_FOUND";
+
+      if (existing.role === "OWNER" && newRole !== "OWNER") {
+        const countRes = await client.query<{ cnt: number }>(
+          `SELECT COUNT(*)::int AS cnt FROM tenant_members WHERE tenant_id = $1 AND role = 'OWNER';`,
+          [tenantId],
+        );
+        if ((countRes.rows[0]?.cnt ?? 0) <= 1) {
+          return "LAST_OWNER";
+        }
+      }
+
+      await client.query(
+        `UPDATE tenant_members SET role = $3 WHERE tenant_id = $1 AND user_id = $2;`,
+        [tenantId, targetUserId, newRole],
+      );
+      return "OK";
+    });
+  }
+
+  async removeMember(
+    tenantId: string,
+    targetUserId: string,
+  ): Promise<"OK" | "NOT_FOUND" | "LAST_OWNER"> {
+    return withTransaction(async (client) => {
+      await client.query(`SELECT id FROM tenants WHERE id = $1 FOR UPDATE;`, [tenantId]);
+
+      const memberRes = await client.query<{ role: TenantRole }>(
+        `SELECT role FROM tenant_members WHERE tenant_id = $1 AND user_id = $2 FOR UPDATE;`,
+        [tenantId, targetUserId],
+      );
+      const existing = memberRes.rows[0];
+      if (!existing) return "NOT_FOUND";
+
+      if (existing.role === "OWNER") {
+        const countRes = await client.query<{ cnt: number }>(
+          `SELECT COUNT(*)::int AS cnt FROM tenant_members WHERE tenant_id = $1 AND role = 'OWNER';`,
+          [tenantId],
+        );
+        if ((countRes.rows[0]?.cnt ?? 0) <= 1) {
+          return "LAST_OWNER";
+        }
+      }
+
+      await client.query(`DELETE FROM tenant_members WHERE tenant_id = $1 AND user_id = $2;`, [
+        tenantId,
+        targetUserId,
+      ]);
+      return "OK";
+    });
+  }
+
+  async transferOwnership(
+    tenantId: string,
+    currentOwnerId: string,
+    newOwnerId: string,
+  ): Promise<"OK" | "TARGET_NOT_MEMBER"> {
+    return withTransaction(async (client) => {
+      await client.query(`SELECT id FROM tenants WHERE id = $1 FOR UPDATE;`, [tenantId]);
+
+      const targetRes = await client.query<{ role: TenantRole }>(
+        `SELECT role FROM tenant_members WHERE tenant_id = $1 AND user_id = $2 FOR UPDATE;`,
+        [tenantId, newOwnerId],
+      );
+      if (!targetRes.rows[0]) return "TARGET_NOT_MEMBER";
+
+      await client.query(
+        `UPDATE tenant_members SET role = 'OWNER' WHERE tenant_id = $1 AND user_id = $2;`,
+        [tenantId, newOwnerId],
+      );
+      await client.query(
+        `UPDATE tenant_members SET role = 'ADMIN' WHERE tenant_id = $1 AND user_id = $2;`,
+        [tenantId, currentOwnerId],
+      );
+      return "OK";
+    });
+  }
+}
+
+export const tenantRepository = new TenantRepository();

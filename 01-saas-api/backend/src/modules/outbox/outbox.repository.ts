@@ -2,7 +2,12 @@ import { type PoolClient } from "pg";
 import { uuidv7 } from "uuidv7";
 import { pool, withTransaction } from "../../config/database";
 
-export type OutboxEventType = "webhook.fanout" | "job.task_assigned" | "job.welcome_email";
+export type OutboxEventType =
+  | "webhook.fanout"
+  | "job.task_assigned"
+  | "job.welcome_email"
+  | "job.email_verification"
+  | "job.password_reset";
 export type OutboxStatus = "PENDING" | "PROCESSING" | "PROCESSED" | "FAILED";
 
 export interface OutboxEventRecord {

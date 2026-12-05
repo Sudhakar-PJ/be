@@ -5,6 +5,7 @@ import { BadRequestError, ForbiddenError, UnauthorizedError } from "../lib/apiEr
 import { getRequestContext } from "../lib/context";
 import { TenantRole } from "../types/express";
 import { cacheAside, tenantMembershipCacheKey } from "../lib/cache";
+import { mfaRepository } from "../modules/auth/mfa.repository";
 
 const uuidSchema = z.string().uuid("Invalid Tenant ID format. Must be a valid UUID.");
 
@@ -16,8 +17,11 @@ const ROLE_HIERARCHY: Record<TenantRole, number> = {
   OWNER: 4,
 };
 
-interface TenantMemberRow {
+interface TenantMembershipCacheValue {
   role: TenantRole;
+  enforce2fa: boolean;
+  ssoRequired: boolean;
+  allowedSsoDomains: string[];
 }
 
 /**
@@ -65,35 +69,83 @@ export async function requireTenant(
 
     const tenantId = parseResult.data;
 
-    const role = await cacheAside<TenantRole>({
+    const membership = await cacheAside<TenantMembershipCacheValue>({
       key: tenantMembershipCacheKey(tenantId, req.user.id),
       ttlSeconds: 60,
       jitterSeconds: 15,
       negativeTtlSeconds: 15,
       loader: async () => {
-        const result = await query<TenantMemberRow>(
-          `SELECT role FROM tenant_members WHERE tenant_id = $1 AND user_id = $2 LIMIT 1`,
-          [tenantId, req.user?.id],
+        const result = await query<{
+          role: TenantRole;
+          enforce_2fa: boolean;
+          sso_required: boolean;
+          allowed_sso_domains: string[];
+        }>(
+          `SELECT tm.role, t.enforce_2fa, t.sso_required, t.allowed_sso_domains
+           FROM tenant_members tm
+           JOIN tenants t ON t.id = tm.tenant_id
+           WHERE tm.tenant_id = $1 AND tm.user_id = $2
+           LIMIT 1`,
+          [tenantId, req.user!.id],
         );
-        return result.rows[0]?.role ?? null;
+        const row = result.rows[0];
+        return row
+          ? {
+              role: row.role,
+              enforce2fa: row.enforce_2fa,
+              ssoRequired: row.sso_required,
+              allowedSsoDomains: row.allowed_sso_domains ?? [],
+            }
+          : null;
       },
     });
 
-    if (!role) {
+    if (!membership) {
       throw new ForbiddenError(
         "You are not a member of this workspace or tenant does not exist",
         "TENANT_ACCESS_DENIED",
       );
     }
 
+    if (membership.enforce2fa) {
+      const has2fa = await mfaRepository.isTotpEnabled(req.user.id);
+      if (!has2fa) {
+        throw new ForbiddenError(
+          "This workspace enforces Multi-Factor Authentication. Enable 2FA to continue.",
+          "MFA_SETUP_REQUIRED",
+        );
+      }
+    }
+
+    if (membership.ssoRequired) {
+      if (req.auth?.type === "JWT" && req.auth.authMethod !== "oidc") {
+        throw new ForbiddenError(
+          "This workspace requires Single Sign-On (OIDC) authentication.",
+          "SSO_REQUIRED",
+        );
+      }
+
+      if (membership.allowedSsoDomains.length > 0) {
+        const emailDomain = req.user.email.split("@")[1]?.toLowerCase();
+        const allowed = membership.allowedSsoDomains.map((d) => d.toLowerCase());
+        if (!emailDomain || !allowed.includes(emailDomain)) {
+          throw new ForbiddenError(
+            "Your email domain is not permitted by this workspace's SSO policy.",
+            "SSO_DOMAIN_NOT_ALLOWED",
+          );
+        }
+      }
+    }
+
     req.tenant = {
       id: tenantId,
-      role,
+      role: membership.role,
     };
 
     const store = getRequestContext();
     if (store) {
       store.tenantId = tenantId;
+      store.tenantRole = membership.role;
     }
 
     next();

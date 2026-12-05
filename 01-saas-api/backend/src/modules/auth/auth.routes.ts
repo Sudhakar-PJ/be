@@ -2,8 +2,19 @@ import { Router } from "express";
 import { asyncHandler } from "../../lib/asyncHandler";
 import { validate } from "../../middleware/validate";
 import { authController } from "./auth.controller";
-import { loginSchema, signupSchema } from "./auth.schemas";
+import {
+  disableTotpSchema,
+  enableTotpSchema,
+  forgotPasswordSchema,
+  loginSchema,
+  resendVerificationSchema,
+  resetPasswordSchema,
+  signupSchema,
+  verifyEmailSchema,
+  verifyMfaSchema,
+} from "./auth.schemas";
 import { authRateLimiter } from "../../middleware/rate-limiter";
+import { authenticate, requireUserSession } from "../../middleware/authenticate";
 
 const authRouter = Router();
 
@@ -29,6 +40,76 @@ authRouter.post(
 authRouter.post(
   "/logout",
   asyncHandler((req, res) => authController.logout(req, res)),
+);
+
+authRouter.post(
+  "/resend-verification",
+  validate(resendVerificationSchema),
+  asyncHandler((req, res) => authController.resendVerification(req, res)),
+);
+
+authRouter.post(
+  "/verify-email",
+  validate(verifyEmailSchema),
+  asyncHandler((req, res) => authController.verifyEmail(req, res)),
+);
+
+authRouter.post(
+  "/forgot-password",
+  validate(forgotPasswordSchema),
+  asyncHandler((req, res) => authController.forgotPassword(req, res)),
+);
+
+authRouter.post(
+  "/reset-password",
+  validate(resetPasswordSchema),
+  asyncHandler((req, res) => authController.resetPassword(req, res)),
+);
+
+authRouter.post(
+  "/mfa/verify",
+  validate(verifyMfaSchema),
+  asyncHandler((req, res) => authController.verifyMfa(req, res)),
+);
+
+authRouter.post(
+  "/mfa/totp/setup",
+  authenticate,
+  requireUserSession,
+  asyncHandler((req, res) => authController.setupTotp(req, res)),
+);
+
+authRouter.post(
+  "/mfa/totp/enable",
+  authenticate,
+  requireUserSession,
+  validate(enableTotpSchema),
+  asyncHandler((req, res) => authController.enableTotp(req, res)),
+);
+
+authRouter.post(
+  "/mfa/totp/disable",
+  authenticate,
+  requireUserSession,
+  validate(disableTotpSchema),
+  asyncHandler((req, res) => authController.disableTotp(req, res)),
+);
+
+authRouter.post(
+  "/mfa/backup-codes/generate",
+  authenticate,
+  requireUserSession,
+  asyncHandler((req, res) => authController.generateBackupCodes(req, res)),
+);
+
+authRouter.get(
+  "/oidc/:provider",
+  asyncHandler((req, res) => authController.oidcStart(req, res)),
+);
+
+authRouter.get(
+  "/oidc/:provider/callback",
+  asyncHandler((req, res) => authController.oidcCallback(req, res)),
 );
 
 export { authRouter };

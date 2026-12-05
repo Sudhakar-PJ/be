@@ -1,7 +1,7 @@
 import { uuidv7 } from "uuidv7";
-import { withTenantTransaction } from "../../config/database";
+import { pool, withTenantTransaction } from "../../config/database";
 import { logger } from "../../config/logger";
-import { ConflictError, NotFoundError } from "../../lib/apiError";
+import { BadRequestError, ConflictError, NotFoundError } from "../../lib/apiError";
 import { getCorrelationId } from "../../lib/context";
 import { projectsCreatedTotal } from "../../metrics/business.metrics";
 import { outboxRelayService, OutboxRelayService } from "../../services/outbox-relay.service";
@@ -54,6 +54,8 @@ export class ProjectService {
           key: input.key,
           description: input.description,
           createdBy: userId,
+          visibility: input.visibility,
+          leadId: input.leadId,
         },
         client,
       );
@@ -236,6 +238,58 @@ export class ProjectService {
       .catch((err) => {
         logger.error({ err, projectId }, "Failed to record project.deleted audit log");
       });
+  }
+
+  async addMember(
+    tenantId: string,
+    projectId: string,
+    userId: string,
+    role: "LEAD" | "CONTRIBUTOR" | "VIEWER",
+  ): Promise<void> {
+    const project = await this.projectRepo.findById(tenantId, projectId);
+    if (!project) {
+      throw new NotFoundError(`Project '${projectId}' not found`, "PROJECT_NOT_FOUND");
+    }
+
+    const memberCheck = await pool.query(
+      `SELECT 1 FROM tenant_members WHERE tenant_id = $1 AND user_id = $2 LIMIT 1;`,
+      [tenantId, userId],
+    );
+    if (memberCheck.rows.length === 0) {
+      throw new BadRequestError(
+        `User '${userId}' is not a member of this workspace`,
+        "INVALID_PROJECT_MEMBER",
+      );
+    }
+
+    await this.projectRepo.addMember(tenantId, projectId, userId, role);
+  }
+
+  async removeMember(tenantId: string, projectId: string, userId: string): Promise<void> {
+    const removed = await this.projectRepo.removeMember(tenantId, projectId, userId);
+    if (!removed) {
+      throw new NotFoundError("Project member not found", "PROJECT_MEMBER_NOT_FOUND");
+    }
+  }
+
+  async listMembers(tenantId: string, projectId: string) {
+    const project = await this.projectRepo.findById(tenantId, projectId);
+    if (!project) {
+      throw new NotFoundError(`Project '${projectId}' not found`, "PROJECT_NOT_FOUND");
+    }
+    return this.projectRepo.listMembers(tenantId, projectId);
+  }
+
+  async setProjectStatus(
+    tenantId: string,
+    projectId: string,
+    status: "ACTIVE" | "ARCHIVED",
+  ): Promise<ProjectResponse> {
+    const updated = await this.projectRepo.setStatus(tenantId, projectId, status);
+    if (!updated) {
+      throw new NotFoundError(`Project '${projectId}' not found`, "PROJECT_NOT_FOUND");
+    }
+    return toProjectResponse(updated);
   }
 }
 

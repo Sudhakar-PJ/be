@@ -12,6 +12,7 @@ import { errorHandler } from "./middleware/errorHandler";
 import { correlationMiddleware } from "./middleware/correlation";
 import { requestLogger } from "./middleware/request-logger";
 import { getPublicJwks } from "./lib/crypto";
+import { userRouter } from "./modules/users/user.routes";
 import { authRouter } from "./modules/auth/auth.routes";
 import { healthRouter } from "./modules/health/health.routes";
 import { healthController } from "./modules/health/health.controller";
@@ -21,6 +22,7 @@ import { patRouter } from "./modules/pats/pat.routes";
 import { webhookRouter } from "./modules/webhooks/webhook.routes";
 import { metricsMiddleware } from "./middleware/metrics.middleware";
 import { apiRateLimiter } from "./middleware/rate-limiter";
+import { invitationRouter, tenantRouter } from "./modules/tenants/tenant.routes";
 
 const app = express();
 
@@ -55,6 +57,9 @@ app.use(cookieParser());
 app.use("/api/v1", apiRateLimiter);
 
 app.use("/api/v1/auth", authRouter);
+app.use("/api/v1/users", userRouter);
+app.use("/api/v1/tenants", tenantRouter);
+app.use("/api/v1/invitations", invitationRouter);
 app.use("/api/v1/projects", projectRouter);
 app.use("/api/v1/tasks", taskRouter);
 app.use("/api/v1/pats", patRouter);

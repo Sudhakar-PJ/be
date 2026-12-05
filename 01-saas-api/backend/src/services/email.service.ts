@@ -1,11 +1,11 @@
 import { logger } from "../config/logger";
-import { TaskAssignedPayload, WelcomeEmailPayload } from "../jobs/contracts";
+import { TaskAssignedPayload, WelcomeEmailPayload, AuthTokenEmailPayload } from "../jobs/contracts";
 import { emailsSentTotal, emailSendDurationSeconds } from "../metrics/queue.metrics";
 
 export interface SentEmailRecord {
   to: string;
   subject: string;
-  template: "task-assigned" | "welcome-email";
+  template: "task-assigned" | "welcome-email" | "email-verification" | "password-reset";
   payload: Record<string, unknown>;
   sentAt: Date;
 }
@@ -13,6 +13,8 @@ export interface SentEmailRecord {
 export interface IEmailService {
   sendTaskAssignedEmail(payload: TaskAssignedPayload): Promise<void>;
   sendWelcomeEmail(payload: WelcomeEmailPayload): Promise<void>;
+  sendVerificationEmail(payload: AuthTokenEmailPayload): Promise<void>;
+  sendPasswordResetEmail(payload: AuthTokenEmailPayload): Promise<void>;
 }
 
 /**
@@ -92,6 +94,55 @@ class MockEmailService implements IEmailService {
       emailsSentTotal.inc({ template: "welcome-email", status: "failure" });
       throw err;
     }
+  }
+
+  private async recordMockEmail(
+    template: SentEmailRecord["template"],
+    to: string,
+    subject: string,
+    payload: Record<string, unknown>,
+    logMessage: string,
+  ): Promise<void> {
+    const start = process.hrtime.bigint();
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      this.sentEmails.push({
+        to,
+        subject,
+        template,
+        payload,
+        sentAt: new Date(),
+      });
+      const durationSec = Number(process.hrtime.bigint() - start) / 1e9;
+      emailSendDurationSeconds.observe({ template }, durationSec);
+      emailsSentTotal.inc({ template, status: "success" });
+      logger.info({ to, subject }, logMessage);
+    } catch (err) {
+      const durationSec = Number(process.hrtime.bigint() - start) / 1e9;
+      emailSendDurationSeconds.observe({ template }, durationSec);
+      emailsSentTotal.inc({ template, status: "failure" });
+      throw err;
+    }
+  }
+
+  async sendVerificationEmail(payload: AuthTokenEmailPayload): Promise<void> {
+    await this.recordMockEmail(
+      "email-verification",
+      payload.email,
+      "Verify your email address",
+      { ...payload },
+      "📧 [EMAIL DISPATCHED] Email verification link delivered",
+    );
+  }
+
+  async sendPasswordResetEmail(payload: AuthTokenEmailPayload): Promise<void> {
+    await this.recordMockEmail(
+      "password-reset",
+      payload.email,
+      "Reset your password",
+      { ...payload },
+      "📧 [EMAIL DISPATCHED] Password reset link delivered",
+    );
   }
 
   /**

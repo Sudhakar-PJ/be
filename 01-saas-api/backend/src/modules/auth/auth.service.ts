@@ -1,13 +1,15 @@
 import { uuidv7 } from "uuidv7";
 import { env } from "../../config/env";
 import { logger } from "../../config/logger";
-import { ConflictError, UnauthorizedError } from "../../lib/apiError";
+import { BadRequestError, ConflictError, UnauthorizedError } from "../../lib/apiError";
 import {
   generateOpaqueToken,
   hashPassword,
   hashToken,
   signAccessToken,
+  signMfaToken,
   verifyAccessToken,
+  verifyMfaToken,
   verifyPassword,
 } from "../../lib/crypto";
 import {
@@ -17,7 +19,7 @@ import {
   type UserResponse,
 } from "./auth.schemas";
 import { sessionRepository } from "./session.repository";
-import { userRepository, type UserRecord } from "./user.repository";
+import { userRepository, type UserRecord } from "../users/user.repository";
 import { withTransaction } from "../../config/database";
 import { outboxRepository } from "../outbox/outbox.repository";
 import { outboxRelayService } from "../../services/outbox-relay.service";
@@ -28,6 +30,9 @@ import {
   authLoginAttemptsTotal,
   authTokenRefreshTotal,
 } from "../../metrics/auth.metrics";
+import { authTokenRepository, AuthTokenType } from "./auth-token.repository";
+import { mfaService } from "./mfa.service";
+import { mfaRepository } from "./mfa.repository";
 
 const DUMMY_ARGON2_HASH =
   "$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHRzb21lc2FsdA$RdescudvJCsgqlqrcCHtcO3qK3FxIj5dSVWZwTQio6I";
@@ -45,6 +50,9 @@ export interface TokenRefreshResult {
   accessToken: string;
   rawRefreshToken: string;
 }
+
+export type LoginResult =
+  ({ mfaRequired: false } & AuthSessionResult) | { mfaRequired: true; mfaToken: string };
 
 /**
  * Sanitizes a database UserRecord into a safe UserResponse (drops password_hash).
@@ -140,37 +148,10 @@ export class AuthService {
     };
   }
 
-  /**
-   * Authenticates user credentials and creates a new session family.
-   */
-  async login(input: LoginInput, meta: RequestMetadata = {}): Promise<AuthSessionResult> {
-    // 1. Find user by email
-    const user = await userRepository.findByEmail(input.email);
-    if (!user) {
-      // Run dummy verification to equalize response timing and prevent user enumeration
-      const argonStart = process.hrtime.bigint();
-      await verifyPassword(DUMMY_ARGON2_HASH, input.password).catch(() => false);
-      const argonDurationSeconds = Number(process.hrtime.bigint() - argonStart) / 1e9;
-      authArgon2DurationSeconds.observe(argonDurationSeconds);
-
-      authLoginAttemptsTotal.inc({ status: "failure" });
-      throw new UnauthorizedError("Invalid email or password", "INVALID_CREDENTIALS");
-    }
-
-    // 2. Verify password with Argon2id while measuring execution duration
-    const argonStart = process.hrtime.bigint();
-    const isValid = await verifyPassword(user.password_hash, input.password);
-    const argonDurationSeconds = Number(process.hrtime.bigint() - argonStart) / 1e9;
-    authArgon2DurationSeconds.observe(argonDurationSeconds);
-
-    if (!isValid) {
-      authLoginAttemptsTotal.inc({ status: "failure" }); // <-- Failure!
-      throw new UnauthorizedError("Invalid email or password", "INVALID_CREDENTIALS");
-    }
-
-    authLoginAttemptsTotal.inc({ status: "success" }); // <-- Success!
-
-    // 3. Create fresh session family for this device login
+  private async issueSessionAndTokens(
+    user: UserRecord,
+    meta: RequestMetadata = {},
+  ): Promise<AuthSessionResult> {
     const sessionId = uuidv7();
     const familyId = uuidv7();
     const { rawToken, tokenHash } = generateOpaqueToken();
@@ -186,7 +167,6 @@ export class AuthService {
       ipAddress: meta.ipAddress ?? null,
     });
 
-    // 4. Mint RS256 Access Token
     const accessToken = signAccessToken({
       sub: user.id,
       email: user.email,
@@ -197,6 +177,63 @@ export class AuthService {
       accessToken,
       rawRefreshToken: rawToken,
     };
+  }
+
+  /**
+   * Authenticates user credentials and either returns an MFA challenge or creates a session.
+   */
+  async login(input: LoginInput, meta: RequestMetadata = {}): Promise<LoginResult> {
+    const user = await userRepository.findByEmail(input.email);
+    if (!user || !user.password_hash) {
+      const argonStart = process.hrtime.bigint();
+      await verifyPassword(DUMMY_ARGON2_HASH, input.password).catch(() => false);
+      const argonDurationSeconds = Number(process.hrtime.bigint() - argonStart) / 1e9;
+      authArgon2DurationSeconds.observe(argonDurationSeconds);
+
+      authLoginAttemptsTotal.inc({ status: "failure" });
+      throw new UnauthorizedError("Invalid email or password", "INVALID_CREDENTIALS");
+    }
+
+    const argonStart = process.hrtime.bigint();
+    const isValid = await verifyPassword(user.password_hash, input.password);
+    const argonDurationSeconds = Number(process.hrtime.bigint() - argonStart) / 1e9;
+    authArgon2DurationSeconds.observe(argonDurationSeconds);
+
+    if (!isValid) {
+      authLoginAttemptsTotal.inc({ status: "failure" });
+      throw new UnauthorizedError("Invalid email or password", "INVALID_CREDENTIALS");
+    }
+
+    authLoginAttemptsTotal.inc({ status: "success" });
+
+    if (await mfaRepository.isTotpEnabled(user.id)) {
+      return {
+        mfaRequired: true,
+        mfaToken: signMfaToken({ sub: user.id, email: user.email }),
+      };
+    }
+
+    const sessionResult = await this.issueSessionAndTokens(user, meta);
+    return {
+      mfaRequired: false,
+      ...sessionResult,
+    };
+  }
+
+  async verifyMfaLogin(
+    mfaToken: string,
+    challenge: { totpCode?: string | undefined; backupCode?: string | undefined },
+    meta: RequestMetadata = {},
+  ): Promise<AuthSessionResult> {
+    const payload = verifyMfaToken(mfaToken);
+    await mfaService.verifyChallenge(payload.sub, challenge);
+
+    const user = await userRepository.findById(payload.sub);
+    if (!user) {
+      throw new UnauthorizedError("User not found", "UNAUTHORIZED");
+    }
+
+    return this.issueSessionAndTokens(user, meta);
   }
 
   /**
@@ -314,6 +351,135 @@ export class AuthService {
     } catch {
       // If token is already invalid or expired, no denylist entry is needed
     }
+  }
+
+  private async issueAuthTokenAndEnqueue(
+    user: UserRecord,
+    tokenType: AuthTokenType,
+    ttlMs: number,
+    outboxEventType: "job.email_verification" | "job.password_reset",
+  ): Promise<void> {
+    const { rawToken, tokenHash } = generateOpaqueToken();
+    const tokenId = uuidv7();
+    const expiresAt = new Date(Date.now() + ttlMs);
+    const correlationId = getCorrelationId() ?? user.id;
+
+    await withTransaction(async (client) => {
+      await authTokenRepository.invalidateActiveForUser(user.id, tokenType, client);
+      await authTokenRepository.create(
+        {
+          id: tokenId,
+          userId: user.id,
+          tokenHash,
+          type: tokenType,
+          expiresAt,
+        },
+        client,
+      );
+
+      await outboxRepository.insert(
+        {
+          eventType: outboxEventType,
+          payload: {
+            correlationId,
+            actorId: user.id,
+            enqueuedAt: new Date().toISOString(),
+            userId: user.id,
+            email: user.email,
+            name: user.full_name,
+            token: rawToken,
+          },
+        },
+        client,
+      );
+    });
+
+    outboxRelayService.kick();
+  }
+
+  /**
+   * Generates a 24h email verification token and enqueues an email via the outbox.
+   * Silently no-ops for unknown or already-verified emails to prevent user enumeration.
+   */
+  async resendVerification(email: string): Promise<void> {
+    const user = await userRepository.findByEmail(email);
+    if (!user || user.is_verified) {
+      return;
+    }
+    await this.issueAuthTokenAndEnqueue(
+      user,
+      "EMAIL_VERIFICATION",
+      24 * 60 * 60 * 1000,
+      "job.email_verification",
+    );
+  }
+
+  /**
+   * Atomically consumes a single-use verification token and marks the user verified.
+   */
+  async verifyEmail(rawToken: string): Promise<void> {
+    const tokenHash = hashToken(rawToken);
+
+    await withTransaction(async (client) => {
+      const consumed = await authTokenRepository.consumeToken(
+        tokenHash,
+        "EMAIL_VERIFICATION",
+        client,
+      );
+      if (!consumed) {
+        throw new BadRequestError(
+          "Verification token is invalid or has expired",
+          "INVALID_VERIFICATION_TOKEN",
+        );
+      }
+
+      await userRepository.markVerified(consumed.user_id, client);
+    });
+  }
+
+  /**
+   * Generates a 1-hour password reset token and enqueues an email via the outbox.
+   * Always succeeds silently to prevent user enumeration.
+   */
+  async forgotPassword(email: string): Promise<void> {
+    const user = await userRepository.findByEmail(email);
+    if (!user) {
+      return;
+    }
+    await this.issueAuthTokenAndEnqueue(
+      user,
+      "PASSWORD_RESET",
+      60 * 60 * 1000,
+      "job.password_reset",
+    );
+  }
+
+  /**
+   * Consumes a 1-hour reset token, updates password hash, revokes ALL active sessions,
+   * and sets `denylist:user_before:<userId>` in Redis to invalidate all active JWTs.
+   */
+  async resetPassword(rawToken: string, newPassword: string): Promise<void> {
+    const tokenHash = hashToken(rawToken);
+    // Hash with Argon2id outside DB transaction to avoid holding connections
+    const newPasswordHash = await hashPassword(newPassword);
+
+    const userId = await withTransaction(async (client) => {
+      const consumed = await authTokenRepository.consumeToken(tokenHash, "PASSWORD_RESET", client);
+      if (!consumed) {
+        throw new BadRequestError(
+          "Password reset token is invalid or has expired",
+          "INVALID_RESET_TOKEN",
+        );
+      }
+
+      await userRepository.updatePasswordHash(consumed.user_id, newPasswordHash, client);
+      await sessionRepository.revokeAllForUser(consumed.user_id, client);
+      return consumed.user_id;
+    });
+
+    // Invalidate all existing access JWTs issued before this timestamp (15m TTL)
+    await redis.setex(`denylist:user_before:${userId}`, 15 * 60, String(Date.now()));
+    logger.info({ userId }, "Password reset completed; all sessions and JWTs revoked");
   }
 }
 

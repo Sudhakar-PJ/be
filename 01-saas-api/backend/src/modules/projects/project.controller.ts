@@ -82,6 +82,47 @@ export class ProjectController {
 
     res.status(204).send();
   }
+
+  async addMember(req: Request, res: Response): Promise<void> {
+    const { userId, role } = req.body as {
+      userId: string;
+      role: "LEAD" | "CONTRIBUTOR" | "VIEWER";
+    };
+    await this.service.addMember(req.tenant!.id, req.params.id as string, userId, role);
+    res.status(201).json({ status: "success", message: "Project member added" });
+  }
+
+  async removeMember(req: Request, res: Response): Promise<void> {
+    await this.service.removeMember(
+      req.tenant!.id,
+      req.params.id as string,
+      req.params.userId as string,
+    );
+    res.status(204).send();
+  }
+
+  async listMembers(req: Request, res: Response): Promise<void> {
+    const members = await this.service.listMembers(req.tenant!.id, req.params.id as string);
+    res.status(200).json({ status: "success", data: { members } });
+  }
+
+  async archiveProject(req: Request, res: Response): Promise<void> {
+    const project = await this.service.setProjectStatus(
+      req.tenant!.id,
+      req.params.id as string,
+      "ARCHIVED",
+    );
+    res.status(200).json({ status: "success", data: { project } });
+  }
+
+  async unarchiveProject(req: Request, res: Response): Promise<void> {
+    const project = await this.service.setProjectStatus(
+      req.tenant!.id,
+      req.params.id as string,
+      "ACTIVE",
+    );
+    res.status(200).json({ status: "success", data: { project } });
+  }
 }
 
 export const projectController = new ProjectController();

@@ -23,6 +23,8 @@ export const createProjectSchema = z.object({
       .trim()
       .max(1000, "Description cannot exceed 1000 characters")
       .optional(),
+    visibility: z.enum(["WORKSPACE", "PRIVATE"]).default("WORKSPACE"),
+    leadId: z.string().uuid("Invalid lead ID").optional(),
   }),
 });
 
@@ -43,6 +45,8 @@ export const updateProjectSchema = z.object({
         .trim()
         .max(1000, "Description cannot exceed 1000 characters")
         .optional(),
+      leadId: z.string().uuid("Invalid lead ID").nullable().optional(),
+      visibility: z.enum(["WORKSPACE", "PRIVATE"]).optional(),
     })
     .refine((data) => Object.keys(data).length > 0, {
       message: "At least one field (name or description) must be provided for update",
@@ -54,6 +58,41 @@ export const projectIdParamSchema = z.object({
     id: z.string().uuid("Invalid project ID. Must be a valid UUID."),
   }),
 });
+
+export const addProjectMemberSchema = z.object({
+  params: z.object({
+    id: z.string().uuid("Invalid project ID"),
+  }),
+  body: z.object({
+    userId: z.string().uuid("Invalid user ID"),
+    role: z.enum(["LEAD", "CONTRIBUTOR", "VIEWER"]).default("CONTRIBUTOR"),
+  }),
+});
+
+export const projectMemberParamsSchema = z.object({
+  params: z.object({
+    id: z.string().uuid("Invalid project ID"),
+    userId: z.string().uuid("Invalid user ID"),
+  }),
+});
+
+export type ProjectVisibility = "WORKSPACE" | "PRIVATE";
+export type ProjectStatus = "ACTIVE" | "ARCHIVED";
+export type ProjectMemberRole = "LEAD" | "CONTRIBUTOR" | "VIEWER";
+
+export interface ProjectResponse {
+  id: string;
+  tenantId: string;
+  name: string;
+  key: string;
+  description: string | null;
+  leadId: string | null;
+  status: ProjectStatus;
+  visibility: ProjectVisibility;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
 
 export type CreateProjectInput = z.infer<typeof createProjectSchema>["body"];
 export type UpdateProjectInput = z.infer<typeof updateProjectSchema>["body"];

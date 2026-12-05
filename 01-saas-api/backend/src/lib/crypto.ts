@@ -17,12 +17,14 @@ export interface AccessTokenPayload {
   sub: string; // User UUID
   email: string;
   role?: string;
+  authMethod?: "password" | "oidc";
 }
 
 export interface DecodedAccessToken extends AccessTokenPayload {
   jti: string;
   iat: number;
   exp: number;
+  issuedAtMs?: number;
 }
 
 /**
@@ -111,7 +113,7 @@ export function signAccessToken(payload: AccessTokenPayload): string {
     jwtid: crypto.randomUUID(),
   };
 
-  return jwt.sign(payload, privateKey, signOptions);
+  return jwt.sign({ ...payload, issuedAtMs: Date.now() }, privateKey, signOptions);
 }
 
 /**
@@ -148,6 +150,63 @@ export function verifyAccessToken(
       throw new UnauthorizedError("Invalid access token", "INVALID_TOKEN");
     }
     throw new UnauthorizedError("Token verification failed", "UNAUTHORIZED");
+  }
+}
+
+const MFA_TOKEN_AUDIENCE = "saas-api-mfa";
+
+export interface MfaChallengePayload {
+  sub: string;
+  email: string;
+  purpose: "mfa_challenge";
+}
+
+export function signMfaToken(payload: { sub: string; email: string }): string {
+  const privateKey = normalizeKey(env.JWT_ACCESS_PRIVATE_KEY);
+  return jwt.sign(
+    { sub: payload.sub, email: payload.email, purpose: "mfa_challenge" },
+    privateKey,
+    {
+      algorithm: "RS256",
+      keyid: env.JWT_KEY_ID,
+      issuer: env.JWT_ISSUER,
+      audience: MFA_TOKEN_AUDIENCE,
+      expiresIn: "5m",
+      jwtid: crypto.randomUUID(),
+    },
+  );
+}
+
+export function verifyMfaToken(token: string): MfaChallengePayload {
+  const decoded = jwt.decode(token, { complete: true });
+  if (!decoded || typeof decoded === "string") {
+    throw new UnauthorizedError("Invalid MFA challenge token", "INVALID_MFA_TOKEN");
+  }
+
+  const kid = decoded.header.kid;
+  const publicKey = kid ? getJwtPublicKeyring().get(kid) : undefined;
+  if (!publicKey) {
+    throw new UnauthorizedError("Unknown or missing MFA signing key", "INVALID_MFA_TOKEN");
+  }
+
+  try {
+    const verified = jwt.verify(token, publicKey, {
+      algorithms: ["RS256"],
+      issuer: env.JWT_ISSUER,
+      audience: MFA_TOKEN_AUDIENCE,
+    }) as MfaChallengePayload;
+
+    if (verified.purpose !== "mfa_challenge") {
+      throw new UnauthorizedError("Invalid MFA token purpose", "INVALID_MFA_TOKEN");
+    }
+
+    return verified;
+  } catch (error) {
+    if (error instanceof UnauthorizedError) throw error;
+    if (error instanceof jwt.TokenExpiredError) {
+      throw new UnauthorizedError("MFA challenge token has expired", "MFA_TOKEN_EXPIRED");
+    }
+    throw new UnauthorizedError("Invalid MFA challenge token", "INVALID_MFA_TOKEN");
   }
 }
 
