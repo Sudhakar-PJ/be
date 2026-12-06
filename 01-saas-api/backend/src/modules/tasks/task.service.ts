@@ -784,8 +784,21 @@ export class TaskService {
         client,
       );
 
+      await auditService.recordInTransaction(client, {
+        tenantId,
+        actorId: userId,
+        action: "task.relation_added",
+        resourceType: "task",
+        resourceId: sourceTaskId,
+        payload: {
+          relationId: created.id,
+          relationType: input.relationType,
+          targetTaskId: input.targetTaskId,
+        },
+      });
+
       return toTaskRelationResponse(created);
-    });
+    }).finally(() => this.outboxRelay.kick());
   }
 
   /**
@@ -809,8 +822,27 @@ export class TaskService {
   /**
    * Deletes a task relation by ID.
    */
-  async deleteRelation(tenantId: string, taskId: string, relationId: string): Promise<void> {
-    const deleted = await this.relationRepo.delete(tenantId, taskId, relationId);
+  async deleteRelation(
+    tenantId: string,
+    taskId: string,
+    relationId: string,
+    actorId: string | null,
+  ): Promise<void> {
+    const deleted = await withTenantTransaction(tenantId, async (client) => {
+      const ok = await this.relationRepo.delete(tenantId, taskId, relationId, client);
+      if (ok) {
+        await auditService.recordInTransaction(client, {
+          tenantId,
+          actorId,
+          action: "task.relation_removed",
+          resourceType: "task",
+          resourceId: taskId,
+          payload: { relationId },
+        });
+      }
+      return ok;
+    });
+    this.outboxRelay.kick();
     if (!deleted) {
       throw new NotFoundError(
         `Relation with ID '${relationId}' was not found on task '${taskId}'`,

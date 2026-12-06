@@ -1,4 +1,6 @@
+import crypto from "crypto";
 import { uuidv7 } from "uuidv7";
+import { withTransaction } from "../../config/database";
 import { logger } from "../../config/logger";
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from "../../lib/apiError";
 import { invalidateCache, patCacheKey, tenantMembershipCacheKey } from "../../lib/cache";
@@ -6,6 +8,8 @@ import { generateOpaqueToken, hashToken } from "../../lib/crypto";
 import { type TenantRole } from "../../types/express";
 import { tenantRepository } from "./tenant.repository";
 import { userRepository } from "../users/user.repository";
+import { auditService } from "../audit/audit.service";
+import { outboxRelayService } from "../../services/outbox-relay.service";
 import {
   type CreateInvitationInput,
   type CreateTenantInput,
@@ -13,6 +17,15 @@ import {
 } from "./tenant.schema";
 
 const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+
+/**
+ * Audit entries are immutable and outlive GDPR erasure, so they never store an
+ * invitee's email in clear: a SHA-256 of the normalised address still lets an
+ * investigator match an entry to a known address.
+ */
+function emailFingerprint(email: string): string {
+  return crypto.createHash("sha256").update(email.trim().toLowerCase()).digest("hex");
+}
 
 export class TenantService {
   /**
@@ -32,13 +45,28 @@ export class TenantService {
   }
 
   async createWorkspace(userId: string, input: CreateTenantInput) {
-    const tenant = await tenantRepository.createWorkspace({
-      id: uuidv7(),
-      name: input.name,
-      slug: input.slug,
-      avatarUrl: input.avatarUrl,
-      ownerUserId: userId,
+    const tenant = await withTransaction(async (client) => {
+      const created = await tenantRepository.createWorkspace(
+        {
+          id: uuidv7(),
+          name: input.name,
+          slug: input.slug,
+          avatarUrl: input.avatarUrl,
+          ownerUserId: userId,
+        },
+        client,
+      );
+      await auditService.recordInTransaction(client, {
+        tenantId: created.id,
+        actorId: userId,
+        action: "workspace.created",
+        resourceType: "workspace",
+        resourceId: created.id,
+        payload: { name: created.name, slug: created.slug },
+      });
+      return created;
     });
+    outboxRelayService.kick();
     logger.info({ tenantId: tenant.id, userId, slug: tenant.slug }, "Workspace created");
     return tenant;
   }
@@ -55,8 +83,18 @@ export class TenantService {
     return summary;
   }
 
-  async updateWorkspace(tenantId: string, input: UpdateTenantInput) {
-    const updated = await tenantRepository.updateTenant(tenantId, input);
+  async updateWorkspace(tenantId: string, input: UpdateTenantInput, actorId: string | null) {
+    const updated = await tenantRepository.updateTenant(tenantId, input, (client) =>
+      auditService.recordInTransaction(client, {
+        tenantId,
+        actorId,
+        action: "workspace.updated",
+        resourceType: "workspace",
+        resourceId: tenantId,
+        payload: { updates: input },
+      }),
+    );
+    outboxRelayService.kick();
     if (!updated) {
       throw new NotFoundError("Workspace not found", "TENANT_NOT_FOUND");
     }
@@ -65,14 +103,27 @@ export class TenantService {
 
   async createInvitation(tenantId: string, invitedBy: string, input: CreateInvitationInput) {
     const { rawToken, tokenHash } = generateOpaqueToken();
-    const invite = await tenantRepository.createInvitation(tenantId, {
-      id: uuidv7(),
-      email: input.email,
-      role: input.role,
-      tokenHash,
-      invitedBy,
-      expiresAt: new Date(Date.now() + INVITATION_TTL_MS),
-    });
+    const invite = await tenantRepository.createInvitation(
+      tenantId,
+      {
+        id: uuidv7(),
+        email: input.email,
+        role: input.role,
+        tokenHash,
+        invitedBy,
+        expiresAt: new Date(Date.now() + INVITATION_TTL_MS),
+      },
+      (client, row) =>
+        auditService.recordInTransaction(client, {
+          tenantId,
+          actorId: invitedBy,
+          action: "invitation.created",
+          resourceType: "invitation",
+          resourceId: row.id,
+          payload: { emailSha256: emailFingerprint(row.email), role: row.role },
+        }),
+    );
+    outboxRelayService.kick();
 
     logger.info(
       { tenantId, inviteId: invite.id, email: invite.email, role: invite.role },
@@ -96,8 +147,22 @@ export class TenantService {
     return tenantRepository.listPendingInvitations(tenantId);
   }
 
-  async revokeInvitation(tenantId: string, inviteId: string): Promise<void> {
-    const revoked = await tenantRepository.revokeInvitation(tenantId, inviteId);
+  async revokeInvitation(
+    tenantId: string,
+    inviteId: string,
+    actorId: string | null,
+  ): Promise<void> {
+    const revoked = await tenantRepository.revokeInvitation(tenantId, inviteId, (client, row) =>
+      auditService.recordInTransaction(client, {
+        tenantId,
+        actorId,
+        action: "invitation.revoked",
+        resourceType: "invitation",
+        resourceId: inviteId,
+        payload: { emailSha256: emailFingerprint(row.email), role: row.role },
+      }),
+    );
+    outboxRelayService.kick();
     if (!revoked) {
       throw new NotFoundError("Pending invitation not found", "INVITATION_NOT_FOUND");
     }
@@ -154,7 +219,17 @@ export class TenantService {
       invite.tenant_id,
       userId,
       invite.role,
+      (client) =>
+        auditService.recordInTransaction(client, {
+          tenantId: invite.tenant_id,
+          actorId: userId,
+          action: "member.joined",
+          resourceType: "member",
+          resourceId: userId,
+          payload: { role: invite.role, invitationId: invite.id },
+        }),
     );
+    outboxRelayService.kick();
     if (!accepted) {
       throw new ConflictError("Invitation has already been consumed", "INVITATION_ALREADY_USED");
     }
@@ -172,8 +247,27 @@ export class TenantService {
     return tenantRepository.listMembers(tenantId);
   }
 
-  async updateMemberRole(tenantId: string, targetUserId: string, role: TenantRole): Promise<void> {
-    const outcome = await tenantRepository.updateMemberRole(tenantId, targetUserId, role);
+  async updateMemberRole(
+    tenantId: string,
+    targetUserId: string,
+    role: TenantRole,
+    actorId: string | null,
+  ): Promise<void> {
+    const outcome = await tenantRepository.updateMemberRole(
+      tenantId,
+      targetUserId,
+      role,
+      (client, { previousRole }) =>
+        auditService.recordInTransaction(client, {
+          tenantId,
+          actorId,
+          action: "member.role_changed",
+          resourceType: "member",
+          resourceId: targetUserId,
+          payload: { from: previousRole, to: role },
+        }),
+    );
+    outboxRelayService.kick();
     if (outcome === "NOT_FOUND") {
       throw new NotFoundError("Workspace member not found", "MEMBER_NOT_FOUND");
     }
@@ -186,8 +280,25 @@ export class TenantService {
     await this.invalidateMemberAccess(tenantId, targetUserId);
   }
 
-  async removeMember(tenantId: string, targetUserId: string): Promise<void> {
-    const result = await tenantRepository.removeMember(tenantId, targetUserId);
+  async removeMember(
+    tenantId: string,
+    targetUserId: string,
+    actorId: string | null,
+  ): Promise<void> {
+    const result = await tenantRepository.removeMember(
+      tenantId,
+      targetUserId,
+      (client, { previousRole, revokedPats }) =>
+        auditService.recordInTransaction(client, {
+          tenantId,
+          actorId,
+          action: "member.removed",
+          resourceType: "member",
+          resourceId: targetUserId,
+          payload: { previousRole, revokedPats },
+        }),
+    );
+    outboxRelayService.kick();
     const outcome = result.outcome;
     if (outcome === "NOT_FOUND") {
       throw new NotFoundError("Workspace member not found", "MEMBER_NOT_FOUND");
@@ -213,7 +324,21 @@ export class TenantService {
     if (currentOwnerId === newOwnerId) {
       throw new BadRequestError("Cannot transfer ownership to yourself", "INVALID_TRANSFER");
     }
-    const outcome = await tenantRepository.transferOwnership(tenantId, currentOwnerId, newOwnerId);
+    const outcome = await tenantRepository.transferOwnership(
+      tenantId,
+      currentOwnerId,
+      newOwnerId,
+      (client) =>
+        auditService.recordInTransaction(client, {
+          tenantId,
+          actorId: currentOwnerId,
+          action: "workspace.ownership_transferred",
+          resourceType: "workspace",
+          resourceId: tenantId,
+          payload: { from: currentOwnerId, to: newOwnerId },
+        }),
+    );
+    outboxRelayService.kick();
     if (outcome === "TARGET_NOT_MEMBER") {
       throw new NotFoundError("Target user is not a member of this workspace", "MEMBER_NOT_FOUND");
     }

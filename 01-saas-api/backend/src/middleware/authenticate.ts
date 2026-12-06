@@ -143,6 +143,7 @@ async function authenticatePat(token: string, req: Request): Promise<void> {
   const store = getRequestContext();
   if (store) {
     store.userId = pat.user_id;
+    store.authType = "PAT";
     store.tenantId = pat.tenant_id;
     store.tenantRole = pat.tenant_role;
   }
@@ -203,6 +204,7 @@ async function authenticateJwt(token: string, req: Request): Promise<void> {
   const store = getRequestContext();
   if (store) {
     store.userId = decoded.sub;
+    store.authType = "JWT";
   }
 }
 

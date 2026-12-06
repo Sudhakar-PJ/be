@@ -6,6 +6,8 @@ import { asyncHandler } from "../../lib/asyncHandler";
 import { authenticate, requireScope } from "../../middleware/authenticate";
 import { requireRole, requireTenant } from "../../middleware/tenant";
 import { validate } from "../../middleware/validate";
+import { auditService } from "../audit/audit.service";
+import { outboxRelayService } from "../../services/outbox-relay.service";
 
 export interface TrashItem {
   id: string;
@@ -139,6 +141,13 @@ trashRouter.post(
            WHERE tenant_id = $1 AND id = $2;`,
           [tenantId, itemId],
         );
+        await auditService.recordInTransaction(client, {
+          tenantId,
+          actorId: req.user!.id,
+          action: "project.restored",
+          resourceType: "project",
+          resourceId: itemId,
+        });
         return { id: itemId, entityType: "PROJECT" as const };
       }
 
@@ -208,8 +217,17 @@ trashRouter.post(
         [tenantId, itemId],
       );
 
+      await auditService.recordInTransaction(client, {
+        tenantId,
+        actorId: req.user!.id,
+        action: "task.restored",
+        resourceType: "task",
+        resourceId: itemId,
+      });
+
       return { id: itemId, entityType: "TASK" as const };
     });
+    outboxRelayService.kick();
 
     res.status(200).json({
       status: "success",

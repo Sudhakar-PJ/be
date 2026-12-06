@@ -9,7 +9,7 @@ export class CustomFieldController {
     const tenantId = req.tenant!.id;
     const body = req.body as CreateCustomFieldInput;
 
-    const customField = await this.service.createDefinition(tenantId, body);
+    const customField = await this.service.createDefinition(tenantId, body, req.user!.id);
     res.status(201).json({
       status: "success",
       data: { customField },
@@ -31,7 +31,7 @@ export class CustomFieldController {
     const tenantId = req.tenant!.id;
     const id = req.params.id as string;
 
-    await this.service.deleteDefinition(tenantId, id);
+    await this.service.deleteDefinition(tenantId, id, req.user!.id);
     res.status(204).send();
   }
 }

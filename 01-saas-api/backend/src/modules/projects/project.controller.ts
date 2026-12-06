@@ -91,7 +91,13 @@ export class ProjectController {
       userId: string;
       role: "LEAD" | "CONTRIBUTOR" | "VIEWER";
     };
-    await this.service.addMember(req.tenant!.id, req.params.id as string, userId, role);
+    await this.service.addMember(
+      req.tenant!.id,
+      req.params.id as string,
+      userId,
+      role,
+      req.user!.id,
+    );
     res.status(201).json({ status: "success", message: "Project member added" });
   }
 
@@ -100,6 +106,7 @@ export class ProjectController {
       req.tenant!.id,
       req.params.id as string,
       req.params.userId as string,
+      req.user!.id,
     );
     res.status(204).send();
   }
@@ -114,6 +121,7 @@ export class ProjectController {
       req.tenant!.id,
       req.params.id as string,
       "ARCHIVED",
+      req.user!.id,
     );
     res.status(200).json({ status: "success", data: { project } });
   }
@@ -123,6 +131,7 @@ export class ProjectController {
       req.tenant!.id,
       req.params.id as string,
       "ACTIVE",
+      req.user!.id,
     );
     res.status(200).json({ status: "success", data: { project } });
   }

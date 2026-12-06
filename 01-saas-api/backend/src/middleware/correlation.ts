@@ -32,7 +32,16 @@ export function correlationMiddleware(req: Request, res: Response, next: NextFun
 
   res.setHeader(CORRELATION_HEADER, correlationId);
 
-  asyncLocalStorage.run({ correlationId }, () => {
-    next();
-  });
+  const userAgent = req.headers["user-agent"];
+  asyncLocalStorage.run(
+    {
+      correlationId,
+      // Picked up by audit/security logging so call sites need not thread them through.
+      ipAddress: req.ip ?? req.socket.remoteAddress ?? undefined,
+      userAgent: typeof userAgent === "string" ? userAgent : undefined,
+    },
+    () => {
+      next();
+    },
+  );
 }

@@ -8,7 +8,11 @@ vi.mock("../../src/config/logger", () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
-import { canonicalizeJson, computeAuditHash, GENESIS_HASH } from "../../src/modules/audit/audit.service";
+import {
+  canonicalizeJson,
+  computeAuditHash,
+  GENESIS_HASH,
+} from "../../src/modules/audit/audit.service";
 
 describe("audit hash chain primitives", () => {
   it("canonicalizes JSON deterministically regardless of key order", () => {
@@ -43,6 +47,8 @@ describe("audit hash chain primitives", () => {
     // Mutating any field breaks the hash
     expect(computeAuditHash({ ...base, action: "task.deleted" })).not.toBe(h1);
     expect(computeAuditHash({ ...base, previousHash: "1".repeat(64) })).not.toBe(h1);
-    expect(computeAuditHash({ ...base, payload: { title: "Tampered", priority: "HIGH" } })).not.toBe(h1);
+    expect(
+      computeAuditHash({ ...base, payload: { title: "Tampered", priority: "HIGH" } }),
+    ).not.toBe(h1);
   });
 });

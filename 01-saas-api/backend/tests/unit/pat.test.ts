@@ -8,7 +8,9 @@ describe("PAT generation and scope algebra", () => {
     expect(pat.rawToken.startsWith(PAT_PREFIX)).toBe(true);
     // 32 random bytes = 64 hex chars + prefix length
     expect(pat.rawToken.length).toBe(PAT_PREFIX.length + 64);
-    expect(pat.tokenPreview).toBe(`${PAT_PREFIX}${pat.rawToken.slice(PAT_PREFIX.length, PAT_PREFIX.length + 4)}...`);
+    expect(pat.tokenPreview).toBe(
+      `${PAT_PREFIX}${pat.rawToken.slice(PAT_PREFIX.length, PAT_PREFIX.length + 4)}...`,
+    );
     expect(pat.tokenHash).toMatch(/^[a-f0-9]{64}$/);
     expect(hashPat(pat.rawToken)).toBe(pat.tokenHash);
   });

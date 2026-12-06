@@ -12,6 +12,12 @@ import {
 } from "../../services/user-access.service";
 import { type TenantRole } from "../../types/express";
 
+/**
+ * Runs inside a repository method's own transaction, only when the change happened.
+ * Used to write the audit intent atomically with the change it records.
+ */
+export type OnChanged<T = void> = (client: PoolClient, info: T) => Promise<void>;
+
 export interface TenantRecord {
   id: string;
   name: string;
@@ -138,6 +144,7 @@ export class TenantRepository {
       slug?: string | undefined;
       avatarUrl?: string | null | undefined;
     },
+    onChanged?: OnChanged<TenantRecord>,
   ): Promise<TenantRecord | null> {
     const sets: string[] = [];
     const values: unknown[] = [tenantId];
@@ -166,14 +173,18 @@ export class TenantRepository {
     }
 
     sets.push("updated_at = CURRENT_TIMESTAMP");
-    const result = await pool.query<TenantRecord>(
-      `UPDATE tenants
-       SET ${sets.join(", ")}
-       WHERE id = $1 AND deleted_at IS NULL
-       RETURNING id, name, slug, avatar_url, enforce_2fa, sso_required, deleted_at, created_at, updated_at;`,
-      values,
-    );
-    return result.rows[0] ?? null;
+    return withTransaction(async (client) => {
+      const result = await client.query<TenantRecord>(
+        `UPDATE tenants
+         SET ${sets.join(", ")}
+         WHERE id = $1 AND deleted_at IS NULL
+         RETURNING id, name, slug, avatar_url, enforce_2fa, sso_required, deleted_at, created_at, updated_at;`,
+        values,
+      );
+      const row = result.rows[0] ?? null;
+      if (row && onChanged) await onChanged(client, row);
+      return row;
+    });
   }
 
   async listMembers(tenantId: string): Promise<TenantMemberDetailRecord[]> {
@@ -198,6 +209,7 @@ export class TenantRepository {
       invitedBy: string;
       expiresAt: Date;
     },
+    onChanged?: OnChanged<InvitationRecord>,
   ): Promise<InvitationRecord> {
     return withTenantTransaction(tenantId, async (client) => {
       const result = await client.query<InvitationRecord>(
@@ -216,6 +228,7 @@ export class TenantRepository {
       );
       const row = result.rows[0];
       if (!row) throw new Error("Failed to create invitation");
+      if (onChanged) await onChanged(client, row);
       return row;
     });
   }
@@ -233,15 +246,23 @@ export class TenantRepository {
     });
   }
 
-  async revokeInvitation(tenantId: string, inviteId: string): Promise<boolean> {
+  async revokeInvitation(
+    tenantId: string,
+    inviteId: string,
+    onChanged?: OnChanged<{ email: string; role: string }>,
+  ): Promise<boolean> {
     return withTenantTransaction(tenantId, async (client) => {
-      const result = await client.query(
+      const result = await client.query<{ email: string; role: string }>(
         `UPDATE tenant_invitations
          SET status = 'REVOKED', updated_at = CURRENT_TIMESTAMP
-         WHERE id = $1 AND tenant_id = $2 AND status = 'PENDING';`,
+         WHERE id = $1 AND tenant_id = $2 AND status = 'PENDING'
+         RETURNING email, role;`,
         [inviteId, tenantId],
       );
-      return (result.rowCount ?? 0) > 0;
+      const row = result.rows[0];
+      if (!row) return false;
+      if (onChanged) await onChanged(client, row);
+      return true;
     });
   }
 
@@ -259,6 +280,7 @@ export class TenantRepository {
     tenantId: string,
     userId: string,
     role: "ADMIN" | "MEMBER" | "VIEWER",
+    onChanged?: OnChanged,
   ): Promise<boolean> {
     return withTenantTransaction(tenantId, async (client) => {
       const updateRes = await client.query(
@@ -278,6 +300,7 @@ export class TenantRepository {
          ON CONFLICT (tenant_id, user_id) DO NOTHING;`,
         [tenantId, userId, role],
       );
+      if (onChanged) await onChanged(client, undefined);
       return true;
     });
   }
@@ -286,6 +309,7 @@ export class TenantRepository {
     tenantId: string,
     targetUserId: string,
     newRole: TenantRole,
+    onChanged?: OnChanged<{ previousRole: TenantRole }>,
   ): Promise<"OK" | "NOT_FOUND" | "LAST_OWNER"> {
     return withTransaction(async (client) => {
       await client.query(`SELECT id FROM tenants WHERE id = $1 FOR UPDATE;`, [tenantId]);
@@ -311,6 +335,7 @@ export class TenantRepository {
         `UPDATE tenant_members SET role = $3 WHERE tenant_id = $1 AND user_id = $2;`,
         [tenantId, targetUserId, newRole],
       );
+      if (onChanged) await onChanged(client, { previousRole: existing.role });
       return "OK";
     });
   }
@@ -318,6 +343,7 @@ export class TenantRepository {
   async removeMember(
     tenantId: string,
     targetUserId: string,
+    onChanged?: OnChanged<{ previousRole: TenantRole; revokedPats: number }>,
   ): Promise<
     { outcome: "OK"; patTokenHashes: string[] } | { outcome: "NOT_FOUND" | "LAST_OWNER" }
   > {
@@ -351,6 +377,12 @@ export class TenantRepository {
       await setSystemTenantContext(client, tenantId);
       await deleteUserProjectMembershipsInCurrentTenant(client, tenantId, targetUserId);
       const patTokenHashes = await revokeUserPatsInCurrentTenant(client, tenantId, targetUserId);
+      if (onChanged) {
+        await onChanged(client, {
+          previousRole: existing.role,
+          revokedPats: patTokenHashes.length,
+        });
+      }
       return { outcome: "OK" as const, patTokenHashes };
     });
   }
@@ -366,6 +398,7 @@ export class TenantRepository {
     tenantId: string,
     currentOwnerId: string,
     newOwnerId: string,
+    onChanged?: OnChanged,
   ): Promise<"OK" | "TARGET_NOT_MEMBER"> {
     return withTransaction(async (client) => {
       await client.query(`SELECT id FROM tenants WHERE id = $1 FOR UPDATE;`, [tenantId]);
@@ -384,6 +417,7 @@ export class TenantRepository {
         `UPDATE tenant_members SET role = 'ADMIN' WHERE tenant_id = $1 AND user_id = $2;`,
         [tenantId, currentOwnerId],
       );
+      if (onChanged) await onChanged(client, undefined);
       return "OK";
     });
   }

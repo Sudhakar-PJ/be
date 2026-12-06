@@ -224,7 +224,9 @@ export class WebhookRepository {
       let paramIndex = 2;
 
       if (cursorPayload) {
-        conditions.push(`(created_at, id) < ($${paramIndex++}::timestamptz, $${paramIndex++}::uuid)`);
+        conditions.push(
+          `(created_at, id) < ($${paramIndex++}::timestamptz, $${paramIndex++}::uuid)`,
+        );
         values.push(cursorPayload.createdAt, cursorPayload.id);
       }
 

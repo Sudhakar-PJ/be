@@ -1,4 +1,5 @@
 import { uuidv7 } from "uuidv7";
+import { withTenantTransaction } from "../../config/database";
 import { logger } from "../../config/logger";
 import { ForbiddenError, NotFoundError } from "../../lib/apiError";
 import { generatePat } from "../../lib/pat";
@@ -12,6 +13,8 @@ import { PatRepository, patRepository, toPatSummaryResponse } from "./pat.reposi
 import { patsCreatedTotal } from "../../metrics/business.metrics";
 import { type KeysetOptions, type PaginatedResult } from "../../lib/pagination";
 import { invalidateCache, patCacheKey } from "../../lib/cache";
+import { auditService } from "../audit/audit.service";
+import { outboxRelayService } from "../../services/outbox-relay.service";
 
 export class PatService {
   constructor(private readonly patRepo: PatRepository = patRepository) {}
@@ -32,15 +35,37 @@ export class PatService {
     const patId = uuidv7();
 
     // 3. Persist token hash and metadata under RLS transaction
-    const record = await this.patRepo.create(tenantId, {
-      id: patId,
-      userId,
-      name: input.name,
-      tokenHash,
-      tokenPreview,
-      scopes: input.scopes,
-      expiresAt: input.expiresAt,
+    const record = await withTenantTransaction(tenantId, async (client) => {
+      const created = await this.patRepo.create(
+        tenantId,
+        {
+          id: patId,
+          userId,
+          name: input.name,
+          tokenHash,
+          tokenPreview,
+          scopes: input.scopes,
+          expiresAt: input.expiresAt,
+        },
+        client,
+      );
+      // Preview (non-secret prefix) only; never the token or its hash.
+      await auditService.recordInTransaction(client, {
+        tenantId,
+        actorId: userId,
+        action: "pat.created",
+        resourceType: "pat",
+        resourceId: patId,
+        payload: {
+          name: input.name,
+          scopes: input.scopes,
+          tokenPreview,
+          expiresAt: input.expiresAt ?? null,
+        },
+      });
+      return created;
     });
+    outboxRelayService.kick();
 
     logger.info(
       { patId, tenantId, userId, tokenPreview, scopes: input.scopes },
@@ -131,7 +156,20 @@ export class PatService {
       );
     }
 
-    await this.patRepo.revoke(tenantId, patId);
+    await withTenantTransaction(tenantId, async (client) => {
+      const revoked = await this.patRepo.revoke(tenantId, patId, client);
+      if (revoked) {
+        await auditService.recordInTransaction(client, {
+          tenantId,
+          actorId: userId,
+          action: "pat.revoked",
+          resourceType: "pat",
+          resourceId: patId,
+          payload: { ownerId: record.user_id, tokenPreview: record.token_preview },
+        });
+      }
+    });
+    outboxRelayService.kick();
     await invalidateCache(patCacheKey(record.token_hash));
 
     logger.info(

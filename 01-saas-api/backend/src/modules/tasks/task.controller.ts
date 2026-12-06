@@ -229,7 +229,7 @@ export class TaskController {
     const taskId = req.params.id as string;
     const relationId = req.params.relationId as string;
 
-    await this.service.deleteRelation(tenantId, taskId, relationId);
+    await this.service.deleteRelation(tenantId, taskId, relationId, req.user!.id);
 
     res.status(204).send();
   }

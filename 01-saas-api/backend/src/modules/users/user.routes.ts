@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { asyncHandler } from "../../lib/asyncHandler";
 import { authenticate, requireUserSession } from "../../middleware/authenticate";
+import { paginationQuerySchema } from "../../lib/pagination";
 import { validate } from "../../middleware/validate";
 import { userController } from "./user.controller";
 import {
@@ -35,6 +36,13 @@ userRouter.post(
 userRouter.get(
   "/me/sessions",
   asyncHandler((req, res) => userController.listSessions(req, res)),
+);
+
+// Own account activity: sign-ins, failed sign-ins, password/MFA changes, revocations.
+userRouter.get(
+  "/me/security-events",
+  validate(paginationQuerySchema),
+  asyncHandler((req, res) => userController.listSecurityEvents(req, res)),
 );
 
 // IMPORTANT: Mount /other BEFORE /:id so Express doesn't match "other" as :id

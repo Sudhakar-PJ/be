@@ -6,6 +6,11 @@ export interface RequestContext {
   userId?: string | undefined;
   tenantId?: string | undefined;
   tenantRole?: TenantRole | undefined;
+  /** How the request authenticated (set by authenticate()). */
+  authType?: "JWT" | "PAT" | undefined;
+  /** Client IP as resolved by Express (honours `trust proxy`). */
+  ipAddress?: string | undefined;
+  userAgent?: string | undefined;
 }
 
 export const asyncLocalStorage = new AsyncLocalStorage<RequestContext>();

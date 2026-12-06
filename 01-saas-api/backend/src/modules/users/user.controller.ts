@@ -1,4 +1,6 @@
 import { type Request, type Response } from "express";
+import { type PaginationQuery } from "../../lib/pagination";
+import { securityEventService } from "../security-events/security-event.service";
 import { type ChangePasswordInput, type UpdateProfileInput } from "./user.schema";
 import { userService, UserService } from "./user.service";
 import { assertRecentlyAuthenticated } from "../auth/reauth";
@@ -37,6 +39,15 @@ export class UserController {
     res.status(200).json({
       status: "success",
       data: { sessions },
+    });
+  }
+
+  async listSecurityEvents(req: Request, res: Response): Promise<void> {
+    const { cursor, limit } = req.query as unknown as PaginationQuery;
+    const result = await securityEventService.listForUser(req.user!.id, { cursor, limit });
+    res.status(200).json({
+      status: "success",
+      data: { events: result.items, pageInfo: result.pageInfo },
     });
   }
 

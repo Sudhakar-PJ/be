@@ -1,4 +1,5 @@
 import { redis } from "../../config/redis";
+import { securityEventService } from "../security-events/security-event.service";
 import {
   BadRequestError,
   ServiceUnavailableError,
@@ -71,6 +72,7 @@ export class MfaService {
 
     await this.assertTotpCodeValidAndUnused(userId, settings.totp_secret_encrypted, code);
     await mfaRepository.enableTotp(userId);
+    await securityEventService.record({ userId, eventType: "auth.mfa_enabled" });
   }
 
   async disableTotp(userId: string, password: string, code: string): Promise<void> {
@@ -91,6 +93,7 @@ export class MfaService {
 
     await this.assertTotpCodeValidAndUnused(userId, settings.totp_secret_encrypted, code);
     await mfaRepository.disableTotp(userId);
+    await securityEventService.record({ userId, eventType: "auth.mfa_disabled" });
   }
 
   async generateBackupCodes(userId: string): Promise<string[]> {
@@ -105,6 +108,11 @@ export class MfaService {
     const plainCodes = generateBackupCodes(10);
     const hashes = plainCodes.map((c) => hashToken(c.toLowerCase()));
     await mfaRepository.replaceBackupCodes(userId, hashes);
+    await securityEventService.record({
+      userId,
+      eventType: "auth.backup_codes_regenerated",
+      metadata: { count: plainCodes.length },
+    });
     return plainCodes;
   }
 

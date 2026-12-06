@@ -292,6 +292,7 @@ export class ProjectService {
     projectId: string,
     userId: string,
     role: "LEAD" | "CONTRIBUTOR" | "VIEWER",
+    actorId: string | null,
   ): Promise<void> {
     const project = await this.projectRepo.findById(tenantId, projectId);
     if (!project) {
@@ -309,11 +310,41 @@ export class ProjectService {
       );
     }
 
-    await this.projectRepo.addMember(tenantId, projectId, userId, role);
+    await withTenantTransaction(tenantId, async (client) => {
+      await this.projectRepo.addMember(tenantId, projectId, userId, role, client);
+      await auditService.recordInTransaction(client, {
+        tenantId,
+        actorId,
+        action: "project.member_added",
+        resourceType: "project",
+        resourceId: projectId,
+        payload: { userId, role },
+      });
+    });
+    this.outboxRelay.kick();
   }
 
-  async removeMember(tenantId: string, projectId: string, userId: string): Promise<void> {
-    const removed = await this.projectRepo.removeMember(tenantId, projectId, userId);
+  async removeMember(
+    tenantId: string,
+    projectId: string,
+    userId: string,
+    actorId: string | null,
+  ): Promise<void> {
+    const removed = await withTenantTransaction(tenantId, async (client) => {
+      const ok = await this.projectRepo.removeMember(tenantId, projectId, userId, client);
+      if (ok) {
+        await auditService.recordInTransaction(client, {
+          tenantId,
+          actorId,
+          action: "project.member_removed",
+          resourceType: "project",
+          resourceId: projectId,
+          payload: { userId },
+        });
+      }
+      return ok;
+    });
+    this.outboxRelay.kick();
     if (!removed) {
       throw new NotFoundError("Project member not found", "PROJECT_MEMBER_NOT_FOUND");
     }
@@ -331,8 +362,22 @@ export class ProjectService {
     tenantId: string,
     projectId: string,
     status: "ACTIVE" | "ARCHIVED",
+    actorId: string | null,
   ): Promise<ProjectResponse> {
-    const updated = await this.projectRepo.setStatus(tenantId, projectId, status);
+    const updated = await withTenantTransaction(tenantId, async (client) => {
+      const row = await this.projectRepo.setStatus(tenantId, projectId, status, client);
+      if (row) {
+        await auditService.recordInTransaction(client, {
+          tenantId,
+          actorId,
+          action: status === "ARCHIVED" ? "project.archived" : "project.unarchived",
+          resourceType: "project",
+          resourceId: projectId,
+        });
+      }
+      return row;
+    });
+    this.outboxRelay.kick();
     if (!updated) {
       throw new NotFoundError(`Project '${projectId}' not found`, "PROJECT_NOT_FOUND");
     }

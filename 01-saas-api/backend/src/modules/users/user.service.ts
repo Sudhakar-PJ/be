@@ -1,4 +1,5 @@
 import { withTransaction } from "../../config/database";
+import { securityEventService } from "../security-events/security-event.service";
 import { logger } from "../../config/logger";
 import { ConflictError, NotFoundError, UnauthorizedError } from "../../lib/apiError";
 import { revokeAllAccessTokensForUser } from "../../lib/revocation";
@@ -82,6 +83,10 @@ export class UserService {
       await sessionRepository.revokeAllForUser(userId, client);
       // Outstanding reset links must not survive a password change.
       await authTokenRepository.invalidateActiveForUser(userId, "PASSWORD_RESET", client);
+      await securityEventService.recordInTransaction(client, {
+        userId,
+        eventType: "auth.password_changed",
+      });
     });
 
     await revokeAllAccessTokensForUser(userId);
@@ -98,11 +103,22 @@ export class UserService {
     if (!revoked) {
       throw new NotFoundError("Active session not found", "SESSION_NOT_FOUND");
     }
+    await securityEventService.record({
+      userId,
+      eventType: "auth.session_revoked",
+      metadata: { sessionId },
+    });
   }
 
   async revokeOtherSessions(userId: string, currentRefreshToken?: string): Promise<number> {
     const currentHash = currentRefreshToken ? hashToken(currentRefreshToken) : undefined;
-    return sessionRepository.revokeOtherForUser(userId, currentHash);
+    const revoked = await sessionRepository.revokeOtherForUser(userId, currentHash);
+    await securityEventService.record({
+      userId,
+      eventType: "auth.other_sessions_revoked",
+      metadata: { revoked },
+    });
+    return revoked;
   }
 
   /**
@@ -186,6 +202,16 @@ export class UserService {
       await client.query(`DELETE FROM user_mfa_settings WHERE user_id = $1;`, [userId]);
       await client.query(`DELETE FROM user_backup_codes WHERE user_id = $1;`, [userId]);
       await client.query(`DELETE FROM tenant_members WHERE user_id = $1;`, [userId]);
+
+      // Keep the account's security history, minus its personal data (IP / user agent),
+      // and record the erasure itself without request metadata.
+      await client.query(`SELECT scrub_security_events_pii($1)`, [userId]);
+      await securityEventService.recordInTransaction(client, {
+        userId,
+        eventType: "account.anonymized",
+        ipAddress: null,
+        userAgent: null,
+      });
 
       return tenantCleanup;
     });

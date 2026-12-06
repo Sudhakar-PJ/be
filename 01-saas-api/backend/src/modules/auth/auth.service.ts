@@ -23,6 +23,7 @@ import {
 import { sessionRepository, type SessionAuthMethod } from "./session.repository";
 import { userRepository, type UserRecord } from "../users/user.repository";
 import { withTransaction } from "../../config/database";
+import { emailFingerprint, securityEventService } from "../security-events/security-event.service";
 import { outboxRepository } from "../outbox/outbox.repository";
 import { outboxRelayService } from "../../services/outbox-relay.service";
 import { getCorrelationId } from "../../lib/context";
@@ -137,6 +138,12 @@ export class AuthService {
         client,
       );
 
+      await securityEventService.recordInTransaction(client, {
+        userId: createdUser.id,
+        eventType: "auth.signup",
+        metadata: { authMethod: "password" },
+      });
+
       return createdUser;
     });
 
@@ -187,6 +194,12 @@ export class AuthService {
       authenticatedAt,
     });
 
+    await securityEventService.record({
+      userId: user.id,
+      eventType: "auth.login_succeeded",
+      metadata: { authMethod: context.authMethod, mfaVerified: context.mfaVerified, sessionId },
+    });
+
     const accessToken = signAccessToken({
       sub: user.id,
       email: user.email,
@@ -214,6 +227,13 @@ export class AuthService {
       authArgon2DurationSeconds.observe(argonDurationSeconds);
 
       authLoginAttemptsTotal.inc({ status: "failure" });
+      await securityEventService.record({
+        userId: user?.id ?? null,
+        eventType: "auth.login_failed",
+        metadata: user
+          ? { reason: "no_password_set" }
+          : { reason: "unknown_email", emailSha256: emailFingerprint(input.email) },
+      });
       throw new UnauthorizedError("Invalid email or password", "INVALID_CREDENTIALS");
     }
 
@@ -224,6 +244,11 @@ export class AuthService {
 
     if (!isValid) {
       authLoginAttemptsTotal.inc({ status: "failure" });
+      await securityEventService.record({
+        userId: user.id,
+        eventType: "auth.login_failed",
+        metadata: { reason: "invalid_password" },
+      });
       throw new UnauthorizedError("Invalid email or password", "INVALID_CREDENTIALS");
     }
 
@@ -256,7 +281,19 @@ export class AuthService {
     meta: RequestMetadata = {},
   ): Promise<AuthSessionResult> {
     const payload = verifyMfaToken(mfaToken);
-    await mfaService.verifyLoginChallenge(payload, challenge);
+    try {
+      await mfaService.verifyLoginChallenge(payload, challenge);
+    } catch (err) {
+      await securityEventService.record({
+        userId: payload.sub,
+        eventType: "auth.mfa_failed",
+        metadata: {
+          method: challenge.backupCode ? "backup_code" : "totp",
+          code: (err as { code?: string }).code ?? "UNKNOWN",
+        },
+      });
+      throw err;
+    }
 
     const user = await userRepository.findById(payload.sub);
     if (!user) {
@@ -294,6 +331,11 @@ export class AuthService {
 
       // Execute the Nuclear Option: revoke all sessions in this family
       await sessionRepository.revokeFamily(session.family_id, session.user_id);
+      await securityEventService.record({
+        userId: session.user_id,
+        eventType: "auth.refresh_token_reuse_detected",
+        metadata: { familyId: session.family_id, kind: "replayed_revoked_token" },
+      });
 
       throw new UnauthorizedError(
         "Refresh token reuse detected. All sessions in this family have been revoked.",
@@ -342,6 +384,11 @@ export class AuthService {
       );
 
       await sessionRepository.revokeFamily(session.family_id, session.user_id);
+      await securityEventService.record({
+        userId: session.user_id,
+        eventType: "auth.refresh_token_reuse_detected",
+        metadata: { familyId: session.family_id, kind: "concurrent_rotation" },
+      });
 
       throw new UnauthorizedError(
         "Refresh token reuse detected. All sessions in this family have been revoked.",
@@ -433,6 +480,13 @@ export class AuthService {
         },
         client,
       );
+
+      if (tokenType === "PASSWORD_RESET") {
+        await securityEventService.recordInTransaction(client, {
+          userId: user.id,
+          eventType: "auth.password_reset_requested",
+        });
+      }
     });
 
     outboxRelayService.kick();
@@ -475,6 +529,10 @@ export class AuthService {
       }
 
       await userRepository.markVerified(consumed.user_id, client);
+      await securityEventService.recordInTransaction(client, {
+        userId: consumed.user_id,
+        eventType: "auth.email_verified",
+      });
     });
   }
 
@@ -515,6 +573,10 @@ export class AuthService {
 
       await userRepository.updatePasswordHash(consumed.user_id, newPasswordHash, client);
       await sessionRepository.revokeAllForUser(consumed.user_id, client);
+      await securityEventService.recordInTransaction(client, {
+        userId: consumed.user_id,
+        eventType: "auth.password_reset_completed",
+      });
       return consumed.user_id;
     });
 

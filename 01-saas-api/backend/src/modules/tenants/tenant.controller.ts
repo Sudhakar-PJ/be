@@ -31,6 +31,7 @@ export class TenantController {
     const tenant = await this.service.updateWorkspace(
       req.tenant!.id,
       req.body as UpdateTenantInput,
+      req.user!.id,
     );
     res.status(200).json({ status: "success", data: { tenant } });
   }
@@ -50,7 +51,11 @@ export class TenantController {
   }
 
   async revokeInvitation(req: Request, res: Response): Promise<void> {
-    await this.service.revokeInvitation(req.tenant!.id, req.params.inviteId as string);
+    await this.service.revokeInvitation(
+      req.tenant!.id,
+      req.params.inviteId as string,
+      req.user!.id,
+    );
     res.status(204).send();
   }
 
@@ -75,12 +80,17 @@ export class TenantController {
 
   async updateMemberRole(req: Request, res: Response): Promise<void> {
     const { role } = req.body as { role: TenantRole };
-    await this.service.updateMemberRole(req.tenant!.id, req.params.userId as string, role);
+    await this.service.updateMemberRole(
+      req.tenant!.id,
+      req.params.userId as string,
+      role,
+      req.user!.id,
+    );
     res.status(200).json({ status: "success", message: "Member role updated" });
   }
 
   async removeMember(req: Request, res: Response): Promise<void> {
-    await this.service.removeMember(req.tenant!.id, req.params.userId as string);
+    await this.service.removeMember(req.tenant!.id, req.params.userId as string, req.user!.id);
     res.status(204).send();
   }
 

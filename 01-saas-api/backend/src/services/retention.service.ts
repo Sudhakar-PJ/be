@@ -4,6 +4,7 @@ import { pool, withTenantTransaction } from "../config/database";
 import { logger } from "../config/logger";
 import { redis } from "../config/redis";
 import { retentionRowsDeletedTotal } from "../metrics/database.metrics";
+import { SECURITY_EVENT_RETENTION_DAYS } from "../modules/security-events/security-event.service";
 
 /**
  * How long each kind of operational data is kept (days).
@@ -26,6 +27,8 @@ export interface RetentionPolicy {
   webhookDeliveriesDays: number;
   /** Invitations this long past their expiry, whatever their status. */
   invitationsDays: number;
+  /** Account security events (append-only; purged via the purge_security_events function). */
+  securityEventsDays: number;
 }
 
 export const DEFAULT_RETENTION_POLICY: RetentionPolicy = {
@@ -35,6 +38,7 @@ export const DEFAULT_RETENTION_POLICY: RetentionPolicy = {
   outboxFailedDays: 30,
   webhookDeliveriesDays: 30,
   invitationsDays: 30,
+  securityEventsDays: SECURITY_EVENT_RETENTION_DAYS,
 };
 
 const BATCH_SIZE = 5000;
@@ -152,6 +156,17 @@ export class RetentionService {
              AND updated_at < CURRENT_TIMESTAMP - ($1 * INTERVAL '1 day')
            LIMIT $2)`,
         [p.outboxFailedDays],
+      ),
+    );
+
+    // security_events is append-only for the runtime role; the sanctioned purge goes
+    // through a SECURITY DEFINER function (migration 029).
+    this.record(
+      "security_events",
+      await deleteInBatches(
+        async (sql, params) => (await pool.query<{ n: number }>(sql, params)).rows?.[0]?.n ?? 0,
+        `SELECT purge_security_events($1, $2) AS n`,
+        [p.securityEventsDays],
       ),
     );
   }

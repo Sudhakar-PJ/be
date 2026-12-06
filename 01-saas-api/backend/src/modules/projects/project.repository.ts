@@ -277,26 +277,34 @@ export class ProjectRepository {
     projectId: string,
     userId: string,
     role: "LEAD" | "CONTRIBUTOR" | "VIEWER",
+    client?: PoolClient,
   ): Promise<void> {
-    await withTenantTransaction(tenantId, async (client) => {
-      await client.query(
+    const run = async (c: PoolClient): Promise<void> => {
+      await c.query(
         `INSERT INTO project_members (project_id, user_id, tenant_id, role)
          VALUES ($1, $2, $3, $4)
          ON CONFLICT (project_id, user_id) DO UPDATE SET role = EXCLUDED.role;`,
         [projectId, userId, tenantId, role],
       );
-    });
+    };
+    return client ? run(client) : withTenantTransaction(tenantId, run);
   }
 
-  async removeMember(tenantId: string, projectId: string, userId: string): Promise<boolean> {
-    return withTenantTransaction(tenantId, async (client) => {
-      const res = await client.query(
+  async removeMember(
+    tenantId: string,
+    projectId: string,
+    userId: string,
+    client?: PoolClient,
+  ): Promise<boolean> {
+    const run = async (c: PoolClient): Promise<boolean> => {
+      const res = await c.query(
         `DELETE FROM project_members
          WHERE tenant_id = $1 AND project_id = $2 AND user_id = $3;`,
         [tenantId, projectId, userId],
       );
       return (res.rowCount ?? 0) > 0;
-    });
+    };
+    return client ? run(client) : withTenantTransaction(tenantId, run);
   }
 
   async listMembers(
@@ -328,9 +336,10 @@ export class ProjectRepository {
     tenantId: string,
     projectId: string,
     status: ProjectStatus,
+    client?: PoolClient,
   ): Promise<ProjectRecord | null> {
-    return withTenantTransaction(tenantId, async (client) => {
-      const res = await client.query<ProjectRecord>(
+    const run = async (c: PoolClient): Promise<ProjectRecord | null> => {
+      const res = await c.query<ProjectRecord>(
         `UPDATE projects
          SET status = $3, updated_at = CURRENT_TIMESTAMP
          WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL
@@ -338,7 +347,8 @@ export class ProjectRepository {
         [tenantId, projectId, status],
       );
       return res.rows[0] ?? null;
-    });
+    };
+    return client ? run(client) : withTenantTransaction(tenantId, run);
   }
 }
 

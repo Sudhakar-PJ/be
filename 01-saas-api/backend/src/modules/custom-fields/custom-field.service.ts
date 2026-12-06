@@ -1,6 +1,8 @@
 import { type PoolClient } from "pg";
 import { uuidv7 } from "uuidv7";
 import { withTenantTransaction } from "../../config/database";
+import { auditService } from "../audit/audit.service";
+import { outboxRelayService } from "../../services/outbox-relay.service";
 import { BadRequestError, NotFoundError } from "../../lib/apiError";
 import {
   type CustomFieldDefinitionRecord,
@@ -21,6 +23,7 @@ export class CustomFieldService {
   async createDefinition(
     tenantId: string,
     input: CreateCustomFieldInput,
+    actorId: string | null,
   ): Promise<CustomFieldDefinitionResponse> {
     return withTenantTransaction(tenantId, async (client) => {
       if (input.projectId) {
@@ -50,8 +53,22 @@ export class CustomFieldService {
         client,
       );
 
+      await auditService.recordInTransaction(client, {
+        tenantId,
+        actorId,
+        action: "custom_field.created",
+        resourceType: "custom_field",
+        resourceId: created.id,
+        payload: {
+          projectId: input.projectId ?? null,
+          fieldKey: input.fieldKey,
+          fieldType: input.fieldType,
+          isRequired: input.isRequired ?? false,
+        },
+      });
+
       return toCustomFieldResponse(created);
-    });
+    }).finally(() => outboxRelayService.kick());
   }
 
   async listDefinitions(
@@ -62,8 +79,21 @@ export class CustomFieldService {
     return rows.map(toCustomFieldResponse);
   }
 
-  async deleteDefinition(tenantId: string, id: string): Promise<void> {
-    const deleted = await this.repo.delete(tenantId, id);
+  async deleteDefinition(tenantId: string, id: string, actorId: string | null): Promise<void> {
+    const deleted = await withTenantTransaction(tenantId, async (client) => {
+      const ok = await this.repo.delete(tenantId, id, client);
+      if (ok) {
+        await auditService.recordInTransaction(client, {
+          tenantId,
+          actorId,
+          action: "custom_field.deleted",
+          resourceType: "custom_field",
+          resourceId: id,
+        });
+      }
+      return ok;
+    });
+    outboxRelayService.kick();
     if (!deleted) {
       throw new NotFoundError(
         `Custom field definition '${id}' was not found in this workspace`,

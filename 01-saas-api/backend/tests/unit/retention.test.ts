@@ -92,6 +92,17 @@ describe("retention job", () => {
     expect(failedPurge).toContain("event_type <> 'audit.record'");
   });
 
+  it("purges security events only through the narrow SECURITY DEFINER function", async () => {
+    mockRedis.set.mockResolvedValue("OK");
+    mockPool.query.mockImplementation(async (sql: string) =>
+      sql.includes("FROM tenants") ? { rows: [], rowCount: 0 } : { rows: [{ n: 0 }], rowCount: 0 },
+    );
+    await new RetentionService().runOnce();
+    const sqls = mockPool.query.mock.calls.map((c) => String(c[0]));
+    expect(sqls.some((s) => s.includes("purge_security_events"))).toBe(true);
+    expect(sqls.some((s) => s.includes("DELETE FROM security_events"))).toBe(false);
+  });
+
   it("releases the lock even if a purge fails", async () => {
     mockRedis.set.mockResolvedValue("OK");
     mockPool.query.mockRejectedValue(new Error("db down"));

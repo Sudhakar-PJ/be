@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { type PoolClient } from "pg";
 import { uuidv7 } from "uuidv7";
 import { withTenantTransaction } from "../../config/database";
+import { getRequestContext } from "../../lib/context";
 import { logger } from "../../config/logger";
 import { outboxRepository } from "../outbox/outbox.repository";
 import { auditRepository } from "./audit.repository";
@@ -103,11 +104,20 @@ export class AuditService {
    */
   async recordInTransaction(client: PoolClient, input: CreateAuditLogInput): Promise<void> {
     const { id: _ignored, ...intent } = input;
+    // Request metadata the caller did not pass explicitly: client IP / user agent, and
+    // whether the actor authenticated with a PAT rather than a user session.
+    const ctx = getRequestContext();
     await outboxRepository.insert(
       {
         tenantId: input.tenantId,
         eventType: "audit.record",
-        payload: { ...intent, occurredAt: intent.occurredAt ?? new Date().toISOString() },
+        payload: {
+          ...intent,
+          actorType: intent.actorType ?? (ctx?.authType === "PAT" ? "pat" : "user"),
+          ipAddress: intent.ipAddress ?? ctx?.ipAddress?.slice(0, 45) ?? null,
+          userAgent: intent.userAgent ?? ctx?.userAgent?.slice(0, 512) ?? null,
+          occurredAt: intent.occurredAt ?? new Date().toISOString(),
+        },
         maxAttempts: AUDIT_INTENT_MAX_ATTEMPTS,
       },
       client,

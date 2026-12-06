@@ -16,6 +16,7 @@ vi.mock("../../src/config/logger", () => ({
 vi.mock("../../src/modules/audit/audit.repository", () => ({ auditRepository: repo }));
 vi.mock("../../src/modules/outbox/outbox.repository", () => ({ outboxRepository: outbox }));
 
+import { asyncLocalStorage } from "../../src/lib/context";
 import {
   AUDIT_INTENT_MAX_ATTEMPTS,
   AuditService,
@@ -174,5 +175,25 @@ describe("audit chain sequencing and idempotency", () => {
     repo.getLatestForTenant.mockResolvedValue(null);
     await service.recordEvent({ tenantId: TENANT, action: "a", resourceType: "task" });
     expect(outbox.findPendingAuditIntentsBefore).not.toHaveBeenCalled();
+  });
+
+  it("fills actor type, IP and user agent from the request context when not given", async () => {
+    await asyncLocalStorage.run(
+      { correlationId: "c", authType: "PAT", ipAddress: "203.0.113.7", userAgent: "ci-bot/2" },
+      () =>
+        service.recordInTransaction({ query: vi.fn() } as never, {
+          tenantId: TENANT,
+          actorId: "u1",
+          action: "project.created",
+          resourceType: "project",
+        }),
+    );
+    const payload = (outbox.insert.mock.calls[0]![0] as { payload: Record<string, unknown> })
+      .payload;
+    expect(payload).toMatchObject({
+      actorType: "pat",
+      ipAddress: "203.0.113.7",
+      userAgent: "ci-bot/2",
+    });
   });
 });

@@ -2,6 +2,7 @@ import crypto from "crypto";
 import jwt from "jsonwebtoken";
 import { uuidv7 } from "uuidv7";
 import { withTransaction } from "../../config/database";
+import { securityEventService } from "../security-events/security-event.service";
 import { env } from "../../config/env";
 import { logger } from "../../config/logger";
 import { redis } from "../../config/redis";
@@ -215,7 +216,10 @@ export class OidcService {
       }
 
       let targetUser = await userRepository.findByEmail(claims.email!, client);
+      let created = false;
+      let unverifiedTakeoverBlocked = false;
       if (!targetUser) {
+        created = true;
         targetUser = await userRepository.createOidcUser(
           {
             id: uuidv7(),
@@ -242,6 +246,7 @@ export class OidcService {
         takeover = await revokeUserPatsAcrossTenants(client, targetUser.id);
         targetUser.is_verified = true;
         targetUser.password_hash = null;
+        unverifiedTakeoverBlocked = true;
       }
 
       await oidcRepository.linkIdentity(
@@ -254,6 +259,19 @@ export class OidcService {
         },
         client,
       );
+
+      if (created) {
+        await securityEventService.recordInTransaction(client, {
+          userId: targetUser.id,
+          eventType: "auth.signup",
+          metadata: { authMethod: "oidc", provider: normalizedProvider },
+        });
+      }
+      await securityEventService.recordInTransaction(client, {
+        userId: targetUser.id,
+        eventType: "auth.sso_identity_linked",
+        metadata: { provider: normalizedProvider, newAccount: created, unverifiedTakeoverBlocked },
+      });
 
       return targetUser;
     });
