@@ -114,7 +114,52 @@ export function errorHandler(err: Error, req: Request, res: Response, _next: Nex
     return;
   }
 
-  // 3. Known PostgreSQL SQLSTATE Errors -> Safe RFC 9457 Responses
+  // 3. Client errors raised by body-parser before any route runs (malformed JSON, body over
+  //    the size limit, unsupported charset/encoding). They carry `expose` and a 4xx status.
+  const httpErr = err as { type?: unknown; status?: unknown; expose?: unknown };
+  const httpStatus = typeof httpErr.status === "number" ? httpErr.status : undefined;
+  if (
+    httpStatus !== undefined &&
+    httpStatus >= 400 &&
+    httpStatus < 500 &&
+    httpErr.expose === true
+  ) {
+    const BODY_PARSER_ERRORS: Record<string, { code: string; detail: string }> = {
+      "entity.parse.failed": {
+        code: "MALFORMED_JSON",
+        detail: "The request body is not valid JSON",
+      },
+      "entity.too.large": {
+        code: "PAYLOAD_TOO_LARGE",
+        detail: "The request body exceeds the size limit",
+      },
+      "encoding.unsupported": {
+        code: "UNSUPPORTED_ENCODING",
+        detail: "The request content encoding is not supported",
+      },
+      "charset.unsupported": {
+        code: "UNSUPPORTED_CHARSET",
+        detail: "The request charset is not supported",
+      },
+    };
+    const known = typeof httpErr.type === "string" ? BODY_PARSER_ERRORS[httpErr.type] : undefined;
+    logger.warn(
+      { statusCode: httpStatus, type: httpErr.type, correlationId },
+      "Rejected malformed request",
+    );
+
+    sendProblemDetails(res, {
+      title: httpStatus === 413 ? "Payload Too Large" : "Bad Request",
+      status: httpStatus,
+      detail: known?.detail ?? "The request could not be processed",
+      instance: req.originalUrl,
+      code: known?.code ?? "BAD_REQUEST",
+      correlationId,
+    });
+    return;
+  }
+
+  // 4. Known PostgreSQL SQLSTATE Errors -> Safe RFC 9457 Responses
   const pgErr = err as { code?: unknown; constraint?: string };
   const pgMapping = typeof pgErr.code === "string" ? PG_ERROR_MAP.get(pgErr.code) : undefined;
   if (pgMapping) {
@@ -138,7 +183,7 @@ export function errorHandler(err: Error, req: Request, res: Response, _next: Nex
     return;
   }
 
-  // 4. Unexpected Programmer Errors
+  // 5. Unexpected Programmer Errors
   logger.error(
     {
       err: {

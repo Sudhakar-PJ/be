@@ -180,15 +180,22 @@ comes up, in plain words.
   re-check before relying on them):**
   - **Trial:** $5 of credit for 30 days, no card. Up to 5 services. When it runs out,
     services stop.
-  - **Free:** $5 usage/month, but **max 3 services and services sleep after 5–10 minutes**
-    without traffic. Doesn't fit: this app needs 4 services and the worker must run 24/7.
+  - **Free:** $5 usage/month, **max 3 services, 0.5 GB RAM each, and services sleep after
+    5–10 minutes** without outbound traffic. **Chosen for staging (2026-12-06)**, with
+    Postgres moved to Neon's free tier so only 3 services run on Railway: API, worker, Redis.
   - **Hobby: $5/month, includes $5 of usage**, always-on, 50 services, volumes up to 5 GB.
-    This is the plan for staging.
+    The upgrade path if Free runs out of credit or sleeping gets in the way.
   - Usage rates: RAM $10/GB/month, CPU $20/vCPU/month, volumes $0.15/GB/month, egress
     $0.05/GB. Builds are free.
-- **Rough cost for staging:** API, worker, Postgres and Redis together use roughly 0.5–0.8 GB
-  of RAM and very little CPU when idle, so about **$5–10/month** in total on Hobby (the $5
-  fee covers the first $5 of usage).
+- **Rough cost for staging:** API, worker and Redis together use roughly 0.4–0.6 GB of RAM
+  and very little CPU when idle. At $10/GB/month that is about **$4–6/month**, right at the
+  Free plan's $5 credit: watch usage in the dashboard in the first week. When the credit is
+  used up, services stop until next month (or upgrade to Hobby). The worker and Redis talk to
+  each other constantly, so they likely never sleep; the API sleeps when idle and its first
+  request after that is slow.
+- **Postgres on Neon (free tier):** `DATABASE_SSL_MODE=auto` already uses verified TLS for
+  Neon. Neon's free compute also suspends when idle, so the first query after a quiet spell
+  takes a moment. It is also the likely production database, so staging tests the real setup.
 - **Database backups:** the pricing pages don't say. Check the Postgres service's settings
   for a backups option during setup; for staging it matters less.
 
@@ -284,9 +291,9 @@ fails if a route is undocumented. **Both are public by default, in every environ
 
 - [x] Staging host: VPS (recommended) / paid Render / other → **Railway** (decided 2026-12-06; no server or domain to buy). See "Step-by-step: staging on Railway".
 - [ ] VPS provider and region (close to users) → _______
-- [ ] Staging Postgres: Docker on the VPS (recommended) / Neon branch → _______
+- [x] Staging Postgres: Docker on the VPS (recommended) / Neon branch → **Neon free tier** (decided 2026-12-06; Railway Free allows only 3 services)
 - [ ] Production Postgres: Neon (recommended) / self-hosted → _deferred (asked 2026-12-06); backups depend on this_
-- [ ] Redis: Docker on the VPS (recommended) / Upstash → _______
+- [x] Redis (staging): Docker on the VPS (recommended) / Upstash → **Railway Redis service** on the Free plan (decided 2026-12-06)
 - [ ] Domain name, and who manages its DNS → _none yet; staging on the server IP for now (2026-12-06). Needed later for HTTPS and for Resend to email anyone but the account owner._
 - [x] Email provider (from Phase 0) → **Resend** (free tier: 3,000/month, 100/day); domain to verify once bought
 - [ ] Frontend host → _frontend not ready yet; backend first (2026-12-06)_
@@ -302,11 +309,14 @@ Commands on your machine and clicks in the Railway dashboard are done by you; Cl
 one step at a time. Secrets are generated on your machine and pasted straight into Railway's
 Variables tab, never into the chat or a committed file.
 
-- [ ] **R1. Account and plan.** Sign up at railway.com with GitHub. The trial (5 services,
-      $5/30 days) is enough to set everything up; upgrade to **Hobby** before it runs out
-      (the Free plan's 3-service limit and sleeping services don't fit this app).
-- [ ] **R2. Project and databases.** New project → add **PostgreSQL** (pick a Postgres 18
-      template if offered; local dev uses 18) and **Redis**.
+- [ ] **R1. Account and plan.** Sign up at railway.com with GitHub. Staging runs on the
+      **Free** plan (3 services: API, worker, Redis). Upgrade to Hobby only if the $5 credit
+      runs out or sleeping becomes a problem.
+- [ ] **R2. Databases.** Postgres on **Neon**: in the Neon console create a separate
+      `staging` project (or a `staging` branch of the existing one, Postgres 18), and copy
+      two connection strings for the owner role: the **direct** one (host without
+      `-pooler`) for migrations and the **pooled** one (`-pooler` host) to build the runtime
+      URL in R5. Redis on **Railway**: new project → add **Redis**.
 - [ ] **R3. API service.** Add a service from the GitHub repo, root directory
       `01-saas-api/backend` (it has the `Dockerfile`). Settings:
   - **Pre-deploy command:** `npm run migrate:up` (migrations run before each new version)
@@ -318,23 +328,23 @@ Variables tab, never into the chat or a committed file.
     → paste the files as `JWT_ACCESS_PRIVATE_KEY` / `JWT_ACCESS_PUBLIC_KEY` (multi-line is
     fine, or one line with `\n`), then delete the files.
   - `NODE_ENV=production`, `PORT=4000`, `JWT_KEY_ID=staging-1`
-  - `MIGRATION_DATABASE_URL=${{Postgres.DATABASE_URL}}` (Railway reference variable)
+  - `MIGRATION_DATABASE_URL` = Neon's **direct** owner connection string (migrations take
+    advisory locks, which the pooler's transaction mode doesn't keep)
   - `REDIS_URL=${{Redis.REDIS_URL}}`. If Redis can't connect over the private network,
     append `?family=0` (lets ioredis use IPv6, which older Railway private networks need).
-  - `DATABASE_SSL_MODE=verify-full` to start; if the app can't connect with a certificate
-    error, use `no-verify` (still encrypted). `disable` only if the database has no TLS.
+  - `DATABASE_SSL_MODE=auto` (Neon is detected and gets verified TLS)
   - `EMAIL_PROVIDER=resend`, `RESEND_API_KEY` (a **staging-only** key), `EMAIL_FROM`
     (`onboarding@resend.dev`), `APP_NAME`, `APP_BASE_URL` (frontend URL, or the API URL until
     there is a frontend)
   - `CORS_ORIGIN`, `ALLOW_PRIVATE_WEBHOOK_URLS=false`, `OTEL_TRACING_ENABLED=false`
   - Leave `DATABASE_URL` for R5.
 - [ ] **R5. First deploy, then the runtime role.** The first deploy runs the migrations
-      (the app itself fails to start without `DATABASE_URL`, which is expected). Then, in the
-      Postgres service's console, rotate the placeholder password from migration 007:
-      `ALTER ROLE app_runtime WITH PASSWORD '<strong>';` (generate it with
-      `openssl rand -hex 24`). Set `DATABASE_URL` to the `app_runtime` user, that password
-      and the Postgres private host/port/database (same as `MIGRATION_DATABASE_URL` but with
-      that user), and redeploy. Check `https://<api domain>/api/v1/ready`.
+      (the app itself fails to start without `DATABASE_URL`, which is expected). Then, in
+      Neon's SQL editor on the staging database, rotate the placeholder password from
+      migration 007: `ALTER ROLE app_runtime WITH PASSWORD '<strong>';` (generate it with
+      `openssl rand -hex 24`; paste it only into Neon and Railway). Set `DATABASE_URL` to
+      Neon's **pooled** connection string with the user and password swapped for
+      `app_runtime` and that password, and redeploy. Check `https://<api domain>/api/v1/ready`.
 - [ ] **R6. Worker service.** Add a second service from the same repo and root directory,
       **start command** `node dist/jobs/worker.js`, **no public domain**, no pre-deploy
       command. Give it the same variables (Railway can share variables across services).
@@ -342,8 +352,10 @@ Variables tab, never into the chat or a committed file.
       Resend only delivers there), verify the email from the real message, create a
       workspace and project, invite someone, check the worker logs in Railway.
 - [ ] **R8. Monitoring.** Start with Railway's own logs and metrics plus a free uptime check
-      on `/api/v1/ready` (for example UptimeRobot). For the alert emails from Phase 0, add
-      Prometheus and Alertmanager as two more services (Hobby plan) with the `ALERT_*`
+      on `/api/v1/ready` (for example UptimeRobot). Note that an uptime check every few
+      minutes keeps the API awake and so uses more of the Free credit; every 10–15 minutes is
+      a fair compromise. The Free plan has no room for more services, so the alert emails
+      from Phase 0 wait for Hobby. Then add Prometheus and Alertmanager as two more services with the `ALERT_*`
       variables from `.env.alerts.example` set in Railway; this needs a small Railway-specific
       Prometheus config (scrape `api.railway.internal:9100` and `worker.railway.internal:9101`),
       to be written at this step.
@@ -351,6 +363,14 @@ Variables tab, never into the chat or a committed file.
       for CI" in the service settings so a failing build never deploys.
 - [ ] **R10. Verify against staging.** Run the CodeRabbit Verify journeys (or a manual pass)
       against the staging URL.
+- [ ] **R11. Load test staging.** See `01-saas-api/backend/tests/load/README.md`. Seed the
+      staging database (`npm run loadtest:seed -- --yes` with the staging
+      `MIGRATION_DATABASE_URL` and `DATABASE_URL` in your shell), then
+      `BASE_URL=https://<api domain> PROFILE=smoke npm run loadtest`, then `PROFILE=load` with
+      `VUS_SCALE=0.2` and raise it while watching memory in Railway. Email flows stay off
+      (Resend free = 100/day). Check the edge-case "client IP" warning: if it fires,
+      `trust proxy` doesn't match Railway's proxy hops. Clean up with
+      `npm run loadtest:cleanup -- --yes`.
 
 ## Step-by-step: staging on a VPS (alternative, not chosen)
 

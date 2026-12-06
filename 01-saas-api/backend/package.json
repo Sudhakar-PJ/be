@@ -21,7 +21,11 @@
     "migrate:up": "node-pg-migrate -m migrations --database-url-var MIGRATION_DATABASE_URL --ignore-pattern \".*\\.down\\..*\" up",
     "migrate:down": "node scripts/migrate-down.cjs",
     "migrate:test:up": "node -e \"require('dotenv').config({ path: '.env.test', override: true }); require('child_process').execSync('npm run migrate:up', { stdio: 'inherit' });\"",
-    "migrate:test:down": "node -e \"require('dotenv').config({ path: '.env.test', override: true }); require('child_process').execSync(['npm run migrate:down --', ...process.argv.slice(1)].join(' '), { stdio: 'inherit' });\""
+    "migrate:test:down": "node -e \"require('dotenv').config({ path: '.env.test', override: true }); require('child_process').execSync(['npm run migrate:down --', ...process.argv.slice(1)].join(' '), { stdio: 'inherit' });\"",
+    "loadtest:seed": "tsx scripts/loadtest-seed.ts",
+    "loadtest:cleanup": "tsx scripts/loadtest-seed.ts --cleanup",
+    "loadtest": "bash tests/load/run.sh",
+    "loadtest:receiver": "node tests/load/webhook-receiver.mjs"
   },
   "dependencies": {
     "@asteasolutions/zod-to-openapi": "^7.3.4",

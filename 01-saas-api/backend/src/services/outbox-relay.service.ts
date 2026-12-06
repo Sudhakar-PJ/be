@@ -89,6 +89,8 @@ async function withRelayTimeout<T>(promise: Promise<T>, timeoutMs: number): Prom
 export class OutboxRelayService {
   private pollTimer: NodeJS.Timeout | null = null;
   private activeBatch: Promise<number> | null = null;
+  /** The whole coalesced run: the current batch plus any reruns requested meanwhile. */
+  private activeRun: Promise<void> | null = null;
   private rerunRequested = false;
 
   private readonly batchTimeBudgetMs: number;
@@ -115,23 +117,33 @@ export class OutboxRelayService {
   /**
    * Best-effort immediate kick after a DB transaction commits.
    * Coalesces concurrent triggers and re-runs once if new rows arrive mid-batch.
+   * Resolves only after a batch that started after this call has finished, so events
+   * committed before the call have been relayed (a caller joining a run in progress
+   * waits for the rerun it requested, not just the batch that was already running).
    */
   async trigger(): Promise<void> {
-    if (this.activeBatch) {
+    if (this.activeRun) {
       this.rerunRequested = true;
-      await this.activeBatch;
+      await this.activeRun;
       return;
     }
 
-    do {
-      this.rerunRequested = false;
-      this.activeBatch = this.processBatch();
-      try {
-        await this.activeBatch;
-      } finally {
-        this.activeBatch = null;
-      }
-    } while (this.rerunRequested);
+    this.activeRun = (async () => {
+      do {
+        this.rerunRequested = false;
+        this.activeBatch = this.processBatch();
+        try {
+          await this.activeBatch;
+        } finally {
+          this.activeBatch = null;
+        }
+      } while (this.rerunRequested);
+    })();
+    try {
+      await this.activeRun;
+    } finally {
+      this.activeRun = null;
+    }
   }
 
   /**

@@ -46,3 +46,7 @@ scratch/
 *.tmp
 bin/
 *.exe
+
+# Load test: seed output (contains the shared test password) and run reports
+**/tests/load/.seed.json
+**/tests/load/results/

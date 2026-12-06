@@ -104,4 +104,30 @@ describe("outbox relay batch handling", () => {
     expect(repo.releaseClaims).toHaveBeenCalledWith(["a3"]);
     expect(repo.markProcessed).toHaveBeenCalledTimes(2);
   });
+
+  it("a trigger that joins a running batch waits for the rerun it requested", async () => {
+    const relay = new OutboxRelayService(fakeRepo([]) as unknown as OutboxRepository);
+    let releaseFirst!: () => void;
+    const order: string[] = [];
+    vi.spyOn(relay, "processBatch")
+      .mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => (releaseFirst = resolve));
+        order.push("first batch done");
+        return 0;
+      })
+      .mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        order.push("rerun done");
+        return 1;
+      });
+
+    const kicked = relay.trigger(); // e.g. the kick from the previous request
+    await Promise.resolve();
+    // An event committed mid-batch: this caller needs the rerun, not just the first batch.
+    const joined = relay.trigger().then(() => order.push("joined caller resolved"));
+    releaseFirst();
+    await Promise.all([kicked, joined]);
+
+    expect(order).toEqual(["first batch done", "rerun done", "joined caller resolved"]);
+  });
 });
