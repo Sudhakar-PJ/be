@@ -13,10 +13,14 @@ vi.mock("../../src/modules/webhooks/webhook.repository", () => ({
   WebhookRepository: class {},
 }));
 
+import http from "http";
+import { type AddressInfo } from "net";
+import { request } from "undici";
 import { BadRequestError } from "../../src/lib/apiError";
 import { validateWebhookUrl } from "../../src/modules/webhooks/webhook.service";
 import {
   assertWebhookHostAllowed,
+  createSsrfSafeAgent,
   isPrivateOrReservedIp,
 } from "../../src/services/webhook-delivery.service";
 
@@ -105,5 +109,30 @@ describe("SSRF guard: bypass forms found in the audit", () => {
       expect(() => validateWebhookUrl(url), url).toThrow(BadRequestError);
     }
     expect(() => validateWebhookUrl("https://hooks.example.com/in")).not.toThrow();
+  });
+});
+
+describe("SSRF-safe agent connects to hostname URLs", () => {
+  // Regression: Node's autoSelectFamily calls lookup with { all: true }; answering with
+  // a single address made every hostname delivery fail with ERR_INVALID_IP_ADDRESS.
+  it("delivers to a hostname (not just a literal IP) and still blocks private resolutions", async () => {
+    const server = http.createServer((_req, res) => res.end("ok"));
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    try {
+      const allowed = createSsrfSafeAgent(true);
+      for (const host of ["localhost", "127.0.0.1"]) {
+        const res = await request(`http://${host}:${port}/`, { dispatcher: allowed });
+        expect(res.statusCode, host).toBe(200);
+        await res.body.text();
+      }
+      await allowed.close();
+
+      const blocked = createSsrfSafeAgent(false);
+      await expect(request(`http://localhost:${port}/`, { dispatcher: blocked })).rejects.toThrow();
+      await blocked.close();
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });

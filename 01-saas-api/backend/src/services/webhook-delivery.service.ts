@@ -107,7 +107,20 @@ export function assertWebhookHostAllowed(
 export function createSsrfSafeAgent(allowPrivate = env.ALLOW_PRIVATE_WEBHOOK_URLS): Agent {
   return new Agent({
     connect: {
-      lookup: (hostname, _options, callback) => {
+      lookup: (hostname, options, callback) => {
+        // Node >= 20 connects with autoSelectFamily ("happy eyeballs") by default and then
+        // calls lookup with { all: true }, expecting an ARRAY of { address, family }.
+        // Answering with the single-address form makes net iterate the address string and
+        // fail with ERR_INVALID_IP_ADDRESS for every hostname URL, so honour `all`.
+        const wantAll = (options as { all?: boolean } | undefined)?.all === true;
+        const succeed = (records: { address: string; family: number }[]): void => {
+          if (wantAll) {
+            (callback as unknown as (err: null, addresses: typeof records) => void)(null, records);
+          } else {
+            callback(null, records[0]!.address, records[0]!.family);
+          }
+        };
+
         if (net.isIP(hostname)) {
           if (!allowPrivate && isPrivateOrReservedIp(hostname)) {
             callback(
@@ -117,7 +130,7 @@ export function createSsrfSafeAgent(allowPrivate = env.ALLOW_PRIVATE_WEBHOOK_URL
             );
             return;
           }
-          callback(null, hostname, net.isIPv6(hostname) ? 6 : 4);
+          succeed([{ address: hostname, family: net.isIPv6(hostname) ? 6 : 4 }]);
           return;
         }
 
@@ -142,8 +155,9 @@ export function createSsrfSafeAgent(allowPrivate = env.ALLOW_PRIVATE_WEBHOOK_URL
               }
             }
 
-            const first = records[0]!;
-            callback(null, first.address, first.family);
+            // Every record was validated above, so handing all of them to happy eyeballs
+            // keeps the SSRF pin: the socket can only connect to an address we checked.
+            succeed(records);
           })
           .catch((err: unknown) => {
             callback(err instanceof Error ? err : new Error(String(err)), "", 4);
