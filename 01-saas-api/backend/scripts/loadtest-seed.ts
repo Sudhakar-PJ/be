@@ -41,6 +41,9 @@ const cfg = {
   tasksPerProject: Number(process.env.LT_TASKS ?? 40),
   /** Share of normal tenants on the FREE plan (60 req/min per tenant); the rest are PRO. */
   freeShare: Number(process.env.LT_FREE_SHARE ?? 0.2),
+  /** Workspaces seeded at once. Each also runs its projects in parallel: keep
+   *  LT_PARALLEL x LT_PROJECTS below DATABASE_POOL_MAX. */
+  parallel: Math.max(1, Number(process.env.LT_PARALLEL ?? 4)),
   password: process.env.LT_PASSWORD ?? "LoadTest-Passw0rd!",
 };
 
@@ -103,6 +106,11 @@ async function inPool<T>(items: T[], concurrency: number, fn: (item: T) => Promi
     }),
   );
 }
+
+// The seed never relays outbox events itself: it may run on a laptop whose REDIS_URL points
+// at a different Redis than the target environment's worker. The worker polling the target
+// database relays them (staging: the Railway worker; local: npx tsx src/jobs/worker.ts).
+outboxRelayService.kick = () => undefined;
 
 function assertSafeTarget(): void {
   if (env.NODE_ENV === "production") {
@@ -184,7 +192,12 @@ async function createTenant(
       { name: "Customer", fieldKey: "customer", fieldType: "TEXT", isRequired: false },
       owner.id,
     );
-    for (let p = 0; p < projectCount; p++) {
+    // Projects in parallel, tasks within a project one at a time: creating a task locks its
+    // project row (FOR UPDATE), so parallel creates in one project only queue on that lock,
+    // and far from the database (e.g. seeding a US database from India) the queue outlasts
+    // the 10s statement timeout.
+    const projectIndexes = Array.from({ length: projectCount }, (_, p) => p);
+    await inPool(projectIndexes, projectCount, async (p) => {
       const key = `P${index}${p}`.slice(0, 10);
       const project = await projectService.createProject(tenant.id, owner.id, {
         name: `Project ${p + 1}`,
@@ -218,7 +231,7 @@ async function createTenant(
       const taskIds: string[] = [];
       await inPool(
         Array.from({ length: taskCount }, (_, t) => t),
-        6,
+        1,
         async (t) => {
           const task = await taskService.createTask(tenant.id, owner.id, {
             projectId: project.id,
@@ -233,7 +246,7 @@ async function createTenant(
         },
       );
       projects.push({ id: project.id, key, taskIds });
-    }
+    });
   });
 
   return { id: tenant.id, slug, plan, purpose, users, projects };
@@ -254,26 +267,34 @@ async function main(): Promise<void> {
   // One Argon2 hash for every seeded user (same password): seeding stays fast.
   const passwordHash = await hashPassword(cfg.password);
 
-  const tenants: SeedTenant[] = [];
+  // Workspaces are independent, so several are seeded at once (each runs its projects in
+  // parallel too: up to LT_PARALLEL x projects connections, kept under the pool size).
+  type Job = {
+    index: number;
+    purpose: SeedTenant["purpose"];
+    plan: SeedTenant["plan"];
+    tag: string;
+    users: number;
+  };
   const freeCount = Math.round(cfg.tenants * cfg.freeShare);
-  for (let i = 0; i < cfg.tenants; i++) {
-    const members = await createUsers(`${run}-t${i}`, cfg.usersPerTenant, passwordHash);
-    tenants.push(await createTenant(run, i, "normal", i < freeCount ? "FREE" : "PRO", members));
-    process.stdout.write(`  tenant ${i + 1}/${cfg.tenants}\r`);
-  }
-  // Dedicated tenants for edge-case checks, so normal traffic never skews them.
-  tenants.push(
-    await createTenant(
-      run,
-      0,
-      "edge-free",
-      "FREE",
-      await createUsers(`${run}-ef`, 4, passwordHash),
-    ),
-  );
-  tenants.push(
-    await createTenant(run, 0, "edge-pro", "PRO", await createUsers(`${run}-ep`, 4, passwordHash)),
-  );
+  const jobs: Job[] = [
+    ...Array.from({ length: cfg.tenants }, (_, i): Job => ({
+      index: i,
+      purpose: "normal",
+      plan: i < freeCount ? "FREE" : "PRO",
+      tag: `t${i}`,
+      users: cfg.usersPerTenant,
+    })),
+    // Dedicated tenants for edge-case checks, so normal traffic never skews them.
+    { index: 0, purpose: "edge-free", plan: "FREE", tag: "ef", users: 4 },
+    { index: 0, purpose: "edge-pro", plan: "PRO", tag: "ep", users: 4 },
+  ];
+  const tenants: SeedTenant[] = [];
+  await inPool(jobs, cfg.parallel, async (job) => {
+    const members = await createUsers(`${run}-${job.tag}`, job.users, passwordHash);
+    tenants.push(await createTenant(run, job.index, job.purpose, job.plan, members));
+    console.log(`  workspace ${tenants.length}/${jobs.length} done (${job.purpose})`);
+  });
 
   fs.writeFileSync(
     OUT_FILE,
@@ -293,11 +314,8 @@ main()
     process.exitCode = 1;
   })
   .finally(async () => {
-    // Let the in-process outbox kick finish before closing the pool (the worker would retry
-    // the events anyway, but this keeps the output clean).
-    await outboxRelayService.trigger().catch(() => undefined);
     await pool.end().catch(() => undefined);
     redis.disconnect();
-    // Services may have opened BullMQ connections for outbox kicks; don't wait on them.
+    // Don't wait on any connections services may have opened.
     setTimeout(() => process.exit(process.exitCode ?? 0), 200).unref();
   });

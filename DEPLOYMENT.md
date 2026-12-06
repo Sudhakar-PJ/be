@@ -189,7 +189,7 @@ comes up, in plain words.
     $0.05/GB. Builds are free.
 - **Rough cost for staging:** API, worker and Redis together use roughly 0.4–0.6 GB of RAM
   and very little CPU when idle. At $10/GB/month that is about **$4–6/month**, right at the
-  Free plan's $5 credit: watch usage in the dashboard in the first week. When the credit is
+  Free plan's $5 credit: watch usage in the dashboard in the first week. *Measured 2026-12-06: ~90 MB API + ~80 MB worker + 7 MB Redis steady, so about $2/month.* When the credit is
   used up, services stop until next month (or upgrade to Hobby). The worker and Redis talk to
   each other constantly, so they likely never sleep; the API sleeps when idle and its first
   request after that is slow.
@@ -349,7 +349,7 @@ Variables tab, never into the chat or a committed file.
 - [x] **R6. Worker service.** Add a second service from the same repo and root directory,
       **start command** `node dist/jobs/worker.js`, **no public domain**, no pre-deploy
       command. Give it the same variables (Railway can share variables across services).
-- [x] **R7. Smoke test.** *(done 2026-12-06: signup, Resend delivery via the worker, email verification, workspace/project/task, security log all OK; API records the real client IP, so `trust proxy` = 1 is right behind Railway. Found a bug: signup sends only the welcome email, never the verification email the welcome text promises; to fix.)* Sign up with **your Resend account's email** (without a domain,
+- [x] **R7. Smoke test.** *(done 2026-12-06: signup, Resend delivery via the worker, email verification, workspace/project/task, security log all OK; API records the real client IP, so `trust proxy` = 1 is right behind Railway. Found a bug: signup sent only the welcome email, never the verification email the welcome text promises. Fixed and deployed the same day through the CD pipeline (push → CI → Railway auto-deploy); verified on staging.)* Sign up with **your Resend account's email** (without a domain,
       Resend only delivers there), verify the email from the real message, create a
       workspace and project, invite someone, check the worker logs in Railway.
 - [x] **R8. Monitoring.** Start with Railway's own logs and metrics plus a free uptime check
@@ -364,7 +364,7 @@ Variables tab, never into the chat or a committed file.
       for CI" in the service settings so a failing build never deploys.
 - [ ] **R10. Verify against staging.** Run the CodeRabbit Verify journeys (or a manual pass)
       against the staging URL.
-- [ ] **R11. Load test staging.** See `01-saas-api/backend/tests/load/README.md`. Seed the
+- [x] **R11. Load test staging.** *(done 2026-12-06: seeded 7 workspaces/38 users/320 tasks; smoke and `load` at VUS_SCALE=0.2 (15 users, 11 min, ~6,700 requests) both PASS: 0 5xx, 0 load-shed, edge cases 100% incl. at peak, OCC/idempotency working under concurrency. Peak memory: API 160 MB, worker 98 MB, Redis 7 MB; API CPU ~0.15 vCPU. Login p99 3.2 s (Argon2 on a small CPU share): watch it as users grow.)* See `01-saas-api/backend/tests/load/README.md`. Seed the
       staging database (`npm run loadtest:seed -- --yes` with the staging
       `MIGRATION_DATABASE_URL` and `DATABASE_URL` in your shell), then
       `BASE_URL=https://<api domain> PROFILE=smoke npm run loadtest`, then `PROFILE=load` with

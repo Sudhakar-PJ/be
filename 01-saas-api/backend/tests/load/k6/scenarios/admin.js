@@ -74,12 +74,15 @@ export function admin() {
 
     // Delete a task and the project, then restore both from the trash.
     if (taskId) api.del(`/api/v1/tasks/${taskId}`, { name: "DELETE /tasks/:id", expect: [204] });
-    api.del(`/api/v1/projects/${project.id}`, { name: "DELETE /projects/:id", expect: [204] });
+    const deleted = api.del(`/api/v1/projects/${project.id}`, { name: "DELETE /projects/:id", expect: [204] });
     const trash = api.get("/api/v1/trash", { name: "GET /trash" });
     const items = json(trash, "data.items") || [];
     const mine = items.find((i) => i.entityType === "PROJECT" && i.id === project.id) ||
       items.find((i) => i.entityType === "PROJECT" && i.projectId === project.id);
-    check(trash, { "deleted project is in the trash": () => !!mine });
+    // Only meaningful when both calls went through: on a FREE workspace either can be a 429.
+    if (deleted.status === 204 && trash.status === 200) {
+      check(trash, { "deleted project is in the trash": () => !!mine });
+    }
     if (mine && chance(0.5)) {
       api.post(`/api/v1/trash/${mine.id}/restore`, null, { name: "POST /trash/:id/restore", expect: [200, 404, 409] });
     }
