@@ -76,18 +76,25 @@ describe(
       const resendRes = await request(app).post("/api/v1/auth/resend-verification").send({ email });
       expect(resendRes.status).toBe(200);
 
-      await outboxRelayService.processBatch();
-      await waitFor(() =>
+      // Signup already sent one verification email; the resend sends a second one and
+      // invalidates the first token.
+      const verificationEmails = () =>
         emailService
           .getSentEmails()
-          .some((e) => e.template === "email-verification" && e.to === email),
-      );
+          .filter((e) => e.template === "email-verification" && e.to === email);
+      await outboxRelayService.processBatch();
+      await waitFor(() => verificationEmails().length >= 2);
 
-      const sent = emailService
-        .getSentEmails()
-        .find((e) => e.template === "email-verification" && e.to === email)!;
-      const rawToken = sent.payload.token as string;
+      const sent = verificationEmails();
+      const signupToken = sent[0]!.payload.token as string;
+      const rawToken = sent[sent.length - 1]!.payload.token as string;
       expect(rawToken).toBeTruthy();
+      expect(rawToken).not.toBe(signupToken);
+
+      const staleRes = await request(app)
+        .post("/api/v1/auth/verify-email")
+        .send({ token: signupToken });
+      expect(staleRes.status).toBe(400);
 
       const verifyRes = await request(app)
         .post("/api/v1/auth/verify-email")

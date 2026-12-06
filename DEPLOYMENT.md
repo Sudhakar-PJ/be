@@ -291,11 +291,12 @@ fails if a route is undocumented. **Both are public by default, in every environ
 
 - [x] Staging host: VPS (recommended) / paid Render / other → **Railway** (decided 2026-12-06; no server or domain to buy). See "Step-by-step: staging on Railway".
 - [ ] VPS provider and region (close to users) → _______
-- [x] Staging Postgres: Docker on the VPS (recommended) / Neon branch → **Neon free tier** (decided 2026-12-06; Railway Free allows only 3 services)
+- [x] Staging Postgres: Docker on the VPS (recommended) / Neon branch → **Neon free tier** (decided 2026-12-06; Railway Free allows only 3 services). Staging uses the existing Neon project's `main` branch; local dev moves to a separate `dev` branch, because a shared database would share the outbox (local and staging relays stealing each other's events) and mix encryption keys.
+- [x] Staging region → **Railway US East**, next to Neon (AWS us-east-2). The API must sit close to the database; users in India pay one long round trip per request instead of one per query. Production for Indian users: everything in Mumbai/Singapore.
 - [ ] Production Postgres: Neon (recommended) / self-hosted → _deferred (asked 2026-12-06); backups depend on this_
 - [x] Redis (staging): Docker on the VPS (recommended) / Upstash → **Railway Redis service** on the Free plan (decided 2026-12-06)
 - [ ] Domain name, and who manages its DNS → _none yet; staging on the server IP for now (2026-12-06). Needed later for HTTPS and for Resend to email anyone but the account owner._
-- [x] Email provider (from Phase 0) → **Resend** (free tier: 3,000/month, 100/day); domain to verify once bought
+- [x] Email provider (from Phase 0) → **Resend** (free tier: 3,000/month, 100/day); domain to verify once bought. **When adding the domain, turn OFF click and open tracking on it** (seen 2026-12-06: links are rewritten through `resend-clicks.com`, so one-time verification/reset tokens pass through and are logged by the tracker). Not configurable while sending from `onboarding@resend.dev`.
 - [ ] Frontend host → _frontend not ready yet; backend first (2026-12-06)_
 - [ ] Off-site backup storage (Backblaze B2 / Cloudflare R2 / Hetzner Storage Box) → _______
 - [ ] Monitoring: bare minimum / Grafana Cloud with Alloy (recommended before real users) → _______
@@ -309,20 +310,20 @@ Commands on your machine and clicks in the Railway dashboard are done by you; Cl
 one step at a time. Secrets are generated on your machine and pasted straight into Railway's
 Variables tab, never into the chat or a committed file.
 
-- [ ] **R1. Account and plan.** Sign up at railway.com with GitHub. Staging runs on the
+- [x] **R1. Account and plan.** Sign up at railway.com with GitHub. Staging runs on the
       **Free** plan (3 services: API, worker, Redis). Upgrade to Hobby only if the $5 credit
       runs out or sleeping becomes a problem.
-- [ ] **R2. Databases.** Postgres on **Neon**: in the Neon console create a separate
+- [x] **R2. Databases.** Postgres on **Neon**: in the Neon console create a separate
       `staging` project (or a `staging` branch of the existing one, Postgres 18), and copy
       two connection strings for the owner role: the **direct** one (host without
       `-pooler`) for migrations and the **pooled** one (`-pooler` host) to build the runtime
       URL in R5. Redis on **Railway**: new project → add **Redis**.
-- [ ] **R3. API service.** Add a service from the GitHub repo, root directory
+- [x] **R3. API service.** Add a service from the GitHub repo, root directory
       `01-saas-api/backend` (it has the `Dockerfile`). Settings:
   - **Pre-deploy command:** `npm run migrate:up` (migrations run before each new version)
   - **Healthcheck path:** `/api/v1/ready`
   - **Networking:** generate a public `*.up.railway.app` domain, target port **4000**
-- [ ] **R4. Variables (API service).** Generate secrets locally:
+- [x] **R4. Variables (API service).** Generate secrets locally:
   - `openssl rand -hex 32` → `ENCRYPTION_MASTER_KEY`
   - `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out jwt.key && openssl rsa -in jwt.key -pubout -out jwt.pub`
     → paste the files as `JWT_ACCESS_PRIVATE_KEY` / `JWT_ACCESS_PUBLIC_KEY` (multi-line is
@@ -338,20 +339,20 @@ Variables tab, never into the chat or a committed file.
     there is a frontend)
   - `CORS_ORIGIN`, `ALLOW_PRIVATE_WEBHOOK_URLS=false`, `OTEL_TRACING_ENABLED=false`
   - Leave `DATABASE_URL` for R5.
-- [ ] **R5. First deploy, then the runtime role.** The first deploy runs the migrations
+- [x] **R5. First deploy, then the runtime role.** *(done 2026-12-06: live at https://be-production-3e0439ec.up.railway.app, /ready green; DB on Neon `main`, `app_runtime` password was already rotated)* The first deploy runs the migrations
       (the app itself fails to start without `DATABASE_URL`, which is expected). Then, in
       Neon's SQL editor on the staging database, rotate the placeholder password from
       migration 007: `ALTER ROLE app_runtime WITH PASSWORD '<strong>';` (generate it with
       `openssl rand -hex 24`; paste it only into Neon and Railway). Set `DATABASE_URL` to
       Neon's **pooled** connection string with the user and password swapped for
       `app_runtime` and that password, and redeploy. Check `https://<api domain>/api/v1/ready`.
-- [ ] **R6. Worker service.** Add a second service from the same repo and root directory,
+- [x] **R6. Worker service.** Add a second service from the same repo and root directory,
       **start command** `node dist/jobs/worker.js`, **no public domain**, no pre-deploy
       command. Give it the same variables (Railway can share variables across services).
-- [ ] **R7. Smoke test.** Sign up with **your Resend account's email** (without a domain,
+- [x] **R7. Smoke test.** *(done 2026-12-06: signup, Resend delivery via the worker, email verification, workspace/project/task, security log all OK; API records the real client IP, so `trust proxy` = 1 is right behind Railway. Found a bug: signup sends only the welcome email, never the verification email the welcome text promises; to fix.)* Sign up with **your Resend account's email** (without a domain,
       Resend only delivers there), verify the email from the real message, create a
       workspace and project, invite someone, check the worker logs in Railway.
-- [ ] **R8. Monitoring.** Start with Railway's own logs and metrics plus a free uptime check
+- [x] **R8. Monitoring.** Start with Railway's own logs and metrics plus a free uptime check
       on `/api/v1/ready` (for example UptimeRobot). Note that an uptime check every few
       minutes keeps the API awake and so uses more of the Free credit; every 10–15 minutes is
       a fair compromise. The Free plan has no room for more services, so the alert emails
@@ -359,7 +360,7 @@ Variables tab, never into the chat or a committed file.
       variables from `.env.alerts.example` set in Railway; this needs a small Railway-specific
       Prometheus config (scrape `api.railway.internal:9100` and `worker.railway.internal:9101`),
       to be written at this step.
-- [ ] **R9. Deploys.** Railway redeploys on every push to `main` by default. Turn on "wait
+- [x] **R9. Deploys.** Railway redeploys on every push to `main` by default. Turn on "wait
       for CI" in the service settings so a failing build never deploys.
 - [ ] **R10. Verify against staging.** Run the CodeRabbit Verify journeys (or a manual pass)
       against the staging URL.

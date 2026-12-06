@@ -1,4 +1,5 @@
 import { uuidv7 } from "uuidv7";
+import type { PoolClient } from "pg";
 import { EMAIL_VERIFICATION_TOKEN_TTL_MS, PASSWORD_RESET_TOKEN_TTL_MS } from "./token-lifetimes";
 import { env } from "../../config/env";
 import { logger } from "../../config/logger";
@@ -101,7 +102,7 @@ export class AuthService {
     const correlationId = getCorrelationId() ?? userId;
     const enqueuedAt = new Date().toISOString();
 
-    // 3. Atomically create user + root session + welcome email outbox event
+    // 3. Atomically create user + root session + welcome and verification email outbox events
     const user = await withTransaction(async (client) => {
       const createdUser = await userRepository.create(
         {
@@ -140,6 +141,16 @@ export class AuthService {
           },
         },
         client,
+      );
+
+      // The welcome email tells the user to verify via a separate email: send it here,
+      // in the same transaction, so the user never exists without a pending verification.
+      await this.insertAuthTokenAndOutbox(
+        client,
+        createdUser,
+        "EMAIL_VERIFICATION",
+        EMAIL_VERIFICATION_TOKEN_TTL_MS,
+        "job.email_verification",
       );
 
       await securityEventService.recordInTransaction(client, {
@@ -471,45 +482,58 @@ export class AuthService {
     }
   }
 
-  private async issueAuthTokenAndEnqueue(
+  /**
+   * Inside the caller's transaction: invalidates the user's active tokens of this type,
+   * stores a fresh single-use token (hash only) and queues the email carrying it
+   * (raw token encrypted in the outbox payload).
+   */
+  private async insertAuthTokenAndOutbox(
+    client: PoolClient,
     user: UserRecord,
     tokenType: AuthTokenType,
     ttlMs: number,
     outboxEventType: "job.email_verification" | "job.password_reset",
   ): Promise<void> {
     const { rawToken, tokenHash } = generateOpaqueToken();
-    const tokenId = uuidv7();
-    const expiresAt = new Date(Date.now() + ttlMs);
     const correlationId = getCorrelationId() ?? user.id;
 
-    await withTransaction(async (client) => {
-      await authTokenRepository.invalidateActiveForUser(user.id, tokenType, client);
-      await authTokenRepository.create(
-        {
-          id: tokenId,
-          userId: user.id,
-          tokenHash,
-          type: tokenType,
-          expiresAt,
-        },
-        client,
-      );
+    await authTokenRepository.invalidateActiveForUser(user.id, tokenType, client);
+    await authTokenRepository.create(
+      {
+        id: uuidv7(),
+        userId: user.id,
+        tokenHash,
+        type: tokenType,
+        expiresAt: new Date(Date.now() + ttlMs),
+      },
+      client,
+    );
 
-      await outboxRepository.insert(
-        {
-          eventType: outboxEventType,
-          payload: {
-            correlationId,
-            actorId: user.id,
-            enqueuedAt: new Date().toISOString(),
-            userId: user.id,
-            email: user.email,
-            name: user.full_name,
-            tokenEnvelope: encryptSecret(rawToken, authTokenAad(user.id)),
-          },
+    await outboxRepository.insert(
+      {
+        eventType: outboxEventType,
+        payload: {
+          correlationId,
+          actorId: user.id,
+          enqueuedAt: new Date().toISOString(),
+          userId: user.id,
+          email: user.email,
+          name: user.full_name,
+          tokenEnvelope: encryptSecret(rawToken, authTokenAad(user.id)),
         },
-        client,
-      );
+      },
+      client,
+    );
+  }
+
+  private async issueAuthTokenAndEnqueue(
+    user: UserRecord,
+    tokenType: AuthTokenType,
+    ttlMs: number,
+    outboxEventType: "job.email_verification" | "job.password_reset",
+  ): Promise<void> {
+    await withTransaction(async (client) => {
+      await this.insertAuthTokenAndOutbox(client, user, tokenType, ttlMs, outboxEventType);
 
       if (tokenType === "PASSWORD_RESET") {
         await securityEventService.recordInTransaction(client, {
