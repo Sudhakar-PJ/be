@@ -1,0 +1,289 @@
+# Deployment Plan: Staging, then Production
+
+> **Status:** not started. The app has never been deployed; it is still in development.
+> Written 2026-12-06. Update the checklists below as steps get done.
+
+---
+
+## For Claude: how to use this file
+
+When the user points you at this file, act as a hands-on deployment guide. The user knows
+the code well but has **never deployed anything**. Explain each concept the first time it
+comes up, in plain words.
+
+1. **Re-check the facts first.** Read the "Current state" section, then verify it against the
+   repo: `01-saas-api/docker-compose.yml`, `01-saas-api/backend/Dockerfile`,
+   `01-saas-api/backend/src/config/env.ts`, `.github/workflows/`. Things may have changed.
+   Also re-check provider prices and free-tier limits on the web; they change often.
+2. **Check the prerequisites (Phase 0).** If any are open, say which and offer to do them
+   first. Don't deploy with mock email.
+3. **Confirm the decisions** in the "Decisions to make" section with the user, giving a
+   recommendation for each. Record their answers in this file.
+4. **Guide one step at a time.** For each step, say what it does and why, give the exact
+   commands (filled in for their setup), then **wait for the user to run them and report
+   back** before moving on. Commands on their VPS or accounts are run by the user, not by you.
+   Have them paste output, and check it.
+5. **Write the files the steps need** (production compose file, Caddyfile, backup script,
+   deploy workflow, `.env.staging.example`) in the repo, and commit them to `main` when the
+   user asks. The user commits directly to `main`; don't create branches.
+6. **Never ask for, print, or store secret values** (keys, passwords, tokens). Give the
+   commands that generate them and have the user put them in the server's `.env` themselves.
+   Real `.env` files must never be committed.
+7. **Tick the checkboxes in this file** as steps get done, so the next session can resume.
+
+---
+
+## Current state (as of 2026-12-06)
+
+- **Code:** Node 22 + Express + TypeScript API in `01-saas-api/backend`. Frontend in
+  `01-saas-api/frontend` (not deployed yet).
+- **Docker:** `01-saas-api/backend/Dockerfile` already builds a production image: multi-stage,
+  `node:22-alpine`, runs as a non-root user, uses `dumb-init`, and includes `migrations/` and
+  `scripts/migrate-down.cjs`.
+- **Compose:** `01-saas-api/docker-compose.yml` has the services `migrate` (runs
+  `npm run migrate:up`), `app` (API, port 4000), `worker` (`node dist/jobs/worker.js`), `redis`
+  and `postgres-test`, plus a local monitoring stack (`prometheus`, `alertmanager`, `tempo`,
+  `loki`, `promtail`, `grafana`). It is a **development** file; production needs its own.
+- **Databases today:** Neon (dev and test databases, both migrated to 029) and a local Docker
+  Postgres for integration tests. Redis runs in local Docker.
+- **CI:** GitHub Actions runs lint, format check, typecheck and tests against Postgres 18.
+  There is no deploy job yet.
+- **Verify:** CodeRabbit Verify is set up, with six saved journeys. They can be run against
+  staging later.
+- **Health checks:** `GET /api/v1/ready` (checks the database and Redis) and `/api/v1/health`.
+
+---
+
+## Phase 0: prerequisites (finish before deploying)
+
+- [ ] **Real email sending.** `backend/src/services/email.service.ts` only has
+      `MockEmailService`, which writes emails to the log. Without real email, signup
+      verification and password reset don't work. Add a real provider (Resend, Postmark or
+      AWS SES; their free tiers cover 10k users), selected by an environment variable.
+- [ ] **Alert routing.** Alertmanager's `default-receiver` has no destination. Point it at
+      email or Slack, or nobody hears about outages.
+- [ ] **Backups.** Confirm the chosen Neon plan's point-in-time restore window. If you
+      self-host Postgres, build and test backups (see step 6).
+- [ ] *(Optional)* Error tracking, such as Sentry's free tier.
+- [ ] **Independent code review of the unreviewed work.** Run `/code-review` on
+      **`3fa0df3..HEAD`**. That range covers:
+  - `101b3c5` and `1a0b65c`: audit-log coverage for workspace admin actions, and the account
+    security log (`security_events`, migrations 028–029)
+  - `08f8144`: the webhook fix for hostname URLs
+  - the full OpenAPI documentation for every route
+
+  None of this has had an independent review yet. Verify found a real bug (webhooks to
+  hostname URLs) that the tests missed, so a second review is worth doing. Fix what it finds,
+  then rerun the unit and integration tests.
+- [ ] **More Verify journeys** for areas with no end-to-end coverage yet. Six journeys exist
+      today: auth and security log, tenant isolation, members and audit chain, projects and
+      tasks, PATs, webhooks. Add these, starting with the first two because they're the most
+      security-sensitive:
+  - [ ] GDPR: workspace export and account anonymisation
+  - [ ] MFA: TOTP setup, enable, login with TOTP, backup codes, disable
+  - [ ] Session management: list sessions, revoke one, revoke all others
+  - [ ] Custom fields: define, use on tasks, filter, delete
+
+  Then run all journeys against `main` and fix anything they find.
+
+---
+
+## What has to run, wherever you deploy
+
+| Piece | Command / what | Notes |
+|---|---|---|
+| API | `node dist/index.js`, port 4000 | The only part reachable from the internet (behind HTTPS) |
+| Worker | `node dist/jobs/worker.js` | Webhooks, emails, outbox relay, clean-up jobs. **Must run 24/7.** |
+| Migrations | `npm run migrate:up` | Runs once **before** each new version starts. Needs `MIGRATION_DATABASE_URL` (schema owner). |
+| Postgres 18 | the database | The only part where data loss is a disaster |
+| Redis | rate limits, BullMQ queues, caches | Losing it is mostly an annoyance; use AOF persistence so queued jobs survive |
+| Frontend | static build | Vercel, Netlify or Cloudflare Pages (free) |
+| Metrics | ports 9100 (API) and 9101 (worker) | **Never expose these publicly** |
+
+**Environment variables for each environment** (from `backend/src/config/env.ts`):
+
+- **Always set these with new values for each environment:**
+  - `NODE_ENV=production`
+  - `DATABASE_URL`: the `app_runtime` role, `sslmode=verify-full`
+  - `MIGRATION_DATABASE_URL`: the schema owner
+  - `REDIS_URL`
+  - `JWT_ACCESS_PRIVATE_KEY` and `JWT_ACCESS_PUBLIC_KEY`: a new RS256 pair for each environment
+  - `JWT_KEY_ID`
+  - `ENCRYPTION_MASTER_KEY`: `openssl rand -hex 32`. The app **refuses to start** in
+    production if this is all zeros.
+  - `CORS_ORIGIN`: the real frontend URL
+  - `ALLOW_PRIVATE_WEBHOOK_URLS=false`
+  - `OIDC_REDIRECT_BASE_URL`: the public API URL, if SSO is used
+- **Review:**
+  - `LOG_LEVEL`
+  - `DATABASE_POOL_MAX`
+  - `READINESS_REQUIRE_DEPENDENCIES`
+  - `OTEL_TRACING_ENABLED` and `OTEL_EXPORTER_OTLP_ENDPOINT`: turn tracing off unless a
+    collector exists
+  - `METRICS_PORT` and `WORKER_METRICS_PORT`
+- **Rotate after the first migration** the `app_runtime` password, which migration 007 sets
+  to a placeholder: `ALTER ROLE app_runtime WITH PASSWORD '<strong>';`
+- **Staging and production must never share secrets.**
+
+---
+
+## Hosting options (summary of the 2026-12-06 discussion)
+
+### Option A: Render
+- Connect GitHub; Render builds the `Dockerfile` and gives you HTTPS. Very little to learn.
+- **Free tier doesn't fit this app:**
+  - Free web services shut down after about 15 minutes idle, with a 30–60 second cold start.
+  - **Background workers aren't free** (about $7/month), and this app needs one.
+  - Free Postgres is deleted after about 30 days, and free Redis is tiny with no persistence.
+- Fine for a throwaway demo. A **paid** Render setup (about $20–30/month for API, worker,
+  database and Redis) works well and is low effort.
+
+### Option B: rent a VPS
+- Hetzner (about €4–5/month), DigitalOcean or Vultr (about $6/month). A $5–10 server easily
+  handles 10k users.
+- You run Docker Compose on it, with **Caddy** in front for automatic HTTPS, and point DNS at
+  its IP address.
+- **You are the operations team:** OS updates, a firewall, backups (and testing restores),
+  disk space, restarts.
+
+### Managed (Neon, Upstash) vs self-hosted (Docker on the VPS)
+
+| | Managed | Self-hosted in Docker |
+|---|---|---|
+| Backups | Automatic, point-in-time restore | You build them; forget and the data is gone |
+| Cost | Free tiers, then pay as you grow | Included in the server price |
+| Effort | Close to none | Updates, backups, monitoring |
+| Risk | Provider outages and limits | Disk dies means data dies, unless you have backups |
+
+**BullMQ and Upstash:** BullMQ polls Redis constantly, even when idle, and Upstash bills per
+command, so a 24/7 worker can use up the free tier fast. Redis in Docker next to the app has
+no such cost.
+
+### Recommendation
+- **Staging:** one cheap VPS running everything in Docker, Postgres and Redis included.
+  Cheap, and you learn safely.
+- **Production:** a VPS for the API, worker and Redis, with **Postgres on Neon** (managed
+  backups and point-in-time restore). Roughly $5–25/month.
+- **Frontend:** Vercel, Netlify or Cloudflare Pages (free).
+- **Deploys:** GitHub Actions builds the image and deploys on every push to `main`.
+
+---
+
+## Monitoring & logs after deployment
+
+**What the app produces:**
+
+| | What | Where it goes |
+|---|---|---|
+| Logs | One JSON line per request, error and job (pino). Pretty output in development, plain JSON in production. | stdout, captured by Docker |
+| Metrics | Request rate and latency, errors, database pool, queue sizes (prom-client) | `/metrics` on ports **9100** (API) and **9101** (worker). Something must collect them. |
+| Traces | OpenTelemetry, one request across components | Off unless a collector exists (`OTEL_TRACING_ENABLED`) |
+
+Locally, `docker-compose.yml` runs the full viewing stack: Prometheus with Alertmanager,
+Loki with Promtail, Tempo and Grafana.
+
+**Options on a server:**
+1. **Bare minimum (free, no setup):**
+   - `docker compose logs -f app worker` over SSH, or `docker compose logs app | grep ERROR`
+   - a free uptime checker (for example UptimeRobot) that calls `/api/v1/ready` every minute
+     and emails on failure
+
+   It works, but you only look after something breaks, and there are no graphs.
+2. **Run the same Grafana stack on the server.** It needs roughly 1–2 GB of RAM, which is too
+   much for a $5 server alongside the app; you'd need a bigger server or a second one.
+3. **Grafana Cloud free tier (recommended).** Install one small agent, **Grafana Alloy**, on
+   the server. It reads `localhost:9100` and `:9101` and the Docker logs, and ships them to
+   hosted Grafana for dashboards, log search and alerts. Check the free-tier limits when
+   setting it up.
+
+**Plan:** option 1 for early staging, then option 3 before real users. Whichever you pick,
+**ports 9100 and 9101 must never be reachable from the internet.**
+
+**Also set up:**
+- Docker log rotation (`json-file` driver with `max-size` and `max-file`) so logs can't fill
+  the disk
+- Alertmanager routing (Phase 0)
+
+---
+
+## API docs in deployed environments
+
+The OpenAPI spec is served at `/openapi.json` and the Swagger UI at `/docs`. It is built from
+the same Zod schemas used for validation, and a unit test (`tests/unit/openapi-coverage.test.ts`)
+fails if a route is undocumented. **Both are public by default, in every environment.**
+
+- Keep them public if outside developers should use the API (PATs and webhooks).
+- Otherwise, turn them off in production or put them behind authentication; it's a small
+  change in `src/app.ts`.
+- Also add the staging and production URLs to `servers` in `src/docs/openapi.ts`, so "Try it
+  out" works against them. Today it only lists `http://localhost:4000`.
+
+---
+
+## Decisions to make (record the answers here)
+
+- [ ] Staging host: VPS (recommended) / paid Render / other → _______
+- [ ] VPS provider and region (close to users) → _______
+- [ ] Staging Postgres: Docker on the VPS (recommended) / Neon branch → _______
+- [ ] Production Postgres: Neon (recommended) / self-hosted → _______
+- [ ] Redis: Docker on the VPS (recommended) / Upstash → _______
+- [ ] Domain name, and who manages its DNS → _______
+- [ ] Email provider (from Phase 0) → _______
+- [ ] Frontend host → _______
+- [ ] Off-site backup storage (Backblaze B2 / Cloudflare R2 / Hetzner Storage Box) → _______
+- [ ] Monitoring: bare minimum / Grafana Cloud with Alloy (recommended before real users) → _______
+- [ ] Public API docs (`/docs`, `/openapi.json`) in production: public / disabled / behind auth → _______
+
+---
+
+## Step-by-step: staging
+
+- [ ] **1. Rent and secure the server.** Create the VPS (Ubuntu LTS) and log in with an SSH
+      key. Create a non-root sudo user, turn off password and root SSH login, enable
+      `ufw` (allow only ports 22, 80 and 443), and turn on automatic security updates.
+- [ ] **2. Install Docker** (Docker Engine plus the Compose plugin).
+- [ ] **3. Production compose file.** Write `01-saas-api/docker-compose.prod.yml`:
+  - services: `migrate`, `app`, `worker`, `redis` (AOF on), `postgres` (staging only,
+    named volume), and `caddy`
+  - no monitoring stack at first
+  - no public ports except Caddy's 80 and 443
+  - `restart: unless-stopped`
+  - healthchecks
+- [ ] **4. Environment file.** Create `.env.staging.example` (committed, no secrets). On the
+      server, create the real `.env` with newly generated secrets, `chmod 600`.
+- [ ] **5. Domain and HTTPS.** Add a DNS A record (for example `staging-api.<domain>`) pointing
+      at the server. Write a Caddyfile that reverse-proxies to `app:4000`.
+- [ ] **6. Backups.** Nightly `pg_dump`, compressed and uploaded off-site, keeping at least 7
+      days. **Restore it once into a scratch database to prove it works.**
+- [ ] **7. First start.** Get the code onto the server (or pull a built image), start
+      `postgres` and `redis`, run `migrate`, rotate the `app_runtime` password, start `app`,
+      `worker` and `caddy`. Check `https://staging-api.<domain>/api/v1/ready`.
+- [ ] **8. Smoke test.** Sign up, verify the email (real email now), create a workspace and a
+      project, check that a webhook gets delivered, check the worker logs.
+- [ ] **9. Frontend.** Deploy it to the chosen host, pointed at the staging API URL, and set
+      `CORS_ORIGIN` to match.
+- [ ] **10. Deploy automation.** Add a GitHub Actions job that, after CI passes on `main`,
+      builds the image, pushes it to GitHub Container Registry (GHCR), then over SSH runs
+      `migrate` and restarts `app` and `worker`.
+- [ ] **11. Monitoring.** See "Monitoring & logs" above:
+  - an uptime check on `/api/v1/ready` (for example UptimeRobot, free)
+  - Docker log rotation
+  - alert routing from Phase 0
+  - when ready, Grafana Alloy shipping metrics and logs to Grafana Cloud
+  - confirm with the firewall that ports 9100 and 9101 are closed to the outside
+- [ ] **12. Verify against staging.** Run the CodeRabbit Verify journeys (or a manual pass)
+      against staging.
+
+## Step-by-step: production (after staging has been stable for a while)
+
+- [ ] **P1.** Create the Neon production project (Postgres 18); note its point-in-time
+      restore window.
+- [ ] **P2.** Repeat steps 1–5 for production with a **new** server, `.env` and secrets,
+      `DATABASE_URL` and `MIGRATION_DATABASE_URL` pointing at Neon with `sslmode=verify-full`,
+      and no `postgres` service.
+- [ ] **P3.** Run migrations against Neon, then rotate the `app_runtime` password.
+- [ ] **P4.** Start the services, check the ready endpoint, smoke test, deploy the frontend
+      to the production domain.
+- [ ] **P5.** Add production to the deploy workflow, ideally with a manual approval step.
+- [ ] **P6.** Write a short runbook covering how to roll back (redeploy the previous image
+      tag, `npm run migrate:down`), how to restore the database, and how to rotate secrets.
