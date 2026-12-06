@@ -21,6 +21,7 @@ export const JobName = {
   WELCOME_EMAIL: "email:welcome",
   EMAIL_VERIFICATION: "email:verification",
   PASSWORD_RESET: "email:password-reset",
+  WORKSPACE_INVITATION: "email:workspace-invitation",
   WEBHOOK_DELIVERY: "webhook:delivery",
 } as const;
 
@@ -74,6 +75,18 @@ export type AuthTokenEmailPayload = z.infer<typeof AuthTokenEmailPayloadSchema>;
  * unless needed; instead, the worker fetches fresh subscription state from Postgres
  * so revoked/disabled/rotated subscriptions take effect immediately!
  */
+/**
+ * Invitation email job. Deliberately carries no email address or names: the worker looks the
+ * invitation up at send time, so a revoked, accepted, expired or GDPR-deleted invitation is
+ * never emailed, and no PII sits in the outbox or the queue.
+ */
+export const WorkspaceInvitationPayloadSchema = JobMetadataSchema.extend({
+  tenantId: z.string().uuid(),
+  invitationId: z.string().uuid(),
+  tokenEnvelope: z.string().startsWith("v1:"),
+});
+export type WorkspaceInvitationPayload = z.infer<typeof WorkspaceInvitationPayloadSchema>;
+
 export const WebhookDeliveryPayloadSchema = JobMetadataSchema.extend({
   tenantId: z.string().uuid(),
   deliveryId: z.string().uuid(),

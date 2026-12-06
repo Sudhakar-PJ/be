@@ -72,6 +72,21 @@ export const envSchema = z
         "ENCRYPTION_MASTER_KEY must be a 64-character hex string (32 bytes)",
       )
       .default("0".repeat(64)),
+
+    // Transactional email
+    /** "mock" records emails in memory (dev/tests); "resend" sends through the Resend API. */
+    EMAIL_PROVIDER: z.enum(["mock", "resend"]).default("mock"),
+    RESEND_API_KEY: z.string().min(1).optional(),
+    /**
+     * Sender, e.g. "Acme <no-reply@mail.acme.com>". The domain must be verified in Resend.
+     * Until you have one, "onboarding@resend.dev" only delivers to your own Resend account email.
+     */
+    EMAIL_FROM: z.string().min(3).default("SaaS Platform <onboarding@resend.dev>"),
+    EMAIL_REPLY_TO: z.string().email().optional(),
+    /** Product name used in email subjects and bodies. */
+    APP_NAME: z.string().min(1).default("SaaS Platform"),
+    /** Frontend origin that email links point to (verify, reset, invitations, tasks). */
+    APP_BASE_URL: z.string().url().default("http://localhost:3000"),
   })
   .superRefine((data, ctx) => {
     if (data.NODE_ENV === "production" && data.ENCRYPTION_MASTER_KEY === "0".repeat(64)) {
@@ -79,6 +94,21 @@ export const envSchema = z
         code: z.ZodIssueCode.custom,
         path: ["ENCRYPTION_MASTER_KEY"],
         message: "Default all-zero ENCRYPTION_MASTER_KEY is forbidden in production.",
+      });
+    }
+    if (data.EMAIL_PROVIDER === "resend" && !data.RESEND_API_KEY) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["RESEND_API_KEY"],
+        message: "RESEND_API_KEY is required when EMAIL_PROVIDER=resend.",
+      });
+    }
+    if (data.NODE_ENV === "production" && data.EMAIL_PROVIDER === "mock") {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["EMAIL_PROVIDER"],
+        message:
+          "EMAIL_PROVIDER=mock is forbidden in production: verification, password-reset and invitation emails would never be sent.",
       });
     }
   });

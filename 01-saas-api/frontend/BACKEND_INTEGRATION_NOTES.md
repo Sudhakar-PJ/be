@@ -79,6 +79,16 @@ This file covers behaviour the spec doesn't spell out.
      invited; offer to switch account.
   5. `INVALID_INVITATION` (400) / `INVITATION_ALREADY_USED` (409): invite expired,
      revoked or already used.
+- **Frontend routes the emails link to** (built from the backend's `APP_BASE_URL`):
+
+  | Email | Link | Page should call |
+  |---|---|---|
+  | Verify email | `/verify-email?token=…` | `POST /auth/verify-email` |
+  | Password reset | `/reset-password?token=…` | `POST /auth/reset-password` |
+  | Workspace invitation | `/invitations/:token` | `GET /invitations/:token`, then accept |
+  | Task assigned | `/projects/:projectId/tasks/:taskId?workspace=:tenantId` | load the task in that workspace |
+  | Welcome | `/` | — |
+
 - Invitation, verification and reset tokens are bearer secrets: don't send them to
   analytics, error trackers or third-party scripts. Strip them from URLs you report
   (e.g. Sentry `beforeSend`), and replace the URL with `history.replaceState` once the

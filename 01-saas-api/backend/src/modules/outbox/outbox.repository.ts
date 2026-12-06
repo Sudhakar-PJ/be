@@ -8,6 +8,7 @@ export type OutboxEventType =
   | "job.welcome_email"
   | "job.email_verification"
   | "job.password_reset"
+  | "job.workspace_invitation"
   | "audit.record";
 export type OutboxStatus = "PENDING" | "PROCESSING" | "PROCESSED" | "FAILED";
 

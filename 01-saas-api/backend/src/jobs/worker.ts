@@ -20,7 +20,13 @@ import { register } from "../metrics/registry";
 import { outboxRelayService } from "../services/outbox-relay.service";
 import { retentionService } from "../services/retention.service";
 import { bullmqJobDurationSeconds } from "../metrics/queue.metrics";
-import { AuthTokenEmailPayload, AuthTokenEmailPayloadSchema } from "./contracts";
+import {
+  AuthTokenEmailPayload,
+  AuthTokenEmailPayloadSchema,
+  WorkspaceInvitationPayload,
+  WorkspaceInvitationPayloadSchema,
+} from "./contracts";
+import { tenantRepository } from "../modules/tenants/tenant.repository";
 
 /**
  * Worker Processor: Routes incoming notification jobs to the appropriate domain service.
@@ -46,28 +52,61 @@ export async function processNotificationJob(job: Job): Promise<void> {
         "Processing background job",
       );
 
+      // The job id is the outbox event id: stable across retries, so the email provider can
+      // de-duplicate a send whose first attempt timed out after it was accepted.
+      const sendOptions = job.id ? { idempotencyKey: job.id } : {};
+
       switch (job.name) {
         case JobName.TASK_ASSIGNED: {
           const payload: TaskAssignedPayload = TaskAssignedPayloadSchema.parse(job.data);
-          await emailService.sendTaskAssignedEmail(payload);
+          await emailService.sendTaskAssignedEmail(payload, sendOptions);
           break;
         }
 
         case JobName.WELCOME_EMAIL: {
           const payload: WelcomeEmailPayload = WelcomeEmailPayloadSchema.parse(job.data);
-          await emailService.sendWelcomeEmail(payload);
+          await emailService.sendWelcomeEmail(payload, sendOptions);
           break;
         }
 
         case JobName.EMAIL_VERIFICATION: {
           const payload: AuthTokenEmailPayload = AuthTokenEmailPayloadSchema.parse(job.data);
-          await emailService.sendVerificationEmail(payload);
+          await emailService.sendVerificationEmail(payload, sendOptions);
           break;
         }
 
         case JobName.PASSWORD_RESET: {
           const payload: AuthTokenEmailPayload = AuthTokenEmailPayloadSchema.parse(job.data);
-          await emailService.sendPasswordResetEmail(payload);
+          await emailService.sendPasswordResetEmail(payload, sendOptions);
+          break;
+        }
+
+        case JobName.WORKSPACE_INVITATION: {
+          const payload: WorkspaceInvitationPayload = WorkspaceInvitationPayloadSchema.parse(
+            job.data,
+          );
+          const invitation = await tenantRepository.findPendingInvitationForEmail(
+            payload.tenantId,
+            payload.invitationId,
+          );
+          if (!invitation) {
+            logger.info(
+              { invitationId: payload.invitationId },
+              "Invitation no longer pending (revoked, accepted, expired or deleted); email skipped",
+            );
+            break;
+          }
+          await emailService.sendWorkspaceInvitationEmail(
+            payload,
+            {
+              email: invitation.email,
+              workspaceName: invitation.workspace_name,
+              inviterName: invitation.inviter_name,
+              role: invitation.role,
+              expiresAt: invitation.expires_at,
+            },
+            sendOptions,
+          );
           break;
         }
 

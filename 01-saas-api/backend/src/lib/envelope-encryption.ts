@@ -51,6 +51,11 @@ export function authTokenAad(userId: string): string {
   return `auth-token:${userId}`;
 }
 
+/** AAD for workspace invitation tokens carried in job payloads (bound to the invitation). */
+export function inviteTokenAad(invitationId: string): string {
+  return `invite-token:${invitationId}`;
+}
+
 /**
  * Encrypts a secret using AES-256-GCM envelope encryption:
  * - Generates a fresh 256-bit DEK per record

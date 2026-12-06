@@ -233,6 +233,40 @@ export class TenantRepository {
     });
   }
 
+  /**
+   * What the worker needs to email an invitation: only returns it while it is still pending
+   * and unexpired, so revoked, accepted, expired or deleted invitations are never emailed.
+   */
+  async findPendingInvitationForEmail(
+    tenantId: string,
+    invitationId: string,
+  ): Promise<{
+    email: string;
+    role: InvitationRecord["role"];
+    expires_at: Date;
+    workspace_name: string;
+    inviter_name: string | null;
+  } | null> {
+    return withTenantTransaction(tenantId, async (client) => {
+      const result = await client.query<{
+        email: string;
+        role: InvitationRecord["role"];
+        expires_at: Date;
+        workspace_name: string;
+        inviter_name: string | null;
+      }>(
+        `SELECT i.email, i.role, i.expires_at, t.name AS workspace_name, u.full_name AS inviter_name
+         FROM tenant_invitations i
+         JOIN tenants t ON t.id = i.tenant_id
+         LEFT JOIN users u ON u.id = i.invited_by
+         WHERE i.tenant_id = $1 AND i.id = $2
+           AND i.status = 'PENDING' AND i.expires_at > CURRENT_TIMESTAMP;`,
+        [tenantId, invitationId],
+      );
+      return result.rows[0] ?? null;
+    });
+  }
+
   async listPendingInvitations(tenantId: string): Promise<InvitationRecord[]> {
     return withTenantTransaction(tenantId, async (client) => {
       const result = await client.query<InvitationRecord>(

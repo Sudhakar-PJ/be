@@ -10,6 +10,9 @@ import { tenantRepository } from "./tenant.repository";
 import { userRepository } from "../users/user.repository";
 import { auditService } from "../audit/audit.service";
 import { outboxRelayService } from "../../services/outbox-relay.service";
+import { outboxRepository } from "../outbox/outbox.repository";
+import { encryptSecret, inviteTokenAad } from "../../lib/envelope-encryption";
+import { getCorrelationId } from "../../lib/context";
 import {
   type CreateInvitationInput,
   type CreateTenantInput,
@@ -113,15 +116,33 @@ export class TenantService {
         invitedBy,
         expiresAt: new Date(Date.now() + INVITATION_TTL_MS),
       },
-      (client, row) =>
-        auditService.recordInTransaction(client, {
+      async (client, row) => {
+        await auditService.recordInTransaction(client, {
           tenantId,
           actorId: invitedBy,
           action: "invitation.created",
           resourceType: "invitation",
           resourceId: row.id,
           payload: { emailSha256: emailFingerprint(row.email), role: row.role },
-        }),
+        });
+        // Invitation email, committed atomically with the invitation. The payload holds only
+        // ids and the encrypted token; the worker reads the address and names at send time.
+        await outboxRepository.insert(
+          {
+            eventType: "job.workspace_invitation",
+            tenantId,
+            payload: {
+              correlationId: getCorrelationId() ?? row.id,
+              tenantId,
+              actorId: invitedBy,
+              enqueuedAt: new Date().toISOString(),
+              invitationId: row.id,
+              tokenEnvelope: encryptSecret(rawToken, inviteTokenAad(row.id)),
+            },
+          },
+          client,
+        );
+      },
     );
     outboxRelayService.kick();
 

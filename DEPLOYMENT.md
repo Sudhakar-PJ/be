@@ -56,10 +56,18 @@ comes up, in plain words.
 
 ## Phase 0: prerequisites (finish before deploying)
 
-- [ ] **Real email sending.** `backend/src/services/email.service.ts` only has
-      `MockEmailService`, which writes emails to the log. Without real email, signup
-      verification and password reset don't work. Add a real provider (Resend, Postmark or
-      AWS SES; their free tiers cover 10k users), selected by an environment variable.
+- [x] **Real email sending** *(code done 2026-12-06)*. Resend provider plus HTML and text
+      templates for all five emails (welcome, verify, password reset, workspace invitation,
+      task assigned). Invitations are now emailed too. Selected by `EMAIL_PROVIDER`; the app
+      **refuses to start in production with `mock`**.
+      - Still to do (the user does this, in the Resend dashboard): create an account and
+        an API key, and put it in the server's `.env` as `RESEND_API_KEY`.
+      - **No domain yet:** the sender `onboarding@resend.dev` only delivers to the
+        Resend account owner's own address. Fine for staging tests; real users need a
+        domain verified in Resend (add the SPF/DKIM DNS records it shows), then set
+        `EMAIL_FROM="App <no-reply@yourdomain>"`.
+      - Note: the dev `docker-compose.yml` runs `app`/`worker` with `NODE_ENV=production`,
+        so it needs `ENCRYPTION_MASTER_KEY` and a non-mock email provider to start.
 - [ ] **Alert routing.** Alertmanager's `default-receiver` has no destination. Point it at
       email or Slack, or nobody hears about outages.
 - [ ] **Backups.** Confirm the chosen Neon plan's point-in-time restore window. If you
@@ -114,6 +122,9 @@ comes up, in plain words.
   - `CORS_ORIGIN`: the real frontend URL
   - `ALLOW_PRIVATE_WEBHOOK_URLS=false`
   - `OIDC_REDIRECT_BASE_URL`: the public API URL, if SSO is used
+  - `EMAIL_PROVIDER=resend` and `RESEND_API_KEY`: a separate key per environment
+  - `EMAIL_FROM` (and optionally `EMAIL_REPLY_TO`): `onboarding@resend.dev` until a domain is verified
+  - `APP_NAME` and `APP_BASE_URL`: the real frontend URL, used for links in emails
 - **Review:**
   - `LOG_LEVEL`
   - `DATABASE_POOL_MAX`
@@ -228,7 +239,7 @@ fails if a route is undocumented. **Both are public by default, in every environ
 - [ ] Production Postgres: Neon (recommended) / self-hosted → _______
 - [ ] Redis: Docker on the VPS (recommended) / Upstash → _______
 - [ ] Domain name, and who manages its DNS → _______
-- [ ] Email provider (from Phase 0) → _______
+- [x] Email provider (from Phase 0) → **Resend** (free tier: 3,000/month, 100/day); domain to verify once bought
 - [ ] Frontend host → _______
 - [ ] Off-site backup storage (Backblaze B2 / Cloudflare R2 / Hetzner Storage Box) → _______
 - [ ] Monitoring: bare minimum / Grafana Cloud with Alloy (recommended before real users) → _______

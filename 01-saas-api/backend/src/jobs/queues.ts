@@ -12,7 +12,12 @@ import {
   WebhookDeliveryPayloadSchema,
 } from "./contracts";
 import { bullmqJobsEnqueuedTotal } from "../metrics/queue.metrics";
-import { AuthTokenEmailPayload, AuthTokenEmailPayloadSchema } from "./contracts";
+import {
+  AuthTokenEmailPayload,
+  AuthTokenEmailPayloadSchema,
+  WorkspaceInvitationPayload,
+  WorkspaceInvitationPayloadSchema,
+} from "./contracts";
 
 /**
  * Default options applied to every job in the queue:
@@ -165,4 +170,16 @@ export async function closeAllQueues(): Promise<void> {
   logger.info("Closing BullMQ queues...");
   await Promise.all([notificationsQueue.close(), webhooksQueue.close()]);
   logger.info("BullMQ queues closed cleanly");
+}
+
+export async function enqueueWorkspaceInvitationEmail(
+  payload: WorkspaceInvitationPayload,
+  options?: JobsOptions,
+): Promise<void> {
+  const validated = WorkspaceInvitationPayloadSchema.parse(payload);
+  await notificationsQueue.add(JobName.WORKSPACE_INVITATION, validated, options);
+  bullmqJobsEnqueuedTotal.inc({
+    queue: QUEUE_NAMES.NOTIFICATIONS,
+    job_name: JobName.WORKSPACE_INVITATION,
+  });
 }
