@@ -124,6 +124,8 @@ comes up, in plain words.
 - **Always set these with new values for each environment:**
   - `NODE_ENV=production`
   - `DATABASE_URL`: the `app_runtime` role, `sslmode=verify-full`
+  - `DATABASE_SSL_MODE`: `auto` (verified TLS in production) unless the database uses a
+    self-signed certificate (`no-verify`) or has no TLS on a private network (`disable`)
   - `MIGRATION_DATABASE_URL`: the schema owner
   - `REDIS_URL`
   - `JWT_ACCESS_PRIVATE_KEY` and `JWT_ACCESS_PUBLIC_KEY`: a new RS256 pair for each environment
@@ -167,6 +169,28 @@ comes up, in plain words.
   its IP address.
 - **You are the operations team:** OS updates, a firewall, backups (and testing restores),
   disk space, restarts.
+
+### Option C: Railway (chosen for staging, 2026-12-06)
+- Connect GitHub; Railway builds the `Dockerfile`, runs each piece as a "service" (API,
+  worker, Postgres, Redis), and gives a free `*.up.railway.app` address **with HTTPS**, so no
+  domain is needed. Services talk over a private network (`<service>.railway.internal`), and
+  only services you give a public domain are reachable from the internet, so ports 9100/9101
+  stay private by default.
+- **Plans (checked 2026-12-06 on railway.com/pricing and docs.railway.com/pricing/plans;
+  re-check before relying on them):**
+  - **Trial:** $5 of credit for 30 days, no card. Up to 5 services. When it runs out,
+    services stop.
+  - **Free:** $5 usage/month, but **max 3 services and services sleep after 5–10 minutes**
+    without traffic. Doesn't fit: this app needs 4 services and the worker must run 24/7.
+  - **Hobby: $5/month, includes $5 of usage**, always-on, 50 services, volumes up to 5 GB.
+    This is the plan for staging.
+  - Usage rates: RAM $10/GB/month, CPU $20/vCPU/month, volumes $0.15/GB/month, egress
+    $0.05/GB. Builds are free.
+- **Rough cost for staging:** API, worker, Postgres and Redis together use roughly 0.5–0.8 GB
+  of RAM and very little CPU when idle, so about **$5–10/month** in total on Hobby (the $5
+  fee covers the first $5 of usage).
+- **Database backups:** the pricing pages don't say. Check the Postgres service's settings
+  for a backups option during setup; for staging it matters less.
 
 ### Managed (Neon, Upstash) vs self-hosted (Docker on the VPS)
 
@@ -258,21 +282,78 @@ fails if a route is undocumented. **Both are public by default, in every environ
 
 ## Decisions to make (record the answers here)
 
-- [ ] Staging host: VPS (recommended) / paid Render / other → _______
+- [x] Staging host: VPS (recommended) / paid Render / other → **Railway** (decided 2026-12-06; no server or domain to buy). See "Step-by-step: staging on Railway".
 - [ ] VPS provider and region (close to users) → _______
 - [ ] Staging Postgres: Docker on the VPS (recommended) / Neon branch → _______
-- [ ] Production Postgres: Neon (recommended) / self-hosted → _______
+- [ ] Production Postgres: Neon (recommended) / self-hosted → _deferred (asked 2026-12-06); backups depend on this_
 - [ ] Redis: Docker on the VPS (recommended) / Upstash → _______
-- [ ] Domain name, and who manages its DNS → _______
+- [ ] Domain name, and who manages its DNS → _none yet; staging on the server IP for now (2026-12-06). Needed later for HTTPS and for Resend to email anyone but the account owner._
 - [x] Email provider (from Phase 0) → **Resend** (free tier: 3,000/month, 100/day); domain to verify once bought
-- [ ] Frontend host → _______
+- [ ] Frontend host → _frontend not ready yet; backend first (2026-12-06)_
 - [ ] Off-site backup storage (Backblaze B2 / Cloudflare R2 / Hetzner Storage Box) → _______
 - [ ] Monitoring: bare minimum / Grafana Cloud with Alloy (recommended before real users) → _______
 - [ ] Public API docs (`/docs`, `/openapi.json`) in production: public / disabled / behind auth → _______
 
 ---
 
-## Step-by-step: staging
+## Step-by-step: staging on Railway
+
+Commands on your machine and clicks in the Railway dashboard are done by you; Claude guides
+one step at a time. Secrets are generated on your machine and pasted straight into Railway's
+Variables tab, never into the chat or a committed file.
+
+- [ ] **R1. Account and plan.** Sign up at railway.com with GitHub. The trial (5 services,
+      $5/30 days) is enough to set everything up; upgrade to **Hobby** before it runs out
+      (the Free plan's 3-service limit and sleeping services don't fit this app).
+- [ ] **R2. Project and databases.** New project → add **PostgreSQL** (pick a Postgres 18
+      template if offered; local dev uses 18) and **Redis**.
+- [ ] **R3. API service.** Add a service from the GitHub repo, root directory
+      `01-saas-api/backend` (it has the `Dockerfile`). Settings:
+  - **Pre-deploy command:** `npm run migrate:up` (migrations run before each new version)
+  - **Healthcheck path:** `/api/v1/ready`
+  - **Networking:** generate a public `*.up.railway.app` domain, target port **4000**
+- [ ] **R4. Variables (API service).** Generate secrets locally:
+  - `openssl rand -hex 32` → `ENCRYPTION_MASTER_KEY`
+  - `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out jwt.key && openssl rsa -in jwt.key -pubout -out jwt.pub`
+    → paste the files as `JWT_ACCESS_PRIVATE_KEY` / `JWT_ACCESS_PUBLIC_KEY` (multi-line is
+    fine, or one line with `\n`), then delete the files.
+  - `NODE_ENV=production`, `PORT=4000`, `JWT_KEY_ID=staging-1`
+  - `MIGRATION_DATABASE_URL=${{Postgres.DATABASE_URL}}` (Railway reference variable)
+  - `REDIS_URL=${{Redis.REDIS_URL}}`. If Redis can't connect over the private network,
+    append `?family=0` (lets ioredis use IPv6, which older Railway private networks need).
+  - `DATABASE_SSL_MODE=verify-full` to start; if the app can't connect with a certificate
+    error, use `no-verify` (still encrypted). `disable` only if the database has no TLS.
+  - `EMAIL_PROVIDER=resend`, `RESEND_API_KEY` (a **staging-only** key), `EMAIL_FROM`
+    (`onboarding@resend.dev`), `APP_NAME`, `APP_BASE_URL` (frontend URL, or the API URL until
+    there is a frontend)
+  - `CORS_ORIGIN`, `ALLOW_PRIVATE_WEBHOOK_URLS=false`, `OTEL_TRACING_ENABLED=false`
+  - Leave `DATABASE_URL` for R5.
+- [ ] **R5. First deploy, then the runtime role.** The first deploy runs the migrations
+      (the app itself fails to start without `DATABASE_URL`, which is expected). Then, in the
+      Postgres service's console, rotate the placeholder password from migration 007:
+      `ALTER ROLE app_runtime WITH PASSWORD '<strong>';` (generate it with
+      `openssl rand -hex 24`). Set `DATABASE_URL` to the `app_runtime` user, that password
+      and the Postgres private host/port/database (same as `MIGRATION_DATABASE_URL` but with
+      that user), and redeploy. Check `https://<api domain>/api/v1/ready`.
+- [ ] **R6. Worker service.** Add a second service from the same repo and root directory,
+      **start command** `node dist/jobs/worker.js`, **no public domain**, no pre-deploy
+      command. Give it the same variables (Railway can share variables across services).
+- [ ] **R7. Smoke test.** Sign up with **your Resend account's email** (without a domain,
+      Resend only delivers there), verify the email from the real message, create a
+      workspace and project, invite someone, check the worker logs in Railway.
+- [ ] **R8. Monitoring.** Start with Railway's own logs and metrics plus a free uptime check
+      on `/api/v1/ready` (for example UptimeRobot). For the alert emails from Phase 0, add
+      Prometheus and Alertmanager as two more services (Hobby plan) with the `ALERT_*`
+      variables from `.env.alerts.example` set in Railway; this needs a small Railway-specific
+      Prometheus config (scrape `api.railway.internal:9100` and `worker.railway.internal:9101`),
+      to be written at this step.
+- [ ] **R9. Deploys.** Railway redeploys on every push to `main` by default. Turn on "wait
+      for CI" in the service settings so a failing build never deploys.
+- [ ] **R10. Verify against staging.** Run the CodeRabbit Verify journeys (or a manual pass)
+      against the staging URL.
+
+## Step-by-step: staging on a VPS (alternative, not chosen)
+
 
 - [ ] **1. Rent and secure the server.** Create the VPS (Ubuntu LTS) and log in with an SSH
       key. Create a non-root sudo user, turn off password and root SSH login, enable

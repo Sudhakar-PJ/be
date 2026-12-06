@@ -1,11 +1,11 @@
 import { Pool, PoolClient, QueryResult, QueryResultRow } from "pg";
 import { env } from "./env";
 import { logger } from "./logger";
+import { resolveDatabaseSsl } from "./database-ssl";
 import { dbErrorsTotal, dbQueryDurationSeconds } from "../metrics/database.metrics";
 import { getRequestContext } from "../lib/context";
 
-const isNeon = env.DATABASE_URL.includes("neon.tech");
-const requireSsl = env.NODE_ENV === "production" || isNeon;
+const ssl = resolveDatabaseSsl(env.DATABASE_SSL_MODE, env.NODE_ENV, env.DATABASE_URL);
 
 export const pool = new Pool({
   connectionString: env.DATABASE_URL,
@@ -16,12 +16,17 @@ export const pool = new Pool({
   statement_timeout: 10000,
   idle_in_transaction_session_timeout: 15000,
   query_timeout: 15000,
-  ...(requireSsl && {
-    ssl: {
-      rejectUnauthorized: true,
-    },
-  }),
+  ...(ssl && { ssl }),
 });
+
+if (env.NODE_ENV === "production" && env.DATABASE_SSL_MODE !== "auto") {
+  logger.warn(
+    { databaseSslMode: env.DATABASE_SSL_MODE },
+    env.DATABASE_SSL_MODE === "verify-full"
+      ? "PostgreSQL TLS: verified"
+      : "PostgreSQL TLS is not fully verified; only safe on a trusted private network",
+  );
+}
 
 pool.on("error", (err: Error) => {
   logger.error({ err }, "Unexpected error on idle PostgreSQL client");

@@ -17,6 +17,13 @@ export const envSchema = z
 
     // PostgreSQL Configuration
     DATABASE_URL: z.string().url("DATABASE_URL must be a valid PostgreSQL connection URL"),
+    /**
+     * TLS to PostgreSQL. auto (default): verified TLS in production or for Neon, none
+     * otherwise. verify-full: always verified TLS. no-verify: encrypted but the certificate
+     * isn't checked (self-signed certs, e.g. Railway). disable: no TLS (only on a trusted
+     * private network, e.g. Railway's internal network or a Docker network on one host).
+     */
+    DATABASE_SSL_MODE: z.enum(["auto", "verify-full", "no-verify", "disable"]).default("auto"),
     DATABASE_POOL_MIN: z.coerce.number().int().nonnegative().default(2),
     // Per replica. Behind a transaction pooler (Neon -pooler / PgBouncer) the server
     // connection count is bounded by the pooler, so ~20-30 per replica is reasonable.
