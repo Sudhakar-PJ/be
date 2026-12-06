@@ -19,6 +19,36 @@ export default tseslint.config(
     },
   },
   {
+    // k6 scripts run in k6's JS runtime, not Node: its globals, and console is the test log.
+    files: ["tests/load/k6/**/*.js"],
+    languageOptions: {
+      sourceType: "module",
+      globals: {
+        __ENV: "readonly",
+        __VU: "readonly",
+        __ITER: "readonly",
+        open: "readonly",
+        console: "readonly",
+      },
+    },
+    rules: { "no-console": "off" },
+  },
+  {
+    // Plain Node scripts used by the load test (webhook receiver).
+    files: ["tests/load/**/*.mjs"],
+    languageOptions: {
+      sourceType: "module",
+      globals: {
+        process: "readonly",
+        console: "readonly",
+        setTimeout: "readonly",
+        setInterval: "readonly",
+        clearTimeout: "readonly",
+      },
+    },
+    rules: { "no-console": "off" },
+  },
+  {
     ignores: ["dist/**", "node_modules/**", "coverage/**", "migrations/**"],
   },
 );

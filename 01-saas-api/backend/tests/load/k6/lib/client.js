@@ -37,7 +37,7 @@ export function fakeIp(n) {
 export function json(res, selector) {
   try {
     return selector ? res.json(selector) : res.json();
-  } catch (_) {
+  } catch {
     return undefined;
   }
 }
@@ -46,7 +46,7 @@ function jwtExp(token) {
   try {
     const payload = JSON.parse(encoding.b64decode(token.split(".")[1], "rawurl", "s"));
     return payload.exp || 0;
-  } catch (_) {
+  } catch {
     return 0;
   }
 }

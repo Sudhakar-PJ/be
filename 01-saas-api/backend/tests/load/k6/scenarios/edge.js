@@ -1,12 +1,11 @@
 import { check, group } from "k6";
 import exec from "k6/execution";
 import http from "k6/http";
-import { Api, fakeIp, json } from "../lib/client.js";
+import { Api, json } from "../lib/client.js";
 import { IS_LOCAL, SPOOF_IPS } from "../lib/config.js";
 import { edgeCasePassed } from "../lib/metrics.js";
 import { edgeFreeTenant, edgeProTenant, normalTenants, seed, usersWithRole } from "../lib/seed.js";
 
-/* global __ENV */
 const EDGE_AUTH = SPOOF_IPS || __ENV.EDGE_AUTH === "1";
 const rand = (n) => Math.random().toString(36).slice(2, 2 + n);
 const uuid = () =>

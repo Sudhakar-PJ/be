@@ -3,3 +3,5 @@ dist
 coverage
 package-lock.json
 migrations
+tests/load/.seed.json
+tests/load/results

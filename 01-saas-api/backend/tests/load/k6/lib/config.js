@@ -1,4 +1,3 @@
-/* global __ENV */
 // Runtime configuration, all from environment variables (k6 run -e NAME=value).
 
 export const BASE_URL = (__ENV.BASE_URL || "http://localhost:4000").replace(/\/+$/, "");

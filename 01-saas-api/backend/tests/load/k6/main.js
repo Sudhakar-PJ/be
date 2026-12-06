@@ -1,4 +1,3 @@
-/* global __ENV */
 // Load test entry point. See tests/load/README.md.
 //
 //   npm run loadtest                         # smoke profile against http://localhost:4000

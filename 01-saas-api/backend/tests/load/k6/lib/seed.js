@@ -1,4 +1,3 @@
-/* global open */
 import { SharedArray } from "k6/data";
 import exec from "k6/execution";
 import { SEED_FILE } from "./config.js";
@@ -8,7 +7,7 @@ const seedData = new SharedArray("seed", () => {
   let raw;
   try {
     raw = open(SEED_FILE);
-  } catch (_) {
+  } catch {
     throw new Error(
       `Seed file ${SEED_FILE} not found. Run "npm run loadtest:seed" first (see tests/load/README.md).`,
     );
