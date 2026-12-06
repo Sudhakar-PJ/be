@@ -147,10 +147,15 @@ services:
     restart: unless-stopped
     ports:
       - "9093:9093"
+    # Alert email settings (ALERT_EMAIL_TO, ALERT_SMTP_USERNAME, ALERT_SMTP_PASSWORD) come
+    # from their own gitignored file, so this container never sees the app's secrets.
+    # See backend/.env.alerts.example and start.sh. Without the file, alerts go nowhere.
+    env_file:
+      - path: ./backend/.env.alerts
+        required: false
     volumes:
-      - ./backend/docker/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
-    command:
-      - "--config.file=/etc/alertmanager/alertmanager.yml"
+      - ./backend/docker/alertmanager:/etc/alertmanager:ro
+    entrypoint: ["/bin/sh", "/etc/alertmanager/start.sh"]
     networks:
       - saas-network
 

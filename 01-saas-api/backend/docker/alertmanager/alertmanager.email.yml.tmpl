@@ -1,0 +1,22 @@
+# Rendered by start.sh when ALERT_EMAIL_TO, ALERT_SMTP_USERNAME and ALERT_SMTP_PASSWORD are
+# set. __PLACEHOLDERS__ are replaced at container start; real values never live in git.
+global:
+  resolve_timeout: 5m
+  smtp_smarthost: "__ALERT_SMTP_HOST__"
+  smtp_from: "__ALERT_SMTP_FROM__"
+  smtp_auth_username: "__ALERT_SMTP_USERNAME__"
+  smtp_auth_password_file: /tmp/alertmanager-smtp-password
+  smtp_require_tls: true
+
+route:
+  group_by: ["alertname", "severity"]
+  group_wait: 15s
+  group_interval: 2m
+  repeat_interval: 4h
+  receiver: email
+
+receivers:
+  - name: email
+    email_configs:
+      - to: "__ALERT_EMAIL_TO__"
+        send_resolved: true

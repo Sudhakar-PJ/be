@@ -14,6 +14,7 @@ build/
 .env.local
 .env.*.local
 **/.env.test
+**/.env.alerts
 *.pem
 *.key
 

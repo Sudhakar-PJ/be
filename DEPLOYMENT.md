@@ -48,7 +48,7 @@ comes up, in plain words.
   Postgres for integration tests. Redis runs in local Docker.
 - **CI:** GitHub Actions runs lint, format check, typecheck and tests against Postgres 18.
   There is no deploy job yet.
-- **Verify:** CodeRabbit Verify is set up, with six saved journeys. They can be run against
+- **Verify:** CodeRabbit Verify is set up, with eleven saved journeys. They can be run against
   staging later.
 - **Health checks:** `GET /api/v1/ready` (checks the database and Redis) and `/api/v1/health`.
 
@@ -68,8 +68,18 @@ comes up, in plain words.
         `EMAIL_FROM="App <no-reply@yourdomain>"`.
       - Note: the dev `docker-compose.yml` runs `app`/`worker` with `NODE_ENV=production`,
         so it needs `ENCRYPTION_MASTER_KEY` and a non-mock email provider to start.
-- [ ] **Alert routing.** Alertmanager's `default-receiver` has no destination. Point it at
-      email or Slack, or nobody hears about outages.
+- [x] **Alert routing** *(code done 2026-12-06)*. Alerts are emailed over SMTP: Resend
+      (separate API key, shares the 100/day quota) or Gmail (independent of Resend).
+      Settings live in `backend/.env.alerts` (gitignored, its own file so Alertmanager
+      never sees the app's secrets); see `backend/.env.alerts.example` and
+      `backend/docker/alertmanager/start.sh`. Without that file Alertmanager still starts,
+      but alerts go nowhere, and it logs a warning.
+      - Still to do (the user does this, on the server): copy `.env.alerts.example` to
+        `.env.alerts` and fill in one option. Resend: a second API key; without a domain
+        `ALERT_EMAIL_TO` must be the Resend account's own email. Gmail: turn on 2-Step
+        Verification and create an **app password**.
+      - Test after deploy: stop the worker for ~2 minutes; a `WorkerDown` email should
+        arrive, then a `[RESOLVED]` one after restarting it.
 - [ ] **Backups.** Confirm the chosen Neon plan's point-in-time restore window. If you
       self-host Postgres, build and test backups (see step 6).
 - [ ] *(Optional)* Error tracking, such as Sentry's free tier.
@@ -84,16 +94,16 @@ comes up, in plain words.
   None of this has had an independent review yet. Verify found a real bug (webhooks to
   hostname URLs) that the tests missed, so a second review is worth doing. Fix what it finds,
   then rerun the unit and integration tests.
-- [ ] **More Verify journeys** for areas with no end-to-end coverage yet. Six journeys exist
-      today: auth and security log, tenant isolation, members and audit chain, projects and
-      tasks, PATs, webhooks. Add these, starting with the first two because they're the most
-      security-sensitive:
-  - [ ] GDPR: workspace export and account anonymisation
-  - [ ] MFA: TOTP setup, enable, login with TOTP, backup codes, disable
-  - [ ] Session management: list sessions, revoke one, revoke all others
-  - [ ] Custom fields: define, use on tasks, filter, delete
+- [x] **More Verify journeys** *(done 2026-12-06)*. Added five journeys for areas with no
+      end-to-end coverage, so there are 11 now:
+  - [x] GDPR: account anonymisation, and a separate journey for workspace export
+  - [x] MFA: TOTP setup, enable, login with TOTP, backup codes, disable
+  - [x] Session management: list sessions, revoke one, revoke all others, refresh-token reuse
+  - [x] Custom fields: define, use on tasks, filter, delete
 
-  Then run all journeys against `main` and fix anything they find.
+  Full run against `main` at `b1b6628`: **all 10 journeys passed**, and the export journey
+  (added after it, run on its own) passed too. The new journeys don't contain database credentials;
+  the six older ones still contain the local test connection string.
 
 ---
 
@@ -208,13 +218,27 @@ Loki with Promtail, Tempo and Grafana.
    hosted Grafana for dashboards, log search and alerts. Check the free-tier limits when
    setting it up.
 
-**Plan:** option 1 for early staging, then option 3 before real users. Whichever you pick,
-**ports 9100 and 9101 must never be reachable from the internet.**
+**Alert emails need Prometheus + Alertmanager running.** Prometheus evaluates the alert
+rules (`backend/docker/prometheus/rules/slo-alerts.yml`: ApiDown, WorkerDown, error/latency
+burn rates, DB pool, failing jobs/outbox/audit) and Alertmanager emails them using
+`backend/.env.alerts`. Option 1 alone runs neither, so no alert emails arrive. Prometheus and
+Alertmanager by themselves are light (roughly 150–250 MB RAM together, unlike the full
+Grafana stack), so run just those two next to the app even on a small server. With option 3,
+alerts move to Grafana Cloud's own alerting (set up an email contact point there instead).
+
+**Plan:** option 1 **plus Prometheus and Alertmanager** for early staging, then option 3
+before real users. Whichever you pick, **ports 9100 and 9101 (and Prometheus 9090 /
+Alertmanager 9093) must never be reachable from the internet.**
+
+> **Docker gotcha:** ports published as `"9090:9090"` in Compose listen on every interface
+> and **bypass ufw**. On a server, publish internal ports as `"127.0.0.1:9090:9090"` (or
+> don't publish them at all) and check from another machine that they're closed.
 
 **Also set up:**
 - Docker log rotation (`json-file` driver with `max-size` and `max-file`) so logs can't fill
   the disk
-- Alertmanager routing (Phase 0)
+- Prometheus + Alertmanager with `backend/.env.alerts` filled in (Phase 0), and a test
+  alert (stop the worker for ~2 minutes, expect a `WorkerDown` email)
 
 ---
 
@@ -280,9 +304,9 @@ fails if a route is undocumented. **Both are public by default, in every environ
 - [ ] **11. Monitoring.** See "Monitoring & logs" above:
   - an uptime check on `/api/v1/ready` (for example UptimeRobot, free)
   - Docker log rotation
-  - alert routing from Phase 0
+  - Prometheus + Alertmanager running, `backend/.env.alerts` filled in, test alert received
   - when ready, Grafana Alloy shipping metrics and logs to Grafana Cloud
-  - confirm with the firewall that ports 9100 and 9101 are closed to the outside
+  - confirm with the firewall that ports 9100, 9101, 9090 and 9093 are closed to the outside
 - [ ] **12. Verify against staging.** Run the CodeRabbit Verify journeys (or a manual pass)
       against staging.
 
