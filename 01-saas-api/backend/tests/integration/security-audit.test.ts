@@ -8,6 +8,7 @@ import { uuidv7 } from "uuidv7";
 import { app } from "../../src/app";
 import { pool, withTenantTransaction } from "../../src/config/database";
 import { appRedisOptions, redis } from "../../src/config/redis";
+import { PLAN_RATE_LIMITS } from "../../src/middleware/rate-limiter";
 import { auditRepository } from "../../src/modules/audit/audit.repository";
 import { auditService, GENESIS_HASH } from "../../src/modules/audit/audit.service";
 import { Client } from "pg";
@@ -143,20 +144,31 @@ describe(
     });
 
     it("should mount apiRateLimiter across /api/v1 routes while exempting health probes", async () => {
+      const liveEdgeKeys = async (): Promise<string[]> =>
+        (await redis.keys("rl:api:ip:*")).filter((k) => !k.endsWith(":seq"));
+      const staleEdgeKeys = await redis.keys("rl:api:ip:*");
+      if (staleEdgeKeys.length > 0) {
+        await redis.del(...staleEdgeKeys);
+      }
+
       // 1. Health check probes must NOT be rate limited and should omit rate limit headers
       const healthRes = await request(app).get("/api/v1/health");
       expect(healthRes.status).toBe(200);
       expect(healthRes.headers["ratelimit-limit"]).toBeUndefined();
+      expect(await liveEdgeKeys()).toHaveLength(0);
 
-      // 2. Standard API routes under /api/v1 must be protected by the 100 req/min apiRateLimiter
+      // 2. Standard API routes under /api/v1 must pass through the per-IP apiRateLimiter.
+      //    The RateLimit-* headers are set by the innermost limiter that ran (the plan
+      //    tier on tenant routes), so check the edge limiter's own Redis bucket instead.
       const apiRes = await request(app)
         .get("/api/v1/projects")
         .set("Authorization", `Bearer ${userToken}`)
         .set("X-Tenant-ID", tenantId);
 
       expect(apiRes.status).toBe(200);
-      expect(apiRes.headers["ratelimit-limit"]).toBe("100");
+      expect(apiRes.headers["ratelimit-limit"]).toBeDefined();
       expect(apiRes.headers["ratelimit-remaining"]).toBeDefined();
+      expect(await liveEdgeKeys()).toHaveLength(1);
     });
 
     it("should NOT allow random unverified Bearer or pat_live_ tokens to bypass pre-auth IP rate limiting", async () => {
@@ -167,7 +179,21 @@ describe(
 
       const attackerIp = "198.51.100.77";
 
-      for (let i = 0; i < 100; i++) {
+      // The edge limit sits above the top plan quota (thousands/min), so pre-fill the
+      // attacker's IP bucket and let the last few real forged-token requests exhaust it.
+      // This still proves that unverified tokens are counted against the IP bucket.
+      const edgeLimit = Math.max(...Object.values(PLAN_RATE_LIMITS)) * 2;
+      const realAttempts = 5;
+      const ipKey = `rl:api:ip:ip:${attackerIp}`;
+      const now = Date.now();
+      const seed = redis.pipeline();
+      for (let i = 0; i < edgeLimit - realAttempts; i++) {
+        seed.zadd(ipKey, now, `${now}:seed:${i}`);
+      }
+      seed.expire(ipKey, 120);
+      await seed.exec();
+
+      for (let i = 0; i < realAttempts; i++) {
         const res = await request(app)
           .get("/api/v1/projects")
           .set("X-Forwarded-For", attackerIp)

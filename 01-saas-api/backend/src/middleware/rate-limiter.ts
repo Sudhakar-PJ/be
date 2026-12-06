@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { Request, Response, NextFunction } from "express";
 import { redis } from "../config/redis";
 import { TooManyRequestsError } from "../lib/apiError";
@@ -149,12 +150,71 @@ export function rateLimiter(options: RateLimiterOptions) {
 
 /**
  * Sensitive Auth Rate Limiter: 20 requests per minute per IP.
- * Protects login, signup, and refresh routes against credential stuffing.
+ * Protects login, signup, and other credential endpoints against credential stuffing.
+ * NOT used for /refresh or /logout: those are called by every active session (access
+ * tokens last ~15 min), so behind a corporate NAT a few hundred users would exceed
+ * 20/min per IP and be logged out. See sessionRefreshRateLimiter below.
  */
 export const authRateLimiter = rateLimiter({
   windowMs: 60 * 1000, // 1 minute
   limit: 20,
   keyPrefix: "rl:auth",
+  keyGenerator: ipKeyGenerator,
+});
+
+/** The refresh token presented in the cookie or body, if any. */
+function presentedRefreshToken(req: Request): string | null {
+  const cookieToken = (req.cookies as Record<string, unknown> | undefined)?.refreshToken;
+  const bodyToken = (req.body as Record<string, unknown> | undefined)?.refreshToken;
+  if (typeof cookieToken === "string" && cookieToken) return cookieToken;
+  if (typeof bodyToken === "string" && bodyToken) return bodyToken;
+  return null;
+}
+
+/**
+ * The per-session limiter only applies to requests that carry a refresh token.
+ * Token-less /refresh and /logout calls (logged-out SPAs probing for a session on page
+ * load, logout after the cookie expired) are answered with a cheap 401 and are bounded
+ * by sessionRefreshIpRateLimiter instead: keying them by IP here would put a whole
+ * office NAT into one 10/min bucket and turn clean 401s into 429s.
+ */
+export function skipSessionLimiterWithoutToken(req: Request): boolean {
+  return presentedRefreshToken(req) === null;
+}
+
+/**
+ * Key for session-maintenance routes: a hash of the presented refresh token (never the
+ * raw token), so each session gets its own bucket regardless of shared IPs. Token-less
+ * requests are skipped (skipSessionLimiterWithoutToken); the IP fallback is defensive.
+ */
+export function refreshTokenKeyGenerator(req: Request): string {
+  const token = presentedRefreshToken(req);
+  if (!token) return ipKeyGenerator(req);
+  return `rt:${crypto.createHash("sha256").update(token).digest("hex").slice(0, 32)}`;
+}
+
+/**
+ * Per-session limiter for /refresh and /logout. A healthy client refreshes about
+ * once per access-token lifetime (a few times with several tabs open), so 10/min per
+ * session is generous for real use and still stops a script hammering one token.
+ */
+export const sessionRefreshRateLimiter = rateLimiter({
+  windowMs: 60 * 1000,
+  limit: 10,
+  keyPrefix: "rl:auth:session",
+  keyGenerator: refreshTokenKeyGenerator,
+  skip: skipSessionLimiterWithoutToken,
+});
+
+/**
+ * Per-IP ceiling for /refresh and /logout, so random forged tokens (each a fresh
+ * per-session bucket) cannot be sprayed without limit. Sized for a large office behind
+ * one NAT: ~15k active sessions refreshing every 15 min average ~1,000/min.
+ */
+export const sessionRefreshIpRateLimiter = rateLimiter({
+  windowMs: 60 * 1000,
+  limit: 1200,
+  keyPrefix: "rl:auth:session-ip",
   keyGenerator: ipKeyGenerator,
 });
 

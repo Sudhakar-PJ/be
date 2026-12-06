@@ -172,8 +172,9 @@ export class UserService {
       const tenantCleanup = await purgeUserTenantDataAcrossTenants(client, userId);
 
       // 4. Scrub PII the user left in tenant-scoped tables (outbox payloads, activity
-      //    metadata, invitations, webhook delivery logs) via the SECURITY DEFINER
-      //    function from migration 022 (it must see across tenants).
+      //    metadata, invitations, webhook delivery logs) via gdpr_scrub_user_pii from
+      //    migration 022. It is SECURITY INVOKER: it runs as app_runtime and reaches
+      //    every tenant by setting the RLS tenant context per tenant itself.
       await client.query(`SELECT gdpr_scrub_user_pii($1, $2)`, [userId, originalEmail]);
 
       // 5. Purge global (non-RLS) credentials and memberships. Sequential on purpose:

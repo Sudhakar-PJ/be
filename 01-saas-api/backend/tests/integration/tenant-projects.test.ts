@@ -2,7 +2,7 @@ import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { uuidv7 } from "uuidv7";
 import { app } from "../../src/app";
-import { pool } from "../../src/config/database";
+import { pool, withTenantTransaction } from "../../src/config/database";
 import { redis } from "../../src/config/redis";
 import { outboxRelayService } from "../../src/services/outbox-relay.service";
 
@@ -19,6 +19,7 @@ describe(
     let userBetaToken: string;
     let userViewerToken: string;
     let userMemberToken: string;
+    let userAlphaId: string;
 
     let projectAlphaId: string;
 
@@ -40,7 +41,7 @@ describe(
           fullName: "Alpha Owner",
         });
       userAlphaToken = signupAlpha.body.data.accessToken;
-      const userAlphaId = signupAlpha.body.data.user.id;
+      userAlphaId = signupAlpha.body.data.user.id;
 
       // 3. Register User Beta (Owner of Beta)
       const signupBeta = await request(app)
@@ -294,6 +295,18 @@ describe(
           .set("X-Tenant-ID", tenantAlphaId);
 
         expect(res.status).toBe(204);
+
+        // The audit entry names the owner who deleted it (was recorded as actor null).
+        await outboxRelayService.trigger();
+        const auditRows = await withTenantTransaction(tenantAlphaId, async (client) => {
+          const r = await client.query<{ actor_id: string | null }>(
+            `SELECT actor_id FROM audit_logs
+             WHERE tenant_id = $1 AND action = 'project.deleted' AND resource_id = $2`,
+            [tenantAlphaId, projectAlphaId],
+          );
+          return r.rows;
+        });
+        expect(auditRows).toEqual([{ actor_id: userAlphaId }]);
 
         // Verify it is gone
         const verifyRes = await request(app)

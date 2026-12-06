@@ -15,8 +15,9 @@ export class HealthController {
 
   /**
    * Kubernetes Readiness Probe handler.
-   * Returns 200 OK if PostgreSQL and Redis are both reachable within timeout.
-   * Returns 503 Service Unavailable if any downstream service fails.
+   * Returns 503 while shutting down or when this replica's event loop is saturated.
+   * Dependency status (PostgreSQL, Redis) is reported in the body; it only gates
+   * readiness when READINESS_REQUIRE_DEPENDENCIES=true (see HealthService).
    */
   getReady = async (_req: Request, res: Response): Promise<void> => {
     const result = await this.service.checkReadiness();

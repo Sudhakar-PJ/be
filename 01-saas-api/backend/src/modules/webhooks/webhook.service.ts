@@ -1,4 +1,6 @@
 import crypto from "crypto";
+import net from "net";
+import { isPrivateOrReservedIp, stripIpv6Brackets } from "../../services/webhook-delivery.service";
 import { uuidv7 } from "uuidv7";
 import { env } from "../../config/env";
 import { logger } from "../../config/logger";
@@ -18,6 +20,8 @@ import {
   toWebhookSubscriptionWithSecretResponse,
 } from "./webhook.repository";
 import { auditService } from "../audit/audit.service";
+import { withTenantTransaction } from "../../config/database";
+import { outboxRelayService } from "../../services/outbox-relay.service";
 import { encryptSecret } from "../../lib/envelope-encryption";
 
 export const WEBHOOK_SECRET_PREFIX = "whsec_";
@@ -36,28 +40,26 @@ export function generateWebhookSecret(): string {
 export function validateWebhookUrl(rawUrl: string): void {
   try {
     const parsed = new URL(rawUrl);
-    const hostname = parsed.hostname.toLowerCase();
+    // WHATWG URL already canonicalizes IP hosts (decimal/hex IPv4 -> dotted, IPv6
+    // compressed); strip the brackets it keeps around IPv6 so net.isIP recognizes it.
+    const hostname = stripIpv6Brackets(parsed.hostname.toLowerCase()).replace(/\.$/, "");
 
-    const blockedHosts = [
-      "localhost",
-      "127.0.0.1",
-      "::1",
-      "169.254.169.254", // Cloud instance metadata service (AWS/GCP/Azure)
-      "metadata.google.internal",
-    ];
+    const blockedHostnames = ["localhost", "metadata.google.internal", "metadata"];
+    const blockedSuffixes = [".localhost", ".internal", ".local"];
 
     if (!env.ALLOW_PRIVATE_WEBHOOK_URLS) {
-      if (blockedHosts.includes(hostname)) {
-        throw new BadRequestError("Webhook URL cannot target localhost or cloud metadata services");
+      if (
+        blockedHostnames.includes(hostname) ||
+        blockedSuffixes.some((suffix) => hostname.endsWith(suffix))
+      ) {
+        throw new BadRequestError("Webhook URL cannot target localhost or internal hostnames");
       }
 
-      // Block RFC 1918 private subnets
-      if (
-        hostname.startsWith("10.") ||
-        hostname.startsWith("192.168.") ||
-        /^172\.(1[6-9]|2\d|3[01])\./.test(hostname)
-      ) {
-        throw new BadRequestError("Webhook URL cannot target internal private IP ranges");
+      // Literal IPs: classify every private/reserved/metadata range (IPv4 and IPv6,
+      // including IPv4-mapped forms). Hostnames are re-checked against their resolved
+      // IPs at delivery time by the SSRF-safe agent.
+      if (net.isIP(hostname) && isPrivateOrReservedIp(hostname)) {
+        throw new BadRequestError("Webhook URL cannot target private or reserved IP addresses");
       }
     }
   } catch (err) {
@@ -83,13 +85,29 @@ export class WebhookService {
     const secret = generateWebhookSecret();
     const encryptedSecret = encryptSecret(secret, `${tenantId}:${subscriptionId}`);
 
-    const record = await this.repo.create(tenantId, {
-      id: subscriptionId,
-      createdBy: userId,
-      url: input.url,
-      secret: encryptedSecret,
-      events: input.events,
+    const record = await withTenantTransaction(tenantId, async (client) => {
+      const created = await this.repo.create(
+        tenantId,
+        {
+          id: subscriptionId,
+          createdBy: userId,
+          url: input.url,
+          secret: encryptedSecret,
+          events: input.events,
+        },
+        client,
+      );
+      await auditService.recordInTransaction(client, {
+        tenantId,
+        actorId: userId,
+        action: "webhook.created",
+        resourceType: "webhook",
+        resourceId: subscriptionId,
+        payload: { url: input.url, events: input.events },
+      });
+      return created;
     });
+    outboxRelayService.kick();
 
     logger.info(
       {
@@ -101,19 +119,6 @@ export class WebhookService {
       },
       "Webhook subscription created successfully",
     );
-    auditService
-      .recordEvent({
-        tenantId,
-        actorId: userId,
-        action: "webhook.created",
-        resourceType: "webhook",
-        resourceId: subscriptionId,
-        payload: { url: input.url, events: input.events },
-      })
-      .catch((err) => {
-        logger.error({ err, subscriptionId }, "Failed to record webhook.created audit log");
-      });
-
     return { ...toWebhookSubscriptionWithSecretResponse(record), secret };
   }
 
@@ -147,6 +152,7 @@ export class WebhookService {
     tenantId: string,
     id: string,
     input: UpdateWebhookSubscriptionInput,
+    actorId: string | null,
   ): Promise<WebhookSubscriptionResponse> {
     if (input.url) {
       validateWebhookUrl(input.url);
@@ -158,11 +164,30 @@ export class WebhookService {
       throw new NotFoundError(`Webhook subscription with ID '${id}' not found`);
     }
 
-    const updated = await this.repo.update(tenantId, id, {
-      ...(input.url !== undefined && { url: input.url }),
-      ...(input.events !== undefined && { events: input.events }),
-      ...(input.isActive !== undefined && { isActive: input.isActive }),
+    const updated = await withTenantTransaction(tenantId, async (client) => {
+      const row = await this.repo.update(
+        tenantId,
+        id,
+        {
+          ...(input.url !== undefined && { url: input.url }),
+          ...(input.events !== undefined && { events: input.events }),
+          ...(input.isActive !== undefined && { isActive: input.isActive }),
+        },
+        client,
+      );
+      if (row) {
+        await auditService.recordInTransaction(client, {
+          tenantId,
+          actorId,
+          action: "webhook.updated",
+          resourceType: "webhook",
+          resourceId: id,
+          payload: { updates: input },
+        });
+      }
+      return row;
     });
+    outboxRelayService.kick();
 
     if (!updated) {
       throw new NotFoundError(`Webhook subscription with ID '${id}' not found`);
@@ -173,26 +198,17 @@ export class WebhookService {
       "Webhook subscription updated successfully",
     );
 
-    auditService
-      .recordEvent({
-        tenantId,
-        actorId: null,
-        action: "webhook.updated",
-        resourceType: "webhook",
-        resourceId: id,
-        payload: { updates: input },
-      })
-      .catch((err) => {
-        logger.error({ err, subscriptionId: id }, "Failed to record webhook.updated audit log");
-      });
-
     return toWebhookSubscriptionResponse(updated);
   }
 
   /**
    * Rotates the HMAC-SHA256 signing secret for a subscription.
    */
-  async rotateSecret(tenantId: string, id: string): Promise<WebhookSubscriptionWithSecretResponse> {
+  async rotateSecret(
+    tenantId: string,
+    id: string,
+    actorId: string | null,
+  ): Promise<WebhookSubscriptionWithSecretResponse> {
     const existing = await this.repo.findById(tenantId, id);
     if (!existing) {
       throw new NotFoundError(`Webhook subscription with ID '${id}' not found`);
@@ -200,7 +216,21 @@ export class WebhookService {
 
     const newSecret = generateWebhookSecret();
     const encryptedSecret = encryptSecret(newSecret, `${tenantId}:${id}`);
-    const updated = await this.repo.rotateSecret(tenantId, id, encryptedSecret);
+    const updated = await withTenantTransaction(tenantId, async (client) => {
+      const row = await this.repo.rotateSecret(tenantId, id, encryptedSecret, client);
+      if (row) {
+        // Never put the secret (plain or encrypted) in the audit payload.
+        await auditService.recordInTransaction(client, {
+          tenantId,
+          actorId,
+          action: "webhook.secret_rotated",
+          resourceType: "webhook",
+          resourceId: id,
+        });
+      }
+      return row;
+    });
+    outboxRelayService.kick();
 
     if (!updated) {
       throw new NotFoundError(`Webhook subscription with ID '${id}' not found`);
@@ -217,24 +247,25 @@ export class WebhookService {
   /**
    * Permanently deletes a webhook subscription.
    */
-  async deleteSubscription(tenantId: string, id: string): Promise<void> {
-    const deleted = await this.repo.delete(tenantId, id);
+  async deleteSubscription(tenantId: string, id: string, actorId: string | null): Promise<void> {
+    const deleted = await withTenantTransaction(tenantId, async (client) => {
+      const removed = await this.repo.delete(tenantId, id, client);
+      if (removed) {
+        await auditService.recordInTransaction(client, {
+          tenantId,
+          actorId,
+          action: "webhook.deleted",
+          resourceType: "webhook",
+          resourceId: id,
+        });
+      }
+      return removed;
+    });
+    outboxRelayService.kick();
 
     if (!deleted) {
       throw new NotFoundError(`Webhook subscription with ID '${id}' not found`);
     }
-
-    auditService
-      .recordEvent({
-        tenantId,
-        actorId: null,
-        action: "webhook.deleted",
-        resourceType: "webhook",
-        resourceId: id,
-      })
-      .catch((err) => {
-        logger.error({ err, subscriptionId: id }, "Failed to record webhook.deleted audit log");
-      });
 
     logger.info({ subscriptionId: id, tenantId }, "Webhook subscription deleted successfully");
   }

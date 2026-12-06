@@ -19,9 +19,9 @@
     "format:check": "prettier --check \"src/**/*.{ts,json}\" \"tests/**/*.{ts,json}\"",
     "migrate:create": "node-pg-migrate -m migrations create",
     "migrate:up": "node-pg-migrate -m migrations --database-url-var MIGRATION_DATABASE_URL --ignore-pattern \".*\\.down\\..*\" up",
-    "migrate:down": "node-pg-migrate -m migrations --database-url-var MIGRATION_DATABASE_URL --ignore-pattern \".*\\.up\\..*\" down",
+    "migrate:down": "node scripts/migrate-down.cjs",
     "migrate:test:up": "node -e \"require('dotenv').config({ path: '.env.test', override: true }); require('child_process').execSync('npm run migrate:up', { stdio: 'inherit' });\"",
-    "migrate:test:down": "node -e \"require('dotenv').config({ path: '.env.test', override: true }); require('child_process').execSync('npm run migrate:down', { stdio: 'inherit' });\""
+    "migrate:test:down": "node -e \"require('dotenv').config({ path: '.env.test', override: true }); require('child_process').execSync(['npm run migrate:down --', ...process.argv.slice(1)].join(' '), { stdio: 'inherit' });\""
   },
   "dependencies": {
     "@asteasolutions/zod-to-openapi": "^7.3.4",

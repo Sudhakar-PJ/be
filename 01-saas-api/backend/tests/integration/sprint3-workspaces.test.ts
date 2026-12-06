@@ -106,7 +106,15 @@ describe("Sprint 3: Workspaces, Cryptographic Invites & Anti-Orphaning", { timeo
     expect(wrongUserAccept.status).toBe(403);
     expect(wrongUserAccept.body.code).toBe("INVITATION_EMAIL_MISMATCH");
 
-    // 6. Intended invitee accepts and replay is blocked
+    // 6. An unverified account cannot accept, even with the matching email
+    const unverifiedAccept = await request(app)
+      .post(`/api/v1/invitations/${rawInviteToken}/accept`)
+      .set("Authorization", `Bearer ${inviteeToken}`);
+    expect(unverifiedAccept.status).toBe(403);
+    expect(unverifiedAccept.body.code).toBe("EMAIL_NOT_VERIFIED");
+
+    // 7. Once the invitee has verified their email, they accept; replay is blocked
+    await pool.query("UPDATE users SET is_verified = TRUE WHERE id = $1", [inviteeId]);
     const acceptRes = await request(app)
       .post(`/api/v1/invitations/${rawInviteToken}/accept`)
       .set("Authorization", `Bearer ${inviteeToken}`);

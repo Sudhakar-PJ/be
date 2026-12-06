@@ -1,7 +1,6 @@
 import { type PoolClient } from "pg";
 import { uuidv7 } from "uuidv7";
 import { withTenantTransaction } from "../../config/database";
-import { logger } from "../../config/logger";
 import { ApiError, BadRequestError, ConflictError, NotFoundError } from "../../lib/apiError";
 import { getCorrelationId } from "../../lib/context";
 import { extractMentionTokens } from "../../lib/mentions";
@@ -127,7 +126,7 @@ export class TaskService {
     const correlationId = getCorrelationId() ?? taskId;
     const occurredAt = new Date().toISOString();
 
-    const { record, response } = await withTenantTransaction(tenantId, async (client) => {
+    const { response } = await withTenantTransaction(tenantId, async (client) => {
       // 1. Lock the project row for update: serializes task numbering within this project
       const projectRes = await client.query(
         `SELECT id FROM projects WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL FOR UPDATE;`,
@@ -278,29 +277,25 @@ export class TaskService {
         client,
       );
 
-      return { record: created, response: dto };
-    });
-
-    this.outboxRelay.kick();
-
-    auditService
-      .recordEvent({
+      await auditService.recordInTransaction(client, {
         tenantId,
         actorId: userId,
         action: "task.created",
         resourceType: "task",
-        resourceId: record.id,
+        resourceId: created.id,
         payload: {
-          title: record.title,
-          projectId: record.project_id,
-          number: record.number,
-          priority: record.priority,
-          issueType: record.issue_type,
+          title: created.title,
+          projectId: created.project_id,
+          number: created.number,
+          priority: created.priority,
+          issueType: created.issue_type,
         },
-      })
-      .catch((err) => {
-        logger.error({ err, taskId: record.id }, "Failed to record task.created audit log");
       });
+
+      return { record: created, response: dto };
+    });
+
+    this.outboxRelay.kick();
 
     tasksCreatedTotal.inc({ priority: response.priority });
 
@@ -404,7 +399,7 @@ export class TaskService {
     const correlationId = getCorrelationId() ?? taskId;
     const occurredAt = new Date().toISOString();
 
-    const { record, response } = await withTenantTransaction(tenantId, async (client) => {
+    const { response } = await withTenantTransaction(tenantId, async (client) => {
       // 1. Verify assignee belongs to this workspace if being updated
       if (input.assigneeId) {
         const memberCheck = await client.query(
@@ -631,23 +626,19 @@ export class TaskService {
         client,
       );
 
-      return { record: updated, response: dto };
-    });
-
-    this.outboxRelay.kick();
-
-    auditService
-      .recordEvent({
+      await auditService.recordInTransaction(client, {
         tenantId,
         actorId: userId,
         action: "task.updated",
         resourceType: "task",
-        resourceId: record.id,
+        resourceId: updated.id,
         payload: { ...input },
-      })
-      .catch((err) => {
-        logger.error({ err, taskId: record.id }, "Failed to record task.updated audit log");
       });
+
+      return { record: updated, response: dto };
+    });
+
+    this.outboxRelay.kick();
 
     return response;
   }
@@ -712,21 +703,17 @@ export class TaskService {
         },
         client,
       );
-    });
 
-    this.outboxRelay.kick();
-
-    auditService
-      .recordEvent({
+      await auditService.recordInTransaction(client, {
         tenantId,
         actorId: userId,
         action: "task.deleted",
         resourceType: "task",
         resourceId: taskId,
-      })
-      .catch((err) => {
-        logger.error({ err, taskId }, "Failed to record task.deleted audit log");
       });
+    });
+
+    this.outboxRelay.kick();
   }
 
   /**

@@ -12,7 +12,7 @@ export const pool = new Pool({
   min: env.DATABASE_POOL_MIN,
   max: env.DATABASE_POOL_MAX,
   idleTimeoutMillis: 30000,
-  connectionTimeoutMillis: 15000,
+  connectionTimeoutMillis: env.DATABASE_CONNECTION_TIMEOUT_MS,
   statement_timeout: 10000,
   idle_in_transaction_session_timeout: 15000,
   query_timeout: 15000,

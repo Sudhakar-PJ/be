@@ -70,7 +70,7 @@ export class WebhookController {
     const id = req.params.id as string;
     const body = req.body as UpdateWebhookSubscriptionInput;
 
-    const subscription = await this.service.updateSubscription(tenantId, id, body);
+    const subscription = await this.service.updateSubscription(tenantId, id, body, req.user!.id);
 
     res.status(200).json({
       status: "success",
@@ -86,7 +86,7 @@ export class WebhookController {
     const tenantId = req.tenant!.id;
     const id = req.params.id as string;
 
-    const subscription = await this.service.rotateSecret(tenantId, id);
+    const subscription = await this.service.rotateSecret(tenantId, id, req.user!.id);
 
     res.status(200).json({
       status: "success",
@@ -102,7 +102,7 @@ export class WebhookController {
     const tenantId = req.tenant!.id;
     const id = req.params.id as string;
 
-    await this.service.deleteSubscription(tenantId, id);
+    await this.service.deleteSubscription(tenantId, id, req.user!.id);
 
     res.status(204).send();
   }

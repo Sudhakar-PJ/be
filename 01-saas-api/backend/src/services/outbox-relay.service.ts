@@ -1,4 +1,6 @@
 import { logger } from "../config/logger";
+import { auditService } from "../modules/audit/audit.service";
+import { type CreateAuditLogInput } from "../modules/audit/audit.types";
 import { type TaskAssignedPayload, type WelcomeEmailPayload } from "../jobs/contracts";
 import {
   enqueuePasswordResetEmail,
@@ -7,6 +9,7 @@ import {
   enqueueWelcomeEmail,
 } from "../jobs/queues";
 import {
+  OUTBOX_LEASE_SECONDS,
   outboxRepository,
   type OutboxEventRecord,
   type OutboxRepository,
@@ -20,6 +23,48 @@ import { outboxEventsFailedTotal } from "../metrics/queue.metrics";
 import { AuthTokenEmailPayload } from "../jobs/contracts";
 
 const RELAY_ENQUEUE_TIMEOUT_MS = 2000;
+/**
+ * audit.record is Postgres work (tenant chain lock + insert), not a Redis enqueue: it
+ * can legitimately wait behind other chain writes. A timeout here does not cancel the
+ * write, and the retry is idempotent (the audit id is the outbox event id), but a
+ * short timeout would cause needless retries under load.
+ */
+const RELAY_AUDIT_TIMEOUT_MS = 15_000;
+
+function relayTimeoutFor(event: OutboxEventRecord): number {
+  return event.event_type === "audit.record" ? RELAY_AUDIT_TIMEOUT_MS : RELAY_ENQUEUE_TIMEOUT_MS;
+}
+
+/**
+ * A batch stops starting new events after this long and hands the rest back. The
+ * slowest single event (RELAY_AUDIT_TIMEOUT_MS) plus its bookkeeping must still finish
+ * inside the claim lease, or another relay reclaims rows this one is still working
+ * through and dispatches them twice (duplicate emails / webhooks).
+ */
+export const DEFAULT_BATCH_TIME_BUDGET_MS = 60_000;
+
+if (DEFAULT_BATCH_TIME_BUDGET_MS + 2 * RELAY_AUDIT_TIMEOUT_MS >= OUTBOX_LEASE_SECONDS * 1000) {
+  throw new Error("Outbox batch time budget leaves too little headroom inside the claim lease");
+}
+
+/**
+ * Audit intents are Postgres work that can wait on the tenant chain lock; emails and
+ * webhook fan-outs are quick, user-visible Redis enqueues. Run the latter first so a
+ * slow audit write never delays e.g. a password-reset email claimed in the same batch.
+ * Stable: created_at order is kept within each group.
+ */
+function dispatchOrder(events: OutboxEventRecord[]): OutboxEventRecord[] {
+  return [
+    ...events.filter((e) => e.event_type !== "audit.record"),
+    ...events.filter((e) => e.event_type === "audit.record"),
+  ];
+}
+
+export interface OutboxRelayOptions {
+  batchTimeBudgetMs?: number;
+  /** Injectable clock (ms), for tests. */
+  now?: () => number;
+}
 
 async function withRelayTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
   let timer: NodeJS.Timeout;
@@ -41,12 +86,18 @@ export class OutboxRelayService {
   private pollTimer: NodeJS.Timeout | null = null;
   private activeBatch: Promise<number> | null = null;
   private rerunRequested = false;
-  private lastPrunedAt = 0;
+
+  private readonly batchTimeBudgetMs: number;
+  private readonly now: () => number;
 
   constructor(
     private readonly repo: OutboxRepository = outboxRepository,
     private readonly webhookDispatcher: WebhookDispatcherService = webhookDispatcherService,
-  ) {}
+    options: OutboxRelayOptions = {},
+  ) {
+    this.batchTimeBudgetMs = options.batchTimeBudgetMs ?? DEFAULT_BATCH_TIME_BUDGET_MS;
+    this.now = options.now ?? Date.now;
+  }
 
   kick(): void {
     void this.trigger().catch((err: unknown) => {
@@ -90,10 +141,30 @@ export class OutboxRelayService {
     }
 
     let relayedCount = 0;
+    const ordered = dispatchOrder(events);
+    const deadline = this.now() + this.batchTimeBudgetMs;
 
-    for (const event of events) {
+    for (const [index, event] of ordered.entries()) {
+      if (this.now() >= deadline) {
+        const remaining = ordered.slice(index).map((e) => e.id);
+        logger.warn(
+          { released: remaining.length, budgetMs: this.batchTimeBudgetMs },
+          "Outbox batch time budget used up; handing unstarted events back",
+        );
+        try {
+          await this.repo.releaseClaims(remaining);
+        } catch (err) {
+          // Not fatal: the lease expires and they are reclaimed anyway.
+          logger.debug(
+            { err: err instanceof Error ? err.message : String(err) },
+            "Failed to release outbox claims (lease expiry will recover them)",
+          );
+        }
+        break;
+      }
+
       try {
-        await withRelayTimeout(this.dispatchEvent(event), RELAY_ENQUEUE_TIMEOUT_MS);
+        await withRelayTimeout(this.dispatchEvent(event), relayTimeoutFor(event));
         await this.repo.markProcessed(event.id);
         relayedCount++;
       } catch (err) {
@@ -162,6 +233,17 @@ export class OutboxRelayService {
         break;
       }
 
+      case "audit.record": {
+        const payload = event.payload as unknown as CreateAuditLogInput;
+        // The outbox event id doubles as the audit entry id, so a retry after a
+        // timeout or crash finds the entry already chained instead of appending twice.
+        await auditService.recordEvent(
+          { ...payload, id: event.id },
+          { outboxEvent: { id: event.id, createdAt: event.created_at } },
+        );
+        break;
+      }
+
       default:
         throw new Error(`Unsupported outbox event_type: ${String(event.event_type)}`);
     }
@@ -174,18 +256,8 @@ export class OutboxRelayService {
   startPolling(intervalMs = 1000): void {
     if (this.pollTimer) return;
 
-    const ONE_HOUR_MS = 60 * 60 * 1000;
+    // Pruning of processed/failed events is done by RetentionService (worker process).
     this.pollTimer = setInterval(() => {
-      if (Date.now() - this.lastPrunedAt >= ONE_HOUR_MS) {
-        this.lastPrunedAt = Date.now();
-        void this.repo.pruneProcessed(7).catch((err: unknown) => {
-          logger.warn(
-            { err: err instanceof Error ? err.message : String(err) },
-            "Periodic outbox pruning failed",
-          );
-        });
-      }
-
       void this.trigger().catch((err: unknown) => {
         logger.error(
           { err: err instanceof Error ? err.message : String(err) },

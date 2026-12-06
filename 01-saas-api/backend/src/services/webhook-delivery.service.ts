@@ -20,48 +20,83 @@ const MAX_RESPONSE_BODY_BYTES = 2048;
 export const DEFAULT_CIRCUIT_BREAKER_THRESHOLD = 10;
 
 /**
+ * Non-public address ranges (SSRF defense). net.BlockList canonicalizes addresses, so
+ * expanded IPv6 ("0:0:0:0:0:0:0:1") and IPv4-mapped IPv6 in any notation
+ * ("::ffff:127.0.0.1", "::ffff:7f00:1") are matched against these rules too.
+ */
+const NON_PUBLIC_RANGES: ReadonlyArray<[string, number, "ipv4" | "ipv6"]> = [
+  ["0.0.0.0", 8, "ipv4"], // "this network"
+  ["10.0.0.0", 8, "ipv4"], // RFC 1918 private
+  ["100.64.0.0", 10, "ipv4"], // CGNAT (also some cloud internal services)
+  ["127.0.0.0", 8, "ipv4"], // loopback
+  ["169.254.0.0", 16, "ipv4"], // link-local, cloud metadata, ECS credentials
+  ["172.16.0.0", 12, "ipv4"], // RFC 1918 private
+  ["192.0.0.0", 24, "ipv4"], // IETF protocol assignments
+  ["192.0.2.0", 24, "ipv4"], // TEST-NET-1
+  ["192.168.0.0", 16, "ipv4"], // RFC 1918 private
+  ["198.18.0.0", 15, "ipv4"], // benchmarking
+  ["198.51.100.0", 24, "ipv4"], // TEST-NET-2
+  ["203.0.113.0", 24, "ipv4"], // TEST-NET-3
+  ["224.0.0.0", 4, "ipv4"], // multicast
+  ["240.0.0.0", 4, "ipv4"], // reserved + broadcast
+  ["::", 128, "ipv6"], // unspecified
+  ["::1", 128, "ipv6"], // loopback
+  ["::", 96, "ipv6"], // IPv4-compatible (deprecated; can embed private IPv4)
+  ["64:ff9b::", 96, "ipv6"], // NAT64 (embeds IPv4)
+  ["64:ff9b:1::", 48, "ipv6"], // local-use NAT64
+  ["100::", 64, "ipv6"], // discard-only
+  ["2001::", 32, "ipv6"], // Teredo (embeds IPv4)
+  ["2001:db8::", 32, "ipv6"], // documentation
+  ["2002::", 16, "ipv6"], // 6to4 (embeds IPv4)
+  ["fc00::", 7, "ipv6"], // unique local (incl. AWS fd00:ec2::254 metadata)
+  ["fe80::", 10, "ipv6"], // link-local
+  ["fec0::", 10, "ipv6"], // site-local (deprecated)
+  ["ff00::", 8, "ipv6"], // multicast
+];
+
+const nonPublicBlockList = (() => {
+  const list = new net.BlockList();
+  for (const [network, prefix, family] of NON_PUBLIC_RANGES) {
+    list.addSubnet(network, prefix, family);
+  }
+  return list;
+})();
+
+/** Removes the brackets WHATWG URL keeps around IPv6 hostnames ("[::1]" -> "::1"). */
+export function stripIpv6Brackets(hostname: string): string {
+  return hostname.startsWith("[") && hostname.endsWith("]") ? hostname.slice(1, -1) : hostname;
+}
+
+/**
  * Checks whether an IPv4 or IPv6 address belongs to a private, loopback,
- * link-local, or cloud metadata range (SSRF defense).
+ * link-local, reserved, or cloud metadata range (SSRF defense).
+ * Anything that is not a valid IP address is treated as non-public (fail closed).
  */
 export function isPrivateOrReservedIp(ip: string): boolean {
-  // Normalize IPv4-mapped IPv6 addresses (e.g. "::ffff:127.0.0.1" -> "127.0.0.1")
-  const normalized = ip.toLowerCase().startsWith("::ffff:") ? ip.slice(7) : ip.toLowerCase();
-
-  if (net.isIPv4(normalized)) {
-    const octets = normalized.split(".").map(Number);
-    const [a, b] = octets;
-    if (a === undefined || b === undefined) return true;
-
-    if (a === 0) return true; // 0.0.0.0/8 ("this network")
-    if (a === 10) return true; // 10.0.0.0/8 (RFC 1918 private)
-    if (a === 127) return true; // 127.0.0.0/8 (loopback)
-    if (a === 169 && b === 254) return true; // 169.254.0.0/16 (link-local & cloud metadata)
-    if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 (RFC 1918 private)
-    if (a === 192 && b === 168) return true; // 192.168.0.0/16 (RFC 1918 private)
-    if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 (CGNAT)
-    if (a === 198 && (b === 18 || b === 19)) return true; // 198.18.0.0/15 (benchmarking)
-    if (a >= 224 && a <= 239) return true; // 224.0.0.0/4 (multicast)
-    if (a >= 240) return true; // 240.0.0.0/4 (reserved / broadcast)
-    return false;
-  }
-
-  if (net.isIPv6(normalized)) {
-    if (normalized === "::1" || normalized === "::") return true; // Loopback / unspecified
-    if (normalized.startsWith("fc") || normalized.startsWith("fd")) return true; // Unique local fc00::/7
-    if (normalized.startsWith("64:ff9b:")) return true; // 64:ff9b::/96 (NAT64)
-    if (normalized.startsWith("ff")) return true; // ff00::/8 (multicast)
-    if (
-      normalized.startsWith("fe8") ||
-      normalized.startsWith("fe9") ||
-      normalized.startsWith("fea") ||
-      normalized.startsWith("feb")
-    ) {
-      return true; // Link-local fe80::/10
-    }
-    return false;
-  }
-
+  const address = stripIpv6Brackets(ip.trim());
+  const family = net.isIP(address);
+  if (family === 4) return nonPublicBlockList.check(address, "ipv4");
+  if (family === 6) return nonPublicBlockList.check(address, "ipv6");
   return true;
+}
+
+/**
+ * Rejects a webhook URL whose host is a literal non-public IP address.
+ *
+ * This must be checked explicitly before connecting: when the host is already an IP,
+ * Node's net/tls connect skips the custom `lookup` in createSsrfSafeAgent entirely,
+ * so that DNS-time check never sees literal IPs. Hostnames are still vetted (and
+ * pinned) by the agent's lookup at connect time.
+ */
+export function assertWebhookHostAllowed(
+  rawUrl: string,
+  allowPrivate = env.ALLOW_PRIVATE_WEBHOOK_URLS,
+): void {
+  if (allowPrivate) return;
+  const host = stripIpv6Brackets(new URL(rawUrl).hostname);
+  if (net.isIP(host) && isPrivateOrReservedIp(host)) {
+    throw new UnrecoverableError(`SSRF protection blocked delivery to private IP: ${host}`);
+  }
 }
 
 /**
@@ -230,6 +265,10 @@ export class WebhookDeliveryService {
     let isPermanentFailure = false;
 
     try {
+      // Literal-IP hosts bypass the agent's DNS-time check (see assertWebhookHostAllowed),
+      // and rows created before stricter validation may still hold one: block here.
+      assertWebhookHostAllowed(subscription.url);
+
       // A secret that cannot be decrypted (rotated master key, corrupted row) used to
       // throw before anything was recorded: BullMQ retried blindly and the tenant saw
       // no delivery at all. Now it is a recorded, permanent (non-retryable) failure.

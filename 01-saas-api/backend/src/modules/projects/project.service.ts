@@ -1,6 +1,5 @@
 import { uuidv7 } from "uuidv7";
 import { pool, withTenantTransaction } from "../../config/database";
-import { logger } from "../../config/logger";
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from "../../lib/apiError";
 import { type PoolClient } from "pg";
 import { type TenantRole } from "../../types/express";
@@ -62,7 +61,7 @@ export class ProjectService {
     const correlationId = getCorrelationId() ?? projectId;
     const occurredAt = new Date().toISOString();
 
-    const { record, response } = await withTenantTransaction(tenantId, async (client) => {
+    const { response } = await withTenantTransaction(tenantId, async (client) => {
       if (input.leadId) await assertWorkspaceMember(client, tenantId, input.leadId);
 
       // 1. Verify key uniqueness in this tenant
@@ -116,23 +115,19 @@ export class ProjectService {
         client,
       );
 
-      return { record: created, response: dto };
-    });
-
-    this.outboxRelay.kick();
-
-    auditService
-      .recordEvent({
+      await auditService.recordInTransaction(client, {
         tenantId,
         actorId: userId,
         action: "project.created",
         resourceType: "project",
-        resourceId: record.id,
-        payload: { name: record.name, key: record.key },
-      })
-      .catch((err) => {
-        logger.error({ err, projectId: record.id }, "Failed to record project.created audit log");
+        resourceId: created.id,
+        payload: { name: created.name, key: created.key },
       });
+
+      return { record: created, response: dto };
+    });
+
+    this.outboxRelay.kick();
 
     projectsCreatedTotal.inc();
 
@@ -232,23 +227,19 @@ export class ProjectService {
         client,
       );
 
-      return dto;
-    });
-
-    this.outboxRelay.kick();
-
-    auditService
-      .recordEvent({
+      await auditService.recordInTransaction(client, {
         tenantId,
-        actorId: null,
+        actorId: actor?.userId ?? null,
         action: "project.updated",
         resourceType: "project",
         resourceId: projectId,
         payload: { updates: input },
-      })
-      .catch((err) => {
-        logger.error({ err, projectId }, "Failed to record project.updated audit log");
       });
+
+      return dto;
+    });
+
+    this.outboxRelay.kick();
 
     return response;
   }
@@ -256,7 +247,7 @@ export class ProjectService {
   /**
    * Deletes a project and atomically writes its outbox event.
    */
-  async deleteProject(tenantId: string, projectId: string): Promise<void> {
+  async deleteProject(tenantId: string, projectId: string, actorId: string | null): Promise<void> {
     const correlationId = getCorrelationId() ?? projectId;
     const occurredAt = new Date().toISOString();
 
@@ -283,21 +274,17 @@ export class ProjectService {
         },
         client,
       );
-    });
 
-    this.outboxRelay.kick();
-
-    auditService
-      .recordEvent({
+      await auditService.recordInTransaction(client, {
         tenantId,
-        actorId: null,
+        actorId,
         action: "project.deleted",
         resourceType: "project",
         resourceId: projectId,
-      })
-      .catch((err) => {
-        logger.error({ err, projectId }, "Failed to record project.deleted audit log");
       });
+    });
+
+    this.outboxRelay.kick();
   }
 
   async addMember(

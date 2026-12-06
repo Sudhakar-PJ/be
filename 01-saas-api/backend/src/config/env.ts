@@ -18,7 +18,21 @@ export const envSchema = z
     // PostgreSQL Configuration
     DATABASE_URL: z.string().url("DATABASE_URL must be a valid PostgreSQL connection URL"),
     DATABASE_POOL_MIN: z.coerce.number().int().nonnegative().default(2),
-    DATABASE_POOL_MAX: z.coerce.number().int().positive().default(10),
+    // Per replica. Behind a transaction pooler (Neon -pooler / PgBouncer) the server
+    // connection count is bounded by the pooler, so ~20-30 per replica is reasonable.
+    DATABASE_POOL_MAX: z.coerce.number().int().positive().default(20),
+    /** Max ms a request waits for a free pooled connection before failing. */
+    DATABASE_CONNECTION_TIMEOUT_MS: z.coerce.number().int().positive().default(5000),
+    /**
+     * Load shedding: once this many requests are already queued for a connection,
+     * new API requests get an immediate 503 + Retry-After instead of joining the queue.
+     */
+    DATABASE_POOL_MAX_WAITING: z.coerce.number().int().positive().default(100),
+    /** Fail /ready when PostgreSQL or Redis is down (off by default: see HealthService). */
+    READINESS_REQUIRE_DEPENDENCIES: z
+      .enum(["true", "false"])
+      .default("false")
+      .transform((v) => v === "true"),
 
     // Redis Configuration
     REDIS_URL: z.string().url("REDIS_URL must be a valid Redis connection URL"),

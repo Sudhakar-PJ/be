@@ -22,6 +22,7 @@ import { patRouter } from "./modules/pats/pat.routes";
 import { webhookRouter } from "./modules/webhooks/webhook.routes";
 import { metricsMiddleware } from "./middleware/metrics.middleware";
 import { apiRateLimiter } from "./middleware/rate-limiter";
+import { loadShedder } from "./middleware/load-shedding";
 import { invitationRouter, tenantRouter } from "./modules/tenants/tenant.routes";
 import { customFieldRouter } from "./modules/custom-fields/custom-field.routes";
 import { trashRouter } from "./modules/trash/trash.routes";
@@ -49,6 +50,20 @@ app.use(
       "X-Tenant-ID",
       "Idempotency-Key",
       "X-Correlation-ID",
+      // Task updates use If-Match for optimistic concurrency; without this the
+      // browser's preflight rejects the request.
+      "If-Match",
+    ],
+    // Cross-origin JS can only read CORS-safelisted response headers unless they are
+    // exposed here: ETag (for If-Match), rate-limit state, and the correlation id
+    // users quote in support requests.
+    exposedHeaders: [
+      "ETag",
+      "X-Correlation-ID",
+      "RateLimit-Limit",
+      "RateLimit-Remaining",
+      "RateLimit-Reset",
+      "Retry-After",
     ],
   }),
 );
@@ -59,6 +74,8 @@ app.use(cookieParser());
 
 // Global API rate limiter for /api/v1 routes
 app.use("/api/v1", apiRateLimiter);
+// Fail fast with 503 when the DB connection queue is saturated (see load-shedding.ts)
+app.use("/api/v1", loadShedder);
 
 app.use("/api/v1/auth", authRouter);
 app.use("/api/v1/users", userRouter);

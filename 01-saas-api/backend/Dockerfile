@@ -46,6 +46,8 @@ COPY --from=builder --chown=node:node /app/dist ./dist
 # Copy package.json and raw SQL migrations
 COPY --chown=node:node package*.json ./
 COPY --chown=node:node migrations/ ./migrations/
+# Rollback helper for split .up/.down SQL migrations (`npm run migrate:down [count]`)
+COPY --chown=node:node scripts/migrate-down.cjs ./scripts/migrate-down.cjs
 
 # Switch from root to unprivileged built-in node user (Security Principle of Least Privilege)
 USER node

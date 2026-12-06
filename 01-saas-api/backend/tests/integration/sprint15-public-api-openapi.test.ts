@@ -127,8 +127,9 @@ describe(
       expect(entRes.headers["ratelimit-limit"]).toBe("3000");
       expect(entRes.headers["ratelimit-remaining"]).toBe("2999");
 
-      // Saturate FREE tier bucket to 60 and verify 429 on next request
-      const tierKey = `rl:tier:${freeTenantId}:user:${adminId}`;
+      // Saturate FREE tier bucket to 60 and verify 429 on next request.
+      // FREE workspaces share one bucket per tenant (not per identity).
+      const tierKey = `rl:tier:${freeTenantId}:tenant`;
       const now = Date.now();
       const pipeline = redis.pipeline();
       for (let i = 0; i < 59; i++) {

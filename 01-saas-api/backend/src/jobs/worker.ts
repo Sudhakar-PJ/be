@@ -18,6 +18,7 @@ import http from "http";
 import { shutdownTelemetry } from "../config/telemetry";
 import { register } from "../metrics/registry";
 import { outboxRelayService } from "../services/outbox-relay.service";
+import { retentionService } from "../services/retention.service";
 import { bullmqJobDurationSeconds } from "../metrics/queue.metrics";
 import { AuthTokenEmailPayload, AuthTokenEmailPayloadSchema } from "./contracts";
 
@@ -201,6 +202,8 @@ for (const [name, worker] of [
 export async function startWorker(): Promise<void> {
   logger.info("🚀 Background Worker processes initialized (notifications + webhooks + outbox)...");
   outboxRelayService.startPolling(1000);
+  // Hourly purge of expired sessions/tokens/outbox rows/delivery logs (one replica at a time).
+  retentionService.start();
 
   const workerMetricsServer = http.createServer(async (req, res) => {
     if (req.method === "GET" && req.url === "/metrics") {
@@ -232,6 +235,7 @@ export async function startWorker(): Promise<void> {
     try {
       await Promise.all([
         outboxRelayService.stopPolling(),
+        retentionService.stop(),
         notificationWorker.close(),
         webhookWorker.close(),
         new Promise<void>((resolve) => {

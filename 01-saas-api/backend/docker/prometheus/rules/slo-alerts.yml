@@ -136,3 +136,18 @@ groups:
         annotations:
           summary: "Transactional outbox events exhausted retries"
           description: "One or more outbox_events transitioned to FAILED in the last 5 minutes."
+
+      - alert: AuditIntentsFailed
+        expr: increase(outbox_events_failed_total{event_type="audit.record"}[5m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Audit entries are missing from the tamper-evident chain"
+          description: >-
+            audit.record outbox intents exhausted their retries (~3h) and were NOT appended
+            to audit_logs. Retention keeps FAILED audit intents, so nothing is lost yet. After
+            fixing the cause, replay them (the relay is idempotent by id):
+            UPDATE outbox_events SET status = 'PENDING', attempts = 0,
+            next_attempt_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+            WHERE event_type = 'audit.record' AND status = 'FAILED';

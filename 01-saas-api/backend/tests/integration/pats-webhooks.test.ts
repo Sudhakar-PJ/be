@@ -413,10 +413,33 @@ describe("Milestone 5: PAT Scopes, HMAC Webhooks & Circuit Breaker", { timeout: 
       expect(verifyWebhookSignature(delivered.rawBody, sigHeader, newSecret)).toBe(true);
 
       // Clean up active subscription before circuit breaker suite
-      await request(app)
+      const deleteRes = await request(app)
         .delete(`/api/v1/webhooks/${subscriptionId}`)
         .set("Authorization", `Bearer ${adminToken}`)
         .set("X-Tenant-ID", tenantId);
+      expect(deleteRes.status).toBe(204);
+
+      // Secret rotation and deletion are audited with the admin as actor, and the
+      // rotation entry carries no secret material.
+      await outboxRelayService.trigger();
+      const auditRows = await withTenantTransaction(tenantId, async (client) => {
+        const res = await client.query<{
+          action: string;
+          actor_id: string | null;
+          payload: object;
+        }>(
+          `SELECT action, actor_id, payload FROM audit_logs
+           WHERE tenant_id = $1 AND resource_id = $2
+             AND action IN ('webhook.secret_rotated', 'webhook.deleted')
+           ORDER BY seq`,
+          [tenantId, subscriptionId],
+        );
+        return res.rows;
+      });
+      expect(auditRows).toEqual([
+        { action: "webhook.secret_rotated", actor_id: adminUserId, payload: {} },
+        { action: "webhook.deleted", actor_id: adminUserId, payload: {} },
+      ]);
     });
   });
 

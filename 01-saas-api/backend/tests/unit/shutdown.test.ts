@@ -31,7 +31,15 @@ describe("0.27 Graceful Shutdown Drain & Readiness Gate", () => {
   it("waits for BOTH apiServer and metricsServer before draining DB/Redis pools", async () => {
     const events: string[] = [];
 
+    // Resolved once the in-flight request is actually inside the handler. Shutdown
+    // must only start after that: an accepted-but-unparsed connection counts as idle,
+    // and closeIdleConnections() rightly drops it (that was the ECONNRESET flake when
+    // a fixed 30ms sleep was used under a loaded parallel test run).
+    let markRequestStarted!: () => void;
+    const requestStarted = new Promise<void>((resolve) => (markRequestStarted = resolve));
+
     const apiServer = http.createServer((_req, res) => {
+      markRequestStarted();
       setTimeout(() => {
         events.push("api_request_finished");
         res.statusCode = 200;
@@ -78,8 +86,8 @@ describe("0.27 Graceful Shutdown Drain & Readiness Gate", () => {
       req.on("error", reject);
     });
 
-    // Allow the TCP request to reach apiServer's handler before SIGTERM
-    await new Promise((r) => setTimeout(r, 30));
+    // Wait until apiServer's handler is processing the request before SIGTERM
+    await requestStarted;
 
     await shutdown("SIGTERM");
     const statusCode = await inFlightRequest;

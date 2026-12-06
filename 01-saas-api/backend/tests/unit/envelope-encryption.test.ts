@@ -33,11 +33,24 @@ describe("0.23 Envelope Encryption (AES-256-GCM)", () => {
 
   it("rejects tampered ciphertext or auth tag", () => {
     const envelope = encryptSecret("whsec_original", "tenant-a:sub-1");
-    const parts = envelope.split(":");
-    // Flip a character in the ciphertext payload
-    const last = parts[2]!;
-    const tampered = `${parts[0]}:${parts[1]}:${last.slice(0, -1)}${last.endsWith("A") ? "B" : "A"}`;
+    const [version, wrappedKey, dataSegment] = envelope.split(":") as [string, string, string];
+    const [iv, tag, ciphertext] = dataSegment.split(".") as [string, string, string];
 
-    expect(() => decryptSecret(tampered, "tenant-a:sub-1")).toThrow();
+    // Flip a real bit in the decoded bytes. (Swapping the last base64url character is
+    // not reliable: it can land on unused padding bits and decode to identical bytes,
+    // which made this test flaky.)
+    const flipFirstBit = (b64: string): string => {
+      const bytes = Buffer.from(b64, "base64url");
+      bytes[0] = bytes[0]! ^ 0x01;
+      return bytes.toString("base64url");
+    };
+
+    const tamperedCiphertext = `${version}:${wrappedKey}:${iv}.${tag}.${flipFirstBit(ciphertext)}`;
+    const tamperedTag = `${version}:${wrappedKey}:${iv}.${flipFirstBit(tag)}.${ciphertext}`;
+
+    expect(() => decryptSecret(tamperedCiphertext, "tenant-a:sub-1")).toThrow();
+    expect(() => decryptSecret(tamperedTag, "tenant-a:sub-1")).toThrow();
+    // Sanity check: the untouched envelope still decrypts.
+    expect(decryptSecret(envelope, "tenant-a:sub-1")).toBe("whsec_original");
   });
 });

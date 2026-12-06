@@ -9,19 +9,35 @@ import { AuditLogRecord } from "./audit.types";
 
 export class AuditRepository {
   /**
-   * Fetches the latest audit log entry for a tenant to retrieve its current_hash.
+   * Fetches the chain tip for a tenant (highest seq) to retrieve its current_hash.
+   * Ordered by seq, never by created_at: timestamps come from app-server clocks that
+   * can disagree across replicas (see migration 026).
    */
   async getLatestForTenant(client: PoolClient, tenantId: string): Promise<AuditLogRecord | null> {
     const result = await client.query<AuditLogRecord>(
       `SELECT
-        id, tenant_id, actor_id, actor_type, action,
+        id, tenant_id, seq, actor_id, actor_type, action,
         resource_type, resource_id, payload, ip_address,
         user_agent, previous_hash, current_hash, created_at
       FROM audit_logs
       WHERE tenant_id = $1
-      ORDER BY created_at DESC, id DESC
+      ORDER BY seq DESC
       LIMIT 1`,
       [tenantId],
+    );
+    return result.rows[0] ?? null;
+  }
+
+  /** Looks up one entry by id (used to make retried audit intents idempotent). */
+  async findById(client: PoolClient, tenantId: string, id: string): Promise<AuditLogRecord | null> {
+    const result = await client.query<AuditLogRecord>(
+      `SELECT
+        id, tenant_id, seq, actor_id, actor_type, action,
+        resource_type, resource_id, payload, ip_address,
+        user_agent, previous_hash, current_hash, created_at
+      FROM audit_logs
+      WHERE tenant_id = $1 AND id = $2`,
+      [tenantId, id],
     );
     return result.rows[0] ?? null;
   }
@@ -34,6 +50,7 @@ export class AuditRepository {
     record: {
       id: string;
       tenantId: string;
+      seq: number;
       actorId: string | null;
       actorType: string;
       action: string;
@@ -49,17 +66,18 @@ export class AuditRepository {
   ): Promise<AuditLogRecord> {
     const result = await client.query<AuditLogRecord>(
       `INSERT INTO audit_logs (
-        id, tenant_id, actor_id, actor_type, action,
+        id, tenant_id, seq, actor_id, actor_type, action,
         resource_type, resource_id, payload, ip_address,
         user_agent, previous_hash, current_hash, created_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
       RETURNING
-        id, tenant_id, actor_id, actor_type, action,
+        id, tenant_id, seq, actor_id, actor_type, action,
         resource_type, resource_id, payload, ip_address,
         user_agent, previous_hash, current_hash, created_at`,
       [
         record.id,
         record.tenantId,
+        record.seq,
         record.actorId,
         record.actorType,
         record.action,
@@ -81,18 +99,18 @@ export class AuditRepository {
   }
 
   /**
-   * Reads all audit log entries for a tenant in strictly ascending chronological order
-   * for cryptographic chain verification.
+   * Reads all audit log entries for a tenant in chain order (ascending seq) for
+   * cryptographic chain verification.
    */
   async getAllForTenantAsc(client: PoolClient, tenantId: string): Promise<AuditLogRecord[]> {
     const result = await client.query<AuditLogRecord>(
       `SELECT
-        id, tenant_id, actor_id, actor_type, action,
+        id, tenant_id, seq, actor_id, actor_type, action,
         resource_type, resource_id, payload, ip_address,
         user_agent, previous_hash, current_hash, created_at
       FROM audit_logs
       WHERE tenant_id = $1
-      ORDER BY created_at ASC, id ASC`,
+      ORDER BY seq ASC`,
       [tenantId],
     );
     return result.rows;
@@ -124,7 +142,7 @@ export class AuditRepository {
 
     const result = await client.query<AuditKeysetRow>(
       `SELECT
-        id, tenant_id, actor_id, actor_type, action,
+        id, tenant_id, seq, actor_id, actor_type, action,
         resource_type, resource_id, payload, ip_address,
         user_agent, previous_hash, current_hash, created_at,
         to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_ts

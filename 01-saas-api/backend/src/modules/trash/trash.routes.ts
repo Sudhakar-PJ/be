@@ -123,17 +123,21 @@ trashRouter.post(
           );
         }
 
+        // Bring back the tasks that were trashed *by* the project delete (same
+        // timestamp: one transaction), not tasks that were deleted individually earlier.
+        // The timestamp is compared inside SQL on purpose: node-pg turns TIMESTAMPTZ into
+        // a JS Date (millisecond precision), which would never equal the stored
+        // microsecond value. So this must run BEFORE the project's deleted_at is cleared.
+        await client.query(
+          `UPDATE tasks SET deleted_at = NULL, updated_at = CURRENT_TIMESTAMP
+           WHERE tenant_id = $1 AND project_id = $2
+             AND deleted_at = (SELECT deleted_at FROM projects WHERE tenant_id = $1 AND id = $2);`,
+          [tenantId, itemId],
+        );
         await client.query(
           `UPDATE projects SET deleted_at = NULL, updated_at = CURRENT_TIMESTAMP
            WHERE tenant_id = $1 AND id = $2;`,
           [tenantId, itemId],
-        );
-        // Bring back the tasks that were trashed *by* the project delete (same
-        // timestamp: one transaction), not tasks that were deleted individually earlier.
-        await client.query(
-          `UPDATE tasks SET deleted_at = NULL, updated_at = CURRENT_TIMESTAMP
-           WHERE tenant_id = $1 AND project_id = $2 AND deleted_at = $3;`,
-          [tenantId, itemId, projRow.deleted_at],
         );
         return { id: itemId, entityType: "PROJECT" as const };
       }
@@ -184,19 +188,24 @@ trashRouter.post(
       }
 
       // Restore the task and the descendants that were trashed together with it
-      // (the recursive delete stamps the whole subtree with one timestamp).
+      // (the recursive delete stamps the whole subtree with one timestamp). The root's
+      // timestamp is read inside SQL, not round-tripped through a millisecond JS Date;
+      // the statement sees its pre-update snapshot, so the root still has it.
       await client.query(
-        `WITH RECURSIVE subtree AS (
+        `WITH RECURSIVE root AS (
+           SELECT deleted_at FROM tasks WHERE tenant_id = $1 AND id = $2
+         ),
+         subtree AS (
            SELECT id FROM tasks WHERE tenant_id = $1 AND id = $2
            UNION
            SELECT c.id FROM tasks c
            INNER JOIN subtree s ON c.parent_task_id = s.id AND c.tenant_id = $1
-           WHERE c.deleted_at = $3
+           WHERE c.deleted_at = (SELECT deleted_at FROM root)
          )
          UPDATE tasks
          SET deleted_at = NULL, updated_at = CURRENT_TIMESTAMP
          WHERE tenant_id = $1 AND id IN (SELECT id FROM subtree);`,
-        [tenantId, itemId, taskRow.deleted_at],
+        [tenantId, itemId],
       );
 
       return { id: itemId, entityType: "TASK" as const };

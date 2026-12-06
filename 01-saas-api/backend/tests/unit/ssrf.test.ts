@@ -6,12 +6,19 @@ vi.mock("../../src/config/env", () => ({
 vi.mock("../../src/config/logger", () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
+vi.mock("../../src/modules/audit/audit.service", () => ({ auditService: {} }));
+vi.mock("../../src/config/database", () => ({}));
 vi.mock("../../src/modules/webhooks/webhook.repository", () => ({
   webhookRepository: {},
   WebhookRepository: class {},
 }));
 
-import { isPrivateOrReservedIp } from "../../src/services/webhook-delivery.service";
+import { BadRequestError } from "../../src/lib/apiError";
+import { validateWebhookUrl } from "../../src/modules/webhooks/webhook.service";
+import {
+  assertWebhookHostAllowed,
+  isPrivateOrReservedIp,
+} from "../../src/services/webhook-delivery.service";
 
 describe("SSRF private/reserved IP guard", () => {
   it("blocks loopback, RFC 1918, CGNAT, and cloud metadata IPv4 addresses", () => {
@@ -48,5 +55,55 @@ describe("SSRF private/reserved IP guard", () => {
     expect(isPrivateOrReservedIp("198.18.0.1")).toBe(true);
     expect(isPrivateOrReservedIp("198.19.255.254")).toBe(true);
     expect(isPrivateOrReservedIp("64:ff9b::127.0.0.1")).toBe(true);
+  });
+});
+
+describe("SSRF guard: bypass forms found in the audit", () => {
+  it("classifies expanded, bracketed, IPv4-mapped and IPv4-compatible IPv6 as private", () => {
+    expect(isPrivateOrReservedIp("0:0:0:0:0:0:0:1")).toBe(true);
+    expect(isPrivateOrReservedIp("[::1]")).toBe(true);
+    expect(isPrivateOrReservedIp("::ffff:7f00:1")).toBe(true); // 127.0.0.1
+    expect(isPrivateOrReservedIp("::ffff:a00:1")).toBe(true); // 10.0.0.1
+    expect(isPrivateOrReservedIp("::7f00:1")).toBe(true); // IPv4-compatible 127.0.0.1
+    expect(isPrivateOrReservedIp("fd00:ec2::254")).toBe(true); // AWS IMDS over IPv6
+    expect(isPrivateOrReservedIp("127.0.0.2")).toBe(true);
+    expect(isPrivateOrReservedIp("169.254.170.2")).toBe(true); // ECS credentials
+  });
+
+  it("treats anything that is not an IP address as non-public (fail closed)", () => {
+    expect(isPrivateOrReservedIp("not-an-ip")).toBe(true);
+    expect(isPrivateOrReservedIp("")).toBe(true);
+  });
+
+  it("blocks literal private IP hosts at delivery time (the agent lookup never sees them)", () => {
+    for (const url of [
+      "https://[::1]/hook",
+      "https://[::ffff:127.0.0.1]/hook",
+      "https://127.0.0.2/hook",
+      "https://2130706433/hook", // decimal 127.0.0.1
+      "https://0x7f.1/hook", // hex 127.0.0.1
+      "https://169.254.169.254/latest/meta-data",
+    ]) {
+      expect(() => assertWebhookHostAllowed(url, false), url).toThrow(/SSRF/);
+    }
+    expect(() => assertWebhookHostAllowed("https://93.184.216.34/hook", false)).not.toThrow();
+    expect(() => assertWebhookHostAllowed("https://example.com/hook", false)).not.toThrow();
+    expect(() => assertWebhookHostAllowed("https://[::1]/hook", true)).not.toThrow();
+  });
+
+  it("rejects private literal IPs and internal hostnames when a subscription is created", () => {
+    for (const url of [
+      "https://[::1]/hook",
+      "https://[::ffff:127.0.0.1]/hook",
+      "https://127.0.0.2/hook",
+      "https://0.0.0.0/hook",
+      "https://100.64.0.1/hook",
+      "https://localhost./hook",
+      "https://api.localhost/hook",
+      "https://db.internal/hook",
+    ]) {
+      expect(() => validateWebhookUrl(url), url).toThrow(BadRequestError);
+    }
+    expect(() => validateWebhookUrl("https://hooks.example.com/in")).not.toThrow();
   });
 });

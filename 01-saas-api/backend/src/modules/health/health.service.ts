@@ -1,5 +1,6 @@
 import { pool } from "../../config/database";
 import { redis } from "../../config/redis";
+import { env } from "../../config/env";
 import { logger } from "../../config/logger";
 
 export interface LivenessResult {
@@ -20,8 +21,15 @@ export interface SubsystemCheck {
   error?: string;
 }
 
+/** Why readiness failed (absent when ready). */
+export type ReadinessFailureReason =
+  "shutting_down" | "event_loop_saturated" | "dependency_unavailable";
+
 export interface ReadinessResult {
   status: "ready" | "unhealthy";
+  reason?: ReadinessFailureReason;
+  /** Event-loop lag measured for this probe (0 while shutting down, when it isn't measured). */
+  eventLoopLagMs: number;
   checks: {
     database: "connected" | "disconnected";
     redis: "connected" | "disconnected";
@@ -71,8 +79,13 @@ function measureEventLoopLag(): Promise<number> {
   });
 }
 
+/** Event-loop lag above which this replica stops taking new traffic (local overload). */
+const READINESS_MAX_EVENT_LOOP_LAG_MS = 1000;
+
 export class HealthService {
   private shuttingDown = false;
+
+  constructor(private readonly requireDependencies: boolean = env.READINESS_REQUIRE_DEPENDENCIES) {}
 
   setShuttingDown(value: boolean): void {
     this.shuttingDown = value;
@@ -102,13 +115,24 @@ export class HealthService {
   }
 
   /**
-   * Readiness Probe: Verifies all essential downstream dependencies (PostgreSQL, Redis)
-   * can accept work within strict latency timeouts.
+   * Readiness Probe: should this replica receive traffic?
+   *
+   * Gated on LOCAL conditions only: shutting down, or the event loop saturated.
+   * PostgreSQL and Redis are still checked and reported in `checks`/`details` (for
+   * dashboards and alerts), but by default they do not fail readiness. They are
+   * shared by every replica, so a short blip would mark ALL replicas unready at once
+   * and the load balancer would have no backends: a full outage instead of a degraded
+   * one where requests fail fast with clear errors. Likewise a saturated DB pool
+   * (probe times out) must not pull replicas out under load, which only concentrates
+   * traffic on the rest. Set READINESS_REQUIRE_DEPENDENCIES=true to restore the
+   * strict behaviour.
    */
   async checkReadiness(): Promise<ReadinessResult> {
     if (this.shuttingDown) {
       return {
         status: "unhealthy",
+        reason: "shutting_down",
+        eventLoopLagMs: 0,
         checks: {
           database: "disconnected",
           redis: "disconnected",
@@ -121,12 +145,25 @@ export class HealthService {
       };
     }
 
-    const [dbCheck, redisCheck] = await Promise.all([this.pingDatabase(), this.pingRedis()]);
+    const [dbCheck, redisCheck, lagMs] = await Promise.all([
+      this.pingDatabase(),
+      this.pingRedis(),
+      measureEventLoopLag(),
+    ]);
 
-    const isReady = dbCheck.status === "up" && redisCheck.status === "up";
+    const dependenciesUp = dbCheck.status === "up" && redisCheck.status === "up";
+    const locallyHealthy = lagMs <= READINESS_MAX_EVENT_LOOP_LAG_MS;
+    const isReady = locallyHealthy && (dependenciesUp || !this.requireDependencies);
+    const reason: ReadinessFailureReason | undefined = isReady
+      ? undefined
+      : !locallyHealthy
+        ? "event_loop_saturated"
+        : "dependency_unavailable";
 
     return {
       status: isReady ? "ready" : "unhealthy",
+      ...(reason && { reason }),
+      eventLoopLagMs: lagMs,
       checks: {
         database: dbCheck.status === "up" ? "connected" : "disconnected",
         redis: redisCheck.status === "up" ? "connected" : "disconnected",

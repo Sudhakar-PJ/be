@@ -5,6 +5,7 @@ import { invalidateCache, patCacheKey, tenantMembershipCacheKey } from "../../li
 import { generateOpaqueToken, hashToken } from "../../lib/crypto";
 import { type TenantRole } from "../../types/express";
 import { tenantRepository } from "./tenant.repository";
+import { userRepository } from "../users/user.repository";
 import {
   type CreateInvitationInput,
   type CreateTenantInput,
@@ -133,6 +134,18 @@ export class TenantService {
       throw new ForbiddenError(
         "This invitation was issued to a different email address",
         "INVITATION_EMAIL_MISMATCH",
+      );
+    }
+
+    // The email binding above only means something if the account actually owns that
+    // address. Signup issues a session before verification, so without this check
+    // anyone holding a leaked/forwarded invite link could register the invitee's
+    // (not yet registered) email and join with the invited role.
+    const user = await userRepository.findById(userId);
+    if (!user?.is_verified) {
+      throw new ForbiddenError(
+        "Verify your email address before accepting this invitation",
+        "EMAIL_NOT_VERIFIED",
       );
     }
 

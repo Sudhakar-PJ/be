@@ -81,7 +81,7 @@ export class ProjectController {
     const tenantId = req.tenant!.id;
     const projectId = req.params.id as string;
 
-    await this.service.deleteProject(tenantId, projectId);
+    await this.service.deleteProject(tenantId, projectId, req.user!.id);
 
     res.status(204).send();
   }

@@ -29,7 +29,7 @@ services:
       - LOG_LEVEL=info
       - CORS_ORIGIN=http://localhost:3000
       - DATABASE_POOL_MIN=2
-      - DATABASE_POOL_MAX=10
+      - DATABASE_POOL_MAX=20
       - REDIS_URL=redis://redis:6379
       - JWT_ACCESS_EXPIRES_IN=15m
       - JWT_REFRESH_EXPIRES_IN_DAYS=30
@@ -95,6 +95,32 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
+    networks:
+      - saas-network
+
+  # 2b. Disposable PostgreSQL for integration tests (backend/.env.test points here).
+  # Opt-in via the "test" profile: `docker compose up -d postgres-test redis`.
+  # Data lives in tmpfs, so it is wiped on every container restart (re-run migrate:test:up).
+  postgres-test:
+    image: postgres:18-alpine
+    container_name: saas-postgres-test
+    restart: unless-stopped
+    profiles: ["test"]
+    ports:
+      - "5433:5432"
+    environment:
+      - POSTGRES_USER=saas_owner
+      - POSTGRES_PASSWORD=saas_owner_local
+      - POSTGRES_DB=saas_test
+    # Durability off: faster test runs; acceptable because the data is throwaway.
+    command: ["postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"]
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U saas_owner -d saas_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
     networks:
       - saas-network
 

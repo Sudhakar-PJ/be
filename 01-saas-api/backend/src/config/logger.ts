@@ -16,9 +16,15 @@ const loggerOptions: LoggerOptions = {
     return correlationId ? { correlationId } : {};
   },
   redact: {
+    // Defense in depth: request-logger also strips these in its serializer. Both the
+    // default key (`req`) and pino-http's renamed key (`request`) are covered.
     paths: [
       "req.headers.authorization",
       "req.headers.cookie",
+      "request.headers.authorization",
+      "request.headers.cookie",
+      'response.headers["set-cookie"]',
+      'res.headers["set-cookie"]',
       "password",
       "passwordHash",
       "token",

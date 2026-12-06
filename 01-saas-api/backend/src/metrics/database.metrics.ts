@@ -26,6 +26,21 @@ export const dbErrorsTotal = new client.Counter({
   registers: [register],
 });
 
+/** Rows removed by the retention job, per table. */
+export const retentionRowsDeletedTotal = new client.Counter({
+  name: "retention_rows_deleted_total",
+  help: "Rows deleted by the data-retention job",
+  labelNames: ["table"] as const,
+  registers: [register],
+});
+
+/** Requests rejected with 503 because the connection queue was full (load shedding). */
+export const dbLoadShedTotal = new client.Counter({
+  name: "db_load_shed_total",
+  help: "API requests rejected with 503 because too many were waiting for a DB connection",
+  registers: [register],
+});
+
 /**
  * Database Connection Pool Gauges.
  * Dynamic Gauges that inspect pool state at the moment Prometheus scrapes /metrics.

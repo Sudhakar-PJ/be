@@ -14,11 +14,33 @@ import {
   verifyEmailSchema,
   verifyMfaSchema,
 } from "./auth.schemas";
-import { authRateLimiter } from "../../middleware/rate-limiter";
+import {
+  authRateLimiter,
+  sessionRefreshIpRateLimiter,
+  sessionRefreshRateLimiter,
+} from "../../middleware/rate-limiter";
 import { authenticate, requireUserSession } from "../../middleware/authenticate";
 
 const authRouter = Router();
 
+// Session-maintenance routes are registered BEFORE the strict per-IP auth limiter
+// below, so they are not counted against it: every active session calls /refresh,
+// and many users can share one office IP. They get a per-session limit instead.
+authRouter.post(
+  "/refresh",
+  sessionRefreshIpRateLimiter,
+  sessionRefreshRateLimiter,
+  asyncHandler((req, res) => authController.refresh(req, res)),
+);
+
+authRouter.post(
+  "/logout",
+  sessionRefreshIpRateLimiter,
+  sessionRefreshRateLimiter,
+  asyncHandler((req, res) => authController.logout(req, res)),
+);
+
+// Everything registered after this line (credential endpoints) is limited per IP.
 authRouter.use(authRateLimiter);
 
 authRouter.post(
@@ -31,16 +53,6 @@ authRouter.post(
   "/login",
   validate(loginSchema),
   asyncHandler((req, res) => authController.login(req, res)),
-);
-
-authRouter.post(
-  "/refresh",
-  asyncHandler((req, res) => authController.refresh(req, res)),
-);
-
-authRouter.post(
-  "/logout",
-  asyncHandler((req, res) => authController.logout(req, res)),
 );
 
 authRouter.post(

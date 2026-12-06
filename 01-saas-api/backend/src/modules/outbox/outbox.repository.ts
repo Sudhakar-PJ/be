@@ -7,7 +7,8 @@ export type OutboxEventType =
   | "job.task_assigned"
   | "job.welcome_email"
   | "job.email_verification"
-  | "job.password_reset";
+  | "job.password_reset"
+  | "audit.record";
 export type OutboxStatus = "PENDING" | "PROCESSING" | "PROCESSED" | "FAILED";
 
 export interface OutboxEventRecord {
@@ -23,6 +24,18 @@ export interface OutboxEventRecord {
   processed_at: Date | null;
   created_at: Date;
   updated_at: Date;
+}
+
+/**
+ * How long a PROCESSING claim is honoured before another relay may reclaim it. The
+ * relay stops starting new events well before this (see OutboxRelayService), so a
+ * slow batch is handed back instead of being reclaimed and dispatched twice.
+ */
+export const OUTBOX_LEASE_SECONDS = 120;
+
+export interface PendingAuditIntent {
+  id: string;
+  payload: Record<string, unknown>;
 }
 
 export interface CreateOutboxEventInput {
@@ -63,7 +76,8 @@ export class OutboxRepository {
   }
 
   /**
-   * Atomically claims a batch of ready PENDING events (or stale PROCESSING leases > 30s)
+   * Atomically claims a batch of ready PENDING events (or PROCESSING claims older than
+   * OUTBOX_LEASE_SECONDS)
    * using FOR UPDATE SKIP LOCKED so concurrent relay workers never contend or double-claim.
    */
   async claimBatch(limit = 50): Promise<OutboxEventRecord[]> {
@@ -74,7 +88,7 @@ export class OutboxRepository {
           FROM outbox_events
           WHERE (
             (status = 'PENDING' AND next_attempt_at <= CURRENT_TIMESTAMP)
-            OR (status = 'PROCESSING' AND updated_at < CURRENT_TIMESTAMP - INTERVAL '120 seconds')
+            OR (status = 'PROCESSING' AND updated_at < CURRENT_TIMESTAMP - ($2 * INTERVAL '1 second'))
           )
           ORDER BY created_at ASC
           LIMIT $1
@@ -89,7 +103,7 @@ export class OutboxRepository {
                   o.created_at, o.updated_at;
       `;
 
-      const result = await client.query<OutboxEventRecord>(sql, [limit]);
+      const result = await client.query<OutboxEventRecord>(sql, [limit, OUTBOX_LEASE_SECONDS]);
       return result.rows;
     });
   }
@@ -111,9 +125,48 @@ export class OutboxRepository {
   }
 
   /**
-   * Records a failed relay attempt with exponential backoff (capped at 256s),
-   * or transitions to FAILED if max_attempts is exhausted.
+   * Hands claimed-but-unstarted events back to PENDING (ready now, attempts unchanged),
+   * so the next poll picks them up instead of waiting for the lease to expire.
    */
+  async releaseClaims(ids: string[]): Promise<void> {
+    if (ids.length === 0) return;
+    await pool.query(
+      `
+      UPDATE outbox_events
+      SET status = 'PENDING', next_attempt_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+      WHERE id = ANY($1::uuid[]) AND status = 'PROCESSING';
+      `,
+      [ids],
+    );
+  }
+
+  /**
+   * A tenant's audit intents that precede the given outbox event (by created_at, id)
+   * and are not yet processed, oldest first. Run on the audit transaction's client,
+   * under the tenant chain lock (served by idx_outbox_pending_audit_intents).
+   */
+  async findPendingAuditIntentsBefore(
+    client: PoolClient,
+    tenantId: string,
+    before: { createdAt: Date; id: string },
+    limit = 100,
+  ): Promise<PendingAuditIntent[]> {
+    const result = await client.query<PendingAuditIntent>(
+      `
+      SELECT id, payload
+      FROM outbox_events
+      WHERE tenant_id = $1
+        AND event_type = 'audit.record'
+        AND status IN ('PENDING', 'PROCESSING')
+        AND (created_at, id) < ($2::timestamptz, $3::uuid)
+      ORDER BY created_at ASC, id ASC
+      LIMIT $4;
+      `,
+      [tenantId, before.createdAt, before.id, limit],
+    );
+    return result.rows;
+  }
+
   /**
    * Records a failed relay attempt with exponential backoff (capped at 256s),
    * or transitions to FAILED if max_attempts is exhausted.
@@ -139,18 +192,29 @@ export class OutboxRepository {
   }
 
   /**
-   * Prunes PROCESSED outbox events older than `retentionDays` to prevent unbounded table bloat.
+   * Prunes PROCESSED outbox events older than `retentionDays`, in bounded batches so a
+   * large backlog never becomes one long, lock-heavy DELETE. The scheduled cleanup
+   * lives in RetentionService (which also prunes FAILED events); this stays as a
+   * small utility for scripts and tests.
    */
-  async pruneProcessed(retentionDays = 7): Promise<number> {
-    const result = await pool.query(
-      `
-      DELETE FROM outbox_events
-      WHERE status = 'PROCESSED'
-        AND processed_at < CURRENT_TIMESTAMP - ($1 * INTERVAL '1 day');
-      `,
-      [retentionDays],
-    );
-    return result.rowCount ?? 0;
+  async pruneProcessed(retentionDays = 7, batchSize = 5000): Promise<number> {
+    let total = 0;
+    for (;;) {
+      const result = await pool.query(
+        `
+        DELETE FROM outbox_events WHERE id IN (
+          SELECT id FROM outbox_events
+          WHERE status = 'PROCESSED'
+            AND processed_at < CURRENT_TIMESTAMP - ($1 * INTERVAL '1 day')
+          LIMIT $2
+        );
+        `,
+        [retentionDays, batchSize],
+      );
+      const deleted = result.rowCount ?? 0;
+      total += deleted;
+      if (deleted < batchSize) return total;
+    }
   }
 }
 
