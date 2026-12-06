@@ -44,13 +44,19 @@ comes up, in plain words.
   `npm run migrate:up`), `app` (API, port 4000), `worker` (`node dist/jobs/worker.js`), `redis`
   and `postgres-test`, plus a local monitoring stack (`prometheus`, `alertmanager`, `tempo`,
   `loki`, `promtail`, `grafana`). It is a **development** file; production needs its own.
-- **Databases today:** Neon (dev and test databases, both migrated to 029) and a local Docker
-  Postgres for integration tests. Redis runs in local Docker.
+- **Staging (live since 2026-12-06):** https://be-production-3e0439ec.up.railway.app on Railway (API + worker + Redis, Free plan, US East); Postgres on Neon `main`. Local dev uses the Neon `dev` branch; integration tests use local Docker Postgres. Pushes to `main` auto-deploy staging after CI.
+- **Production:** not yet. Decided 2026-12-06: production and the move to a real server (near India, self-hosted Postgres/Redis) come **after the frontend is completed**.
 - **CI:** GitHub Actions runs lint, format check, typecheck and tests against Postgres 18.
-  There is no deploy job yet.
+  Railway deploys staging after CI passes (no deploy job needed in Actions).
 - **Verify:** CodeRabbit Verify is set up, with eleven saved journeys. They can be run against
   staging later.
 - **Health checks:** `GET /api/v1/ready` (checks the database and Redis) and `/api/v1/health`.
+- **Monitoring on staging:** Railway's built-in graphs and logs plus UptimeRobot only. No
+  Prometheus/Grafana there (Railway Free has no free service slot; the metrics ports are
+  private to the Railway project). See "Monitoring & logs" for the decision.
+- **Next (from 2026-12-06):** backend paused; work moves to the customer frontend
+  (`01-saas-api/frontend/FRONTEND_PLAN.md`). Admin console backend work is listed under
+  "Admin backend" below.
 
 ---
 
@@ -257,8 +263,19 @@ Alertmanager by themselves are light (roughly 150–250 MB RAM together, unlike 
 Grafana stack), so run just those two next to the app even on a small server. With option 3,
 alerts move to Grafana Cloud's own alerting (set up an email contact point there instead).
 
-**Plan:** option 1 **plus Prometheus and Alertmanager** for early staging, then option 3
-before real users. Whichever you pick, **ports 9100 and 9101 (and Prometheus 9090 /
+**Plan (updated 2026-12-06):**
+- **Staging (Railway):** no monitoring services. Railway's graphs/logs and UptimeRobot are
+  enough with no real users. Monitoring services elsewhere (e.g. Render) don't help: they
+  can't reach the private metrics ports, and Render's free tier sleeps when idle and has no
+  persistent disk. If dashboards are wanted before production, use Grafana Cloud's free
+  tier scraping public `/metrics` URLs, but only after adding auth to them (AB10).
+- **Production (own server):** option 3 (Grafana Alloy → Grafana Cloud) or option 2 (the
+  compose stack on the box), plus Prometheus and Alertmanager for alert emails. Both reach
+  9100/9101 over localhost, so the metrics ports stay private.
+- The admin console shows current numbers and ops data without any of this (AB6, AB8) and
+  links to Grafana for history once it exists (AB9).
+
+Whichever you pick, **ports 9100 and 9101 (and Prometheus 9090 /
 Alertmanager 9093) must never be reachable from the internet.**
 
 > **Docker gotcha:** ports published as `"9090:9090"` in Compose listen on every interface
@@ -411,6 +428,43 @@ Variables tab, never into the chat or a committed file.
   - confirm with the firewall that ports 9100, 9101, 9090 and 9093 are closed to the outside
 - [ ] **12. Verify against staging.** Run the CodeRabbit Verify journeys (or a manual pass)
       against staging.
+
+## Admin backend (for the platform admin console)
+
+Backend work needed before the internal admin console (`apps/admin`) can be built. The
+console itself, and why it is a separate app, is in
+`01-saas-api/frontend/FRONTEND_PLAN.md` ("Admin console", items A.1–A.7). Order: after the
+customer frontend reaches staging (its Phase 9), before production if possible.
+
+- [ ] **AB1. Platform-admin identity.** Separate from workspace roles (OWNER/ADMIN/MEMBER/
+      VIEWER), for example a `platform_admins` table or a flag on `users` that only a
+      migration or CLI can set. MFA required; short sessions; never grantable through the
+      public API.
+- [ ] **AB2. Cross-tenant data access.** The runtime role `app_runtime` is NOBYPASSRLS by
+      design, so it can't read across workspaces. Use narrow `SECURITY DEFINER` functions
+      (or a separate read-only role) that return only what the console needs. Never relax
+      RLS on the normal path.
+- [ ] **AB3. `/api/v1/admin/*` routes.** Own router and middleware (platform-admin check,
+      strict rate limit), documented in OpenAPI under an `admin` tag. Optionally reachable
+      only from the admin origin.
+- [ ] **AB4. Audit every admin action** (who, what, which tenant/user, correlation ID) into
+      the audit log; reads of customer data included.
+- [ ] **AB5. Read endpoints:** workspaces (plan, members, usage), users, signups over time.
+- [ ] **AB6. Operations endpoints:** outbox backlog and failed events, BullMQ queue counts
+      and failed jobs, failing webhook deliveries, rate-limit hits and security events.
+      These come from Postgres and Redis directly, no Prometheus needed.
+- [ ] **AB7. Support actions:** change plan, disable/enable a user, resend verification,
+      revoke a user's sessions (all audited, reauth required).
+- [ ] **AB8. Live metrics snapshot:** `GET /api/v1/admin/metrics/summary` reads the API's
+      own prom-client registry and the worker's `/metrics` over the private network
+      (`<worker>.railway.internal:9101` on Railway, `worker:9101` in Compose) and returns a
+      few current numbers as JSON. Current values only; history and graphs need
+      Prometheus/Grafana (see "Monitoring & logs").
+- [ ] **AB9. Grafana deep links** (once Grafana exists): config `GRAFANA_BASE_URL`; the
+      console builds Explore links filtered by correlation ID / tenant / user and time.
+- [ ] **AB10. Only if metrics are scraped from outside** (e.g. Grafana Cloud scraping a
+      public URL instead of an agent): add bearer-token auth to the 9100/9101 metrics
+      servers first. Today they have none, which is fine only while they stay private.
 
 ## Step-by-step: production (after staging has been stable for a while)
 
