@@ -49,7 +49,8 @@ export function appLink(
   pathname: string,
   query: Record<string, string> = {},
 ): string {
-  const url = new URL(pathname, `${brand.appBaseUrl.replace(/\/+$/, "")}/`);
+  // Resolve relative to the base so a sub-path (https://example.com/app) is kept.
+  const url = new URL(pathname.replace(/^\/+/, ""), `${brand.appBaseUrl.replace(/\/+$/, "")}/`);
   for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value);
   return url.toString();
 }

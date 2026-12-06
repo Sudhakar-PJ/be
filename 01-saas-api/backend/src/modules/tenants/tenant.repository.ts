@@ -309,13 +309,18 @@ export class TenantRepository {
     return result.rows[0] ?? null;
   }
 
+  /**
+   * Marks the invitation accepted and adds the membership. Returns null if the invitation
+   * was no longer pending; otherwise the user's effective role. An existing member keeps
+   * their current role (`joined: false`), so callers must not audit it as a new join.
+   */
   async acceptInvitation(
     inviteId: string,
     tenantId: string,
     userId: string,
     role: "ADMIN" | "MEMBER" | "VIEWER",
-    onChanged?: OnChanged,
-  ): Promise<boolean> {
+    onChanged?: OnChanged<{ joined: boolean; role: TenantRole }>,
+  ): Promise<{ joined: boolean; role: TenantRole } | null> {
     return withTenantTransaction(tenantId, async (client) => {
       const updateRes = await client.query(
         `UPDATE tenant_invitations
@@ -325,17 +330,28 @@ export class TenantRepository {
         [inviteId, tenantId],
       );
       if ((updateRes.rowCount ?? 0) === 0) {
-        return false;
+        return null;
       }
 
-      await client.query(
+      const inserted = await client.query(
         `INSERT INTO tenant_members (tenant_id, user_id, role)
          VALUES ($1, $2, $3)
-         ON CONFLICT (tenant_id, user_id) DO NOTHING;`,
+         ON CONFLICT (tenant_id, user_id) DO NOTHING
+         RETURNING role;`,
         [tenantId, userId, role],
       );
-      if (onChanged) await onChanged(client, undefined);
-      return true;
+      let result: { joined: boolean; role: TenantRole };
+      if ((inserted.rowCount ?? 0) > 0) {
+        result = { joined: true, role };
+      } else {
+        const existing = await client.query<{ role: TenantRole }>(
+          `SELECT role FROM tenant_members WHERE tenant_id = $1 AND user_id = $2;`,
+          [tenantId, userId],
+        );
+        result = { joined: false, role: existing.rows[0]?.role ?? role };
+      }
+      if (onChanged) await onChanged(client, result);
+      return result;
     });
   }
 

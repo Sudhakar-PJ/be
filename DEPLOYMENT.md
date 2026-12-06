@@ -73,7 +73,8 @@ comes up, in plain words.
 - [ ] **Backups.** Confirm the chosen Neon plan's point-in-time restore window. If you
       self-host Postgres, build and test backups (see step 6).
 - [ ] *(Optional)* Error tracking, such as Sentry's free tier.
-- [ ] **Independent code review of the unreviewed work.** Run `/code-review` on
+- [x] **Independent code review of the unreviewed work.** *(done 2026-12-06: 9 findings,
+      all fixed; adds migration 030.)* Run `/code-review` on
       **`3fa0df3..HEAD`**. That range covers:
   - `101b3c5` and `1a0b65c`: audit-log coverage for workspace admin actions, and the account
     security log (`security_events`, migrations 028–029)

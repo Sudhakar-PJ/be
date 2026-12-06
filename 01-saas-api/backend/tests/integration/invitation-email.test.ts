@@ -1,7 +1,7 @@
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { app } from "../../src/app";
-import { pool } from "../../src/config/database";
+import { pool, withTenantTransaction } from "../../src/config/database";
 import { redis } from "../../src/config/redis";
 import { notificationWorker } from "../../src/jobs/worker";
 import { emailService } from "../../src/services/email.service";
@@ -112,7 +112,52 @@ describe("Workspace invitation emails", { timeout: 30000 }, () => {
     expect(accept.status).toBe(200);
   });
 
+  it("an existing member accepting a new invitation keeps their role and isn't logged as a join", async () => {
+    // The previous test made the invitee a MEMBER; invite them again as ADMIN.
+    const created = await request(app)
+      .post(`/api/v1/tenants/${workspaceId}/invitations`)
+      .set("Authorization", `Bearer ${ownerToken}`)
+      .send({ email: inviteeEmail, role: "ADMIN" });
+    expect(created.status).toBe(201);
+    const invitationId = created.body.data.invitation.id as string;
+
+    const accept = await request(app)
+      .post(`/api/v1/invitations/${created.body.data.inviteToken}/accept`)
+      .set("Authorization", `Bearer ${inviteeToken}`);
+    expect(accept.status).toBe(200);
+    expect(accept.body.data.role).toBe("MEMBER");
+
+    const readAudit = () =>
+      withTenantTransaction(workspaceId, async (client) => {
+        const res = await client.query<{ action: string; payload: Record<string, unknown> }>(
+          `SELECT action, payload FROM audit_logs
+           WHERE tenant_id = $1 AND payload->>'invitationId' = $2`,
+          [workspaceId, invitationId],
+        );
+        return res.rows;
+      });
+    // The audit entry is appended by the outbox relay, after the request returns.
+    await waitFor(async () => {
+      await outboxRelayService.trigger();
+      return (await readAudit()).length > 0;
+    });
+    const rows = await readAudit();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.action).toBe("invitation.accepted_existing_member");
+    expect(rows[0]!.payload).toMatchObject({ currentRole: "MEMBER", invitedRole: "ADMIN" });
+
+    const member = await withTenantTransaction(workspaceId, async (client) =>
+      client.query<{ role: string }>(
+        `SELECT role FROM tenant_members WHERE tenant_id = $1 AND user_id = $2`,
+        [workspaceId, inviteeId],
+      ),
+    );
+    expect(member.rows[0]!.role).toBe("MEMBER");
+  });
+
   it("does not email an invitation that was revoked before the worker ran", async () => {
+    // Hold the worker so it can't pick the job up between create and revoke.
+    await notificationWorker.pause();
     const created = await request(app)
       .post(`/api/v1/tenants/${workspaceId}/invitations`)
       .set("Authorization", `Bearer ${ownerToken}`)
@@ -124,6 +169,7 @@ describe("Workspace invitation emails", { timeout: 30000 }, () => {
       .delete(`/api/v1/tenants/${workspaceId}/invitations/${invitationId}`)
       .set("Authorization", `Bearer ${ownerToken}`);
     expect(revoked.status).toBe(204);
+    notificationWorker.resume();
 
     await outboxRelayService.processBatch();
     // Wait until the job has been consumed, then confirm nothing was sent.

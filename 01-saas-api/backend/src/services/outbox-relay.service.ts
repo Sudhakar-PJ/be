@@ -1,4 +1,5 @@
 import { logger } from "../config/logger";
+import { AUDIT_CHAIN_STATEMENT_TIMEOUT_MS } from "../modules/audit/audit-timeouts";
 import { auditService } from "../modules/audit/audit.service";
 import { type CreateAuditLogInput } from "../modules/audit/audit.types";
 import { type TaskAssignedPayload, type WelcomeEmailPayload } from "../jobs/contracts";
@@ -28,9 +29,11 @@ const RELAY_ENQUEUE_TIMEOUT_MS = 2000;
  * audit.record is Postgres work (tenant chain lock + insert), not a Redis enqueue: it
  * can legitimately wait behind other chain writes. A timeout here does not cancel the
  * write, and the retry is idempotent (the audit id is the outbox event id), but a
- * short timeout would cause needless retries under load.
+ * short timeout would cause needless retries under load. The append raises its own
+ * statement_timeout to AUDIT_CHAIN_STATEMENT_TIMEOUT_MS (the pool default of 10s would
+ * otherwise cancel it first); this waits one second longer so Postgres decides first.
  */
-const RELAY_AUDIT_TIMEOUT_MS = 15_000;
+const RELAY_AUDIT_TIMEOUT_MS = AUDIT_CHAIN_STATEMENT_TIMEOUT_MS + 1000;
 
 function relayTimeoutFor(event: OutboxEventRecord): number {
   return event.event_type === "audit.record" ? RELAY_AUDIT_TIMEOUT_MS : RELAY_ENQUEUE_TIMEOUT_MS;

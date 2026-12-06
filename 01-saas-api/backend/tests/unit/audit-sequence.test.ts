@@ -54,8 +54,11 @@ describe("audit chain sequencing and idempotency", () => {
   it("takes the tenant chain lock before reading the tip", async () => {
     repo.getLatestForTenant.mockResolvedValue(null);
     await service.recordEvent({ tenantId: TENANT, action: "a", resourceType: "task" });
-    const firstSql = String((fakeClient.query.mock.calls[0] as unknown[])[0]);
-    expect(firstSql).toContain("pg_advisory_xact_lock");
+    const sqls = fakeClient.query.mock.calls.map((c) => String((c as unknown[])[0]));
+    // First the raised statement_timeout, then the lock, before anything reads the chain.
+    expect(sqls[0]).toContain("statement_timeout");
+    expect(sqls[1]).toContain("pg_advisory_xact_lock");
+    expect(repo.getLatestForTenant).toHaveBeenCalled();
   });
 
   it("returns the existing entry when a relayed intent is retried with the same id", async () => {
@@ -177,7 +180,7 @@ describe("audit chain sequencing and idempotency", () => {
     expect(outbox.findPendingAuditIntentsBefore).not.toHaveBeenCalled();
   });
 
-  it("fills actor type, IP and user agent from the request context when not given", async () => {
+  it("fills actor type from the request context but never stores IP or user agent", async () => {
     await asyncLocalStorage.run(
       { correlationId: "c", authType: "PAT", ipAddress: "203.0.113.7", userAgent: "ci-bot/2" },
       () =>
@@ -192,8 +195,8 @@ describe("audit chain sequencing and idempotency", () => {
       .payload;
     expect(payload).toMatchObject({
       actorType: "pat",
-      ipAddress: "203.0.113.7",
-      userAgent: "ci-bot/2",
+      ipAddress: null,
+      userAgent: null,
     });
   });
 });

@@ -75,7 +75,7 @@ describe("ResendEmailTransport", () => {
     expect((err as Error).message).toContain("domain not verified");
   });
 
-  it.each([429, 500, 503])("treats %i as retryable", async (status) => {
+  it.each([409, 429, 500, 503])("treats %i as retryable", async (status) => {
     const transport = new ResendEmailTransport({
       apiKey: "re_x",
       from: "a@b.test",

@@ -1,5 +1,9 @@
 import { env } from "../config/env";
 import {
+  EMAIL_VERIFICATION_TOKEN_HOURS,
+  PASSWORD_RESET_TOKEN_MINUTES,
+} from "../modules/auth/token-lifetimes";
+import {
   TaskAssignedPayload,
   WelcomeEmailPayload,
   AuthTokenEmailPayload,
@@ -25,10 +29,6 @@ import {
 } from "./email/transports";
 
 export type { SentEmailRecord } from "./email/transports";
-
-/** Lifetimes of the one-time tokens, as issued by AuthService (shown in the emails). */
-const VERIFICATION_TOKEN_HOURS = 24;
-const PASSWORD_RESET_TOKEN_MINUTES = 60;
 
 export interface SendOptions {
   /** Stable per-message key (the BullMQ job id) so provider retries never double-send. */
@@ -90,7 +90,7 @@ export class EmailService implements IEmailService {
     const rendered = renderVerificationEmail(this.brand, {
       name: payload.name,
       token,
-      expiresInHours: VERIFICATION_TOKEN_HOURS,
+      expiresInHours: EMAIL_VERIFICATION_TOKEN_HOURS,
     });
     await this.deliver(
       "email-verification",

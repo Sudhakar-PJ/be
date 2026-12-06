@@ -82,6 +82,10 @@ export interface ResendTransportOptions {
  * Failure handling, so BullMQ's retry policy does the right thing:
  * - 429 and 5xx, network errors and timeouts: thrown as normal errors, so the job retries
  *   with backoff.
+ * - 409: an idempotency conflict (the same key is still being processed after a timed-out
+ *   attempt, or was reused with a different body). Retried too: once the first request
+ *   settles, the retry either returns the original result or the job fails after its
+ *   attempts run out, instead of the email being dropped on the first conflict.
  * - Other 4xx (bad API key, unverified sender domain, invalid recipient): thrown as
  *   UnrecoverableError, because retrying cannot fix them.
  */
@@ -142,7 +146,7 @@ export class ResendEmailTransport implements EmailTransport {
 
     const detail = await this.readError(response);
     const message = `Resend rejected email (${response.status}): ${detail}`;
-    if (response.status === 429 || response.status >= 500) {
+    if (response.status === 409 || response.status === 429 || response.status >= 500) {
       throw new Error(message);
     }
     throw new UnrecoverableError(message);

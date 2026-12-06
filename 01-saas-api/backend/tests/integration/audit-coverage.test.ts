@@ -254,8 +254,8 @@ describe("Audit coverage for workspace security & admin actions", { timeout: 600
     expect(removed.resource_id).toBe(ownerId);
     expect(removed.payload.previousRole).toBe("ADMIN");
 
-    // Request metadata is captured for request-driven entries
-    expect(rows.every((r) => r.ip_address !== null)).toBe(true);
+    // IP is never stored in the immutable audit log (GDPR erasure couldn't remove it)
+    expect(rows.every((r) => r.ip_address === null)).toBe(true);
 
     // And the chain still verifies end to end
     const verification = await auditService.verifyChain(workspaceId);

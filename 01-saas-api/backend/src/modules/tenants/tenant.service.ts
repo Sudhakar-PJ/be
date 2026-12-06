@@ -240,14 +240,17 @@ export class TenantService {
       invite.tenant_id,
       userId,
       invite.role,
-      (client) =>
+      (client, { joined, role }) =>
         auditService.recordInTransaction(client, {
           tenantId: invite.tenant_id,
           actorId: userId,
-          action: "member.joined",
+          // An existing member keeps their role: don't log a join with a role never granted.
+          action: joined ? "member.joined" : "invitation.accepted_existing_member",
           resourceType: "member",
           resourceId: userId,
-          payload: { role: invite.role, invitationId: invite.id },
+          payload: joined
+            ? { role, invitationId: invite.id }
+            : { currentRole: role, invitedRole: invite.role, invitationId: invite.id },
         }),
     );
     outboxRelayService.kick();
@@ -260,7 +263,7 @@ export class TenantService {
     return {
       tenantId: invite.tenant_id,
       tenantName: invite.tenant_name,
-      role: invite.role,
+      role: accepted.role,
     };
   }
 

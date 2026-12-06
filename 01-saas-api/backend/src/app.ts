@@ -72,10 +72,11 @@ app.use(express.json({ limit: "1mb" }));
 app.use(hpp());
 app.use(cookieParser());
 
+// Fail fast with 503 when the DB connection queue is saturated (see load-shedding.ts).
+// Runs before the rate limiter so a request the server refused doesn't use up quota.
+app.use("/api/v1", loadShedder);
 // Global API rate limiter for /api/v1 routes
 app.use("/api/v1", apiRateLimiter);
-// Fail fast with 503 when the DB connection queue is saturated (see load-shedding.ts)
-app.use("/api/v1", loadShedder);
 
 app.use("/api/v1/auth", authRouter);
 app.use("/api/v1/users", userRouter);

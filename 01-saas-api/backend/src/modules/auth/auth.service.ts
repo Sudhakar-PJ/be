@@ -1,4 +1,5 @@
 import { uuidv7 } from "uuidv7";
+import { EMAIL_VERIFICATION_TOKEN_TTL_MS, PASSWORD_RESET_TOKEN_TTL_MS } from "./token-lifetimes";
 import { env } from "../../config/env";
 import { logger } from "../../config/logger";
 import { BadRequestError, ConflictError, UnauthorizedError } from "../../lib/apiError";
@@ -74,6 +75,9 @@ function toUserResponse(user: UserRecord): UserResponse {
     createdAt: user.created_at,
   };
 }
+
+/** At most one unknown-email failed sign-in is recorded per email per this window. */
+const UNKNOWN_EMAIL_FAILURE_WINDOW_SECONDS = 15 * 60;
 
 export class AuthService {
   /**
@@ -216,6 +220,26 @@ export class AuthService {
   }
 
   /**
+   * Failed sign-ins on unknown emails are attacker-controlled, so record at most one per
+   * email fingerprint per window (the metric above still counts every attempt). If Redis
+   * is unavailable, record anyway: losing the throttle beats losing the event.
+   */
+  private async shouldRecordUnknownEmailFailure(email: string): Promise<boolean> {
+    try {
+      const first = await redis.set(
+        `secev:unknown-email:${emailFingerprint(email)}`,
+        "1",
+        "EX",
+        UNKNOWN_EMAIL_FAILURE_WINDOW_SECONDS,
+        "NX",
+      );
+      return first === "OK";
+    } catch {
+      return true;
+    }
+  }
+
+  /**
    * Authenticates user credentials and either returns an MFA challenge or creates a session.
    */
   async login(input: LoginInput, meta: RequestMetadata = {}): Promise<LoginResult> {
@@ -227,13 +251,19 @@ export class AuthService {
       authArgon2DurationSeconds.observe(argonDurationSeconds);
 
       authLoginAttemptsTotal.inc({ status: "failure" });
-      await securityEventService.record({
-        userId: user?.id ?? null,
-        eventType: "auth.login_failed",
-        metadata: user
-          ? { reason: "no_password_set" }
-          : { reason: "unknown_email", emailSha256: emailFingerprint(input.email) },
-      });
+      if (user) {
+        await securityEventService.record({
+          userId: user.id,
+          eventType: "auth.login_failed",
+          metadata: { reason: "no_password_set" },
+        });
+      } else if (await this.shouldRecordUnknownEmailFailure(input.email)) {
+        await securityEventService.record({
+          userId: null,
+          eventType: "auth.login_failed",
+          metadata: { reason: "unknown_email", emailSha256: emailFingerprint(input.email) },
+        });
+      }
       throw new UnauthorizedError("Invalid email or password", "INVALID_CREDENTIALS");
     }
 
@@ -504,7 +534,7 @@ export class AuthService {
     await this.issueAuthTokenAndEnqueue(
       user,
       "EMAIL_VERIFICATION",
-      24 * 60 * 60 * 1000,
+      EMAIL_VERIFICATION_TOKEN_TTL_MS,
       "job.email_verification",
     );
   }
@@ -548,7 +578,7 @@ export class AuthService {
     await this.issueAuthTokenAndEnqueue(
       user,
       "PASSWORD_RESET",
-      60 * 60 * 1000,
+      PASSWORD_RESET_TOKEN_TTL_MS,
       "job.password_reset",
     );
   }

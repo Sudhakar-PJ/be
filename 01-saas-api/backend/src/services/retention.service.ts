@@ -29,6 +29,8 @@ export interface RetentionPolicy {
   invitationsDays: number;
   /** Account security events (append-only; purged via the purge_security_events function). */
   securityEventsDays: number;
+  /** Failed sign-ins on unknown emails: no user, attacker-controlled volume, so kept briefly. */
+  unknownEmailLoginFailuresDays: number;
 }
 
 export const DEFAULT_RETENTION_POLICY: RetentionPolicy = {
@@ -39,13 +41,16 @@ export const DEFAULT_RETENTION_POLICY: RetentionPolicy = {
   webhookDeliveriesDays: 30,
   invitationsDays: 30,
   securityEventsDays: SECURITY_EVENT_RETENTION_DAYS,
+  unknownEmailLoginFailuresDays: 30,
 };
 
 const BATCH_SIZE = 5000;
 /** Upper bound per table per run, so one run can't monopolise the database. */
 const MAX_BATCHES_PER_TABLE = 200;
 const LOCK_KEY = "lock:retention";
-const LOCK_TTL_SECONDS = 30 * 60;
+const LOCK_TTL_SECONDS = 10 * 60;
+/** The lock is renewed this often while a run is in progress, so a long run keeps it. */
+const LOCK_RENEW_INTERVAL_MS = (LOCK_TTL_SECONDS * 1000) / 3;
 
 // Releases the lock only if we still own it (the TTL may have expired and another
 // replica taken over).
@@ -53,6 +58,19 @@ const RELEASE_LOCK_LUA = `
 if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end
 return 0
 `;
+
+// Extends the TTL only if we still own the lock.
+const RENEW_LOCK_LUA = `
+if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('EXPIRE', KEYS[1], ARGV[2]) end
+return 0
+`;
+
+/** Thrown inside a run once the lock has been lost, to stop before another replica overlaps. */
+class RetentionLockLostError extends Error {
+  constructor() {
+    super("Retention lock lost; stopping this run");
+  }
+}
 
 type Runner = (sql: string, params: unknown[]) => Promise<number>;
 
@@ -88,13 +106,53 @@ export class RetentionService {
       return false;
     }
 
+    // Keep the lock while the run lasts. If a renewal finds the lock gone (Redis restart,
+    // stalled process), stop at the next batch rather than overlap another replica.
+    let lockLost = false;
+    const renew = setInterval(() => {
+      redis
+        .eval(RENEW_LOCK_LUA, 1, LOCK_KEY, token, String(LOCK_TTL_SECONDS))
+        .then((ok) => {
+          if (ok !== 1) lockLost = true;
+        })
+        .catch((err: unknown) => {
+          logger.warn(
+            { err: err instanceof Error ? err.message : String(err) },
+            "Retention lock renewal failed",
+          );
+        });
+    }, LOCK_RENEW_INTERVAL_MS);
+    renew.unref();
+    this.assertLockHeld = () => {
+      if (lockLost) throw new RetentionLockLostError();
+    };
+
     try {
       await this.purgeGlobalTables();
       await this.purgeTenantScopedTables();
       return true;
+    } catch (err) {
+      if (err instanceof RetentionLockLostError) {
+        logger.warn(err.message);
+        return false;
+      }
+      throw err;
     } finally {
+      clearInterval(renew);
+      this.assertLockHeld = () => undefined;
       await redis.eval(RELEASE_LOCK_LUA, 1, LOCK_KEY, token).catch(() => undefined);
     }
+  }
+
+  /** Throws RetentionLockLostError once the run's lock has been lost. */
+  private assertLockHeld: () => void = () => undefined;
+
+  /** Wraps a runner so every batch first checks the lock is still ours. */
+  private guarded(run: Runner): Runner {
+    return (sql, params) => {
+      this.assertLockHeld();
+      return run(sql, params);
+    };
   }
 
   private record(table: string, count: number): void {
@@ -111,7 +169,7 @@ export class RetentionService {
     this.record(
       "sessions",
       await deleteInBatches(
-        poolRunner,
+        this.guarded(poolRunner),
         `DELETE FROM sessions WHERE id IN (
            SELECT id FROM sessions
            WHERE expires_at < CURRENT_TIMESTAMP - ($1 * INTERVAL '1 day')
@@ -123,7 +181,7 @@ export class RetentionService {
     this.record(
       "auth_tokens",
       await deleteInBatches(
-        poolRunner,
+        this.guarded(poolRunner),
         `DELETE FROM auth_tokens WHERE id IN (
            SELECT id FROM auth_tokens
            WHERE expires_at < CURRENT_TIMESTAMP - ($1 * INTERVAL '1 day')
@@ -135,7 +193,7 @@ export class RetentionService {
     this.record(
       "outbox_events.processed",
       await deleteInBatches(
-        poolRunner,
+        this.guarded(poolRunner),
         `DELETE FROM outbox_events WHERE id IN (
            SELECT id FROM outbox_events
            WHERE status = 'PROCESSED'
@@ -148,7 +206,7 @@ export class RetentionService {
     this.record(
       "outbox_events.failed",
       await deleteInBatches(
-        poolRunner,
+        this.guarded(poolRunner),
         `DELETE FROM outbox_events WHERE id IN (
            SELECT id FROM outbox_events
            WHERE status = 'FAILED'
@@ -164,9 +222,23 @@ export class RetentionService {
     this.record(
       "security_events",
       await deleteInBatches(
-        async (sql, params) => (await pool.query<{ n: number }>(sql, params)).rows?.[0]?.n ?? 0,
+        this.guarded(
+          async (sql, params) => (await pool.query<{ n: number }>(sql, params)).rows?.[0]?.n ?? 0,
+        ),
         `SELECT purge_security_events($1, $2) AS n`,
         [p.securityEventsDays],
+      ),
+    );
+
+    // Unknown-email failed sign-ins get a much shorter retention (migration 030).
+    this.record(
+      "security_events.unknown_email",
+      await deleteInBatches(
+        this.guarded(
+          async (sql, params) => (await pool.query<{ n: number }>(sql, params)).rows?.[0]?.n ?? 0,
+        ),
+        `SELECT purge_unknown_email_login_failures($1, $2) AS n`,
+        [p.unknownEmailLoginFailuresDays],
       ),
     );
   }
@@ -182,11 +254,12 @@ export class RetentionService {
     let invitations = 0;
 
     for (const { id: tenantId } of tenants.rows) {
-      const tenantRunner: Runner = (sql, params) =>
+      const tenantRunner: Runner = this.guarded((sql, params) =>
         withTenantTransaction(
           tenantId,
           async (client: PoolClient) => (await client.query(sql, params)).rowCount ?? 0,
-        );
+        ),
+      );
 
       deliveries += await deleteInBatches(
         tenantRunner,

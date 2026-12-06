@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { mockPool, mockRedis, tenantCalls } = vi.hoisted(() => ({
   mockPool: { query: vi.fn() },
-  mockRedis: { set: vi.fn(), eval: vi.fn(async () => 1) },
+  mockRedis: { set: vi.fn(), eval: vi.fn(async (..._args: unknown[]) => 1) },
   tenantCalls: [] as Array<{ tenantId: string; sql: string }>,
 }));
 
@@ -21,7 +21,7 @@ vi.mock("../../src/config/database", () => ({
 }));
 vi.mock("../../src/config/redis", () => ({ redis: mockRedis }));
 vi.mock("../../src/config/logger", () => ({
-  logger: { info: vi.fn(), debug: vi.fn(), error: vi.fn() },
+  logger: { info: vi.fn(), debug: vi.fn(), error: vi.fn(), warn: vi.fn() },
 }));
 vi.mock("../../src/metrics/database.metrics", () => ({
   retentionRowsDeletedTotal: { inc: vi.fn() },
@@ -101,6 +101,49 @@ describe("retention job", () => {
     const sqls = mockPool.query.mock.calls.map((c) => String(c[0]));
     expect(sqls.some((s) => s.includes("purge_security_events"))).toBe(true);
     expect(sqls.some((s) => s.includes("DELETE FROM security_events"))).toBe(false);
+  });
+
+  it("purges unknown-email failed sign-ins through their own short-retention function", async () => {
+    mockRedis.set.mockResolvedValue("OK");
+    mockPool.query.mockImplementation(async (sql: string) =>
+      sql.includes("FROM tenants") ? { rows: [], rowCount: 0 } : { rows: [{ n: 0 }], rowCount: 0 },
+    );
+    await new RetentionService().runOnce();
+    const call = mockPool.query.mock.calls.find((c) =>
+      String(c[0]).includes("purge_unknown_email_login_failures"),
+    );
+    expect(call?.[1]).toEqual([30, 5000]);
+  });
+
+  it("renews the lock during a long run and stops once it has been lost", async () => {
+    vi.useFakeTimers();
+    try {
+      mockRedis.set.mockResolvedValue("OK");
+      // Renewal reports the lock is no longer ours.
+      mockRedis.eval.mockImplementation(async (...args: unknown[]) =>
+        String(args[0]).includes("EXPIRE") ? 0 : 1,
+      );
+      let sessionBatches = 0;
+      mockPool.query.mockImplementation(async (sql: string) => {
+        if (sql.includes("DELETE FROM sessions")) {
+          sessionBatches++;
+          // A slow batch: long enough for a renewal tick to fire.
+          await vi.advanceTimersByTimeAsync(4 * 60 * 1000);
+          return { rowCount: 5000 };
+        }
+        return { rows: [], rowCount: 0 };
+      });
+
+      const ran = await new RetentionService().runOnce();
+      expect(ran).toBe(false);
+      expect(sessionBatches).toBeLessThan(200);
+      const scripts = mockRedis.eval.mock.calls.map((c) => String(c[0]));
+      expect(scripts.some((s) => s.includes("EXPIRE"))).toBe(true);
+      expect(scripts.some((s) => s.includes("DEL"))).toBe(true); // still released
+    } finally {
+      vi.useRealTimers();
+      mockRedis.eval.mockImplementation(async () => 1);
+    }
   });
 
   it("releases the lock even if a purge fails", async () => {

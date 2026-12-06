@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { app } from "../../src/app";
 import { pool } from "../../src/config/database";
 import { redis } from "../../src/config/redis";
+import { emailFingerprint } from "../../src/modules/security-events/security-event.service";
 import { userService } from "../../src/modules/users/user.service";
 
 interface EventRow {
@@ -148,6 +149,31 @@ describe("Account security event log", { timeout: 60000 }, () => {
     expect(all.map((e) => e.eventType)).toContain("auth.signup");
     // The other user's sign-up is never visible
     expect(all.filter((e) => e.eventType === "auth.signup")).toHaveLength(1);
+  });
+
+  it("records repeated unknown-email failures for one address only once per window", async () => {
+    const ghost = `ghost_${Date.now()}@example.com`;
+    for (let i = 0; i < 3; i++) {
+      const res = await request(app)
+        .post("/api/v1/auth/login")
+        .send({ email: ghost, password: "WrongPassword123!" });
+      expect(res.status).toBe(401);
+    }
+    const res = await pool.query<{ n: string }>(
+      `SELECT count(*) AS n FROM security_events
+       WHERE user_id IS NULL AND metadata->>'emailSha256' = $1`,
+      [emailFingerprint(ghost)],
+    );
+    expect(Number(res.rows[0]!.n)).toBe(1);
+
+    // Their short retention goes through its own narrow function.
+    await expect(pool.query(`SELECT purge_unknown_email_login_failures(0, 10)`)).rejects.toThrow(
+      /at least 1 day/,
+    );
+    const purge = await pool.query<{ n: number }>(
+      `SELECT purge_unknown_email_login_failures(30, 10) AS n`,
+    );
+    expect(purge.rows[0]!.n).toBe(0); // nothing that old
   });
 
   it("is append-only for the runtime role; retention and GDPR go through narrow functions", async () => {

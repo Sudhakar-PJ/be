@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { AUDIT_CHAIN_STATEMENT_TIMEOUT_MS } from "./audit-timeouts";
 import { type PoolClient } from "pg";
 import { uuidv7 } from "uuidv7";
 import { withTenantTransaction } from "../../config/database";
@@ -104,8 +105,10 @@ export class AuditService {
    */
   async recordInTransaction(client: PoolClient, input: CreateAuditLogInput): Promise<void> {
     const { id: _ignored, ...intent } = input;
-    // Request metadata the caller did not pass explicitly: client IP / user agent, and
-    // whether the actor authenticated with a PAT rather than a user session.
+    // Whether the actor authenticated with a PAT rather than a user session.
+    // Client IP / user agent are deliberately NOT recorded: audit_logs is immutable, so
+    // GDPR erasure could never remove them. They live in security_events, which
+    // anonymisation scrubs.
     const ctx = getRequestContext();
     await outboxRepository.insert(
       {
@@ -114,8 +117,8 @@ export class AuditService {
         payload: {
           ...intent,
           actorType: intent.actorType ?? (ctx?.authType === "PAT" ? "pat" : "user"),
-          ipAddress: intent.ipAddress ?? ctx?.ipAddress?.slice(0, 45) ?? null,
-          userAgent: intent.userAgent ?? ctx?.userAgent?.slice(0, 512) ?? null,
+          ipAddress: null,
+          userAgent: null,
           occurredAt: intent.occurredAt ?? new Date().toISOString(),
         },
         maxAttempts: AUDIT_INTENT_MAX_ATTEMPTS,
@@ -136,6 +139,11 @@ export class AuditService {
     options: RecordEventOptions = {},
   ): Promise<AuditLogRecord> {
     return withTenantTransaction(input.tenantId, async (client) => {
+      // Waiting for the chain lock can legitimately exceed the pool's 10s default.
+      await client.query("SELECT set_config('statement_timeout', $1, true)", [
+        String(AUDIT_CHAIN_STATEMENT_TIMEOUT_MS),
+      ]);
+
       // 1. Acquire transaction-scoped advisory lock for this tenant.
       // Serializes concurrent audit writes within this tenant while allowing other tenants to run concurrently.
       await client.query("SELECT pg_advisory_xact_lock(hashtext('audit_logs:' || $1::text))", [
@@ -240,8 +248,9 @@ export class AuditService {
       resourceType: input.resourceType,
       resourceId,
       payload,
-      ipAddress: input.ipAddress ?? null,
-      userAgent: input.userAgent ?? null,
+      // Never persisted: see recordInTransaction (immutable rows can't be GDPR-scrubbed).
+      ipAddress: null,
+      userAgent: null,
       previousHash,
       currentHash,
       createdAt,

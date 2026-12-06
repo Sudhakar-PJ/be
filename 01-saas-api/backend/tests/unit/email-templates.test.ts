@@ -26,6 +26,14 @@ describe("email templates", () => {
     );
   });
 
+  it("keeps a sub-path in the frontend base URL", () => {
+    const sub: BrandConfig = { appName: "A", appBaseUrl: "https://example.com/app/" };
+    expect(appLink(sub, "/invitations/abc")).toBe("https://example.com/app/invitations/abc");
+    expect(appLink(sub, "/verify-email", { token: "t" })).toBe(
+      "https://example.com/app/verify-email?token=t",
+    );
+  });
+
   it("verification email links to /verify-email with the token in HTML and text", () => {
     const email = renderVerificationEmail(brand, {
       name: "Ada Lovelace",
