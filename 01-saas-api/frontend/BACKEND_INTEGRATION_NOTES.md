@@ -28,8 +28,20 @@ This file covers behaviour the spec doesn't spell out.
 - Success: `{ "status": "success", "data": ... }`.
 - Errors are RFC 9457 problem details (`Content-Type: application/problem+json`):
   `{ type, title, status, detail, instance, code, correlationId, errors? }`.
-  **Branch on `code`**, not on `title`/`detail` text. Validation errors (400) carry
-  `errors[]` with per-field messages; map them onto form fields.
+  **Branch on `code`**, not on `title`/`detail` text. Validation errors are
+  **422 `VALIDATION_ERROR`** and carry `errors: [{ field, message }]`; `field` is the zod path
+  including the request part (`body.email`, `query.limit`), so strip `body.` before mapping
+  onto form fields. (Corrected 2026-12-09: this said 400.)
+- Other backend behaviour found while writing the frontend skills (see the `api-session`
+  skill for details):
+  - Any 401 from `/auth/refresh` (including `TOKEN_EXPIRED` and `USER_NOT_FOUND`) means sign
+    out; never refresh again.
+  - Two refreshes racing get `TOKEN_REUSE_DETECTED` and revoke the session.
+  - MFA setup and backup-code generation count against the 20/min per-IP credential limit.
+  - After a 4xx, the Idempotency-Key lock is released asynchronously, so an instant resubmit
+    can get `409 IDEMPOTENCY_IN_FLIGHT`; retry after about a second.
+  - The refresh response holds only `accessToken`; read its `exp` claim to schedule the next
+    refresh.
 - Show `correlationId` (also in the `X-Correlation-ID` header) in error toasts or a
   "copy details" action. It's what support uses to find the request in the logs.
 - **Correlation IDs**: if you send `X-Correlation-ID`, it must be a UUID. Anything else

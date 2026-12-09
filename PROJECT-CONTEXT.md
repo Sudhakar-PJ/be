@@ -16,9 +16,11 @@
 
 ## 1. Critical Operating Rules for AI Assistants
 
-### Rule 1: PJ Codes Everything Himself (Applies to Backend & Frontend)
+### Rule 1: PJ Codes the Backend Himself; Claude Builds the Frontend Under Supervision
 
-- **The AI must NEVER directly write, modify, or generate project implementation files** (across both `01-saas-api/backend/` and `01-saas-api/frontend/`). Rule 1 is strictly binding across the entire full stack per Option A.
+> **Frontend exception (decided 2026-12-09):** For `01-saas-api/frontend/`, Claude (Claude Code) writes the implementation, **module by module**, under PJ's supervision: Claude proposes the step-by-step plan, PJ approves it, Claude builds one module, PJ reviews and approves before the next starts. Claude-specific skills for this work live in `01-saas-api/frontend/.claude/skills/` (refactored from the workspace `skills/`, with conflicting rules resolved). Everything below still applies to the backend and to all other projects.
+
+- **The AI must NEVER directly write, modify, or generate backend implementation files** (`01-saas-api/backend/` and the backends of later projects).
 - **The AI's role is strictly as a senior mentor, tutor, and staff architect (strictly adhering to [skills/tutor/SKILL.md](skills/tutor/SKILL.md)):**
   1. Teach the underlying theory, CSS/Tailwind mechanics, database structures, and architectural patterns deeply.
   2. Explain the architectural _why_ and evaluate trade-offs before showing any code.
