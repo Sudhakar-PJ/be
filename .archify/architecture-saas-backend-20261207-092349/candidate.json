@@ -1,0 +1,695 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "SaaS Backend Architecture (Project 1)",
+    "output": ".archify/architecture-saas-backend-20261207-092349/saas-backend.html",
+    "quality_profile": "showcase",
+    "locale": "en",
+    "repository": {
+      "url": "https://github.com/Sudhakar-PJ/be.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "ebc6713260c9591e8bf8a61cb92d4a38b02487da"
+    }
+  },
+  "layout": {
+    "mode": "auto"
+  },
+  "components": [
+    {
+      "id": "client",
+      "type": "external",
+      "label": "API Client",
+      "sublabel": "Bearer JWT or PAT",
+      "explanation": "Any HTTP caller. Sends Authorization: Bearer <JWT or pat_live_…> and, for JWT callers, an X-Tenant-ID header selecting the workspace. Task updates use If-Match / ETag; mutations may carry Idempotency-Key.",
+      "sources": [
+        {
+          "path": "01-saas-api/backend/src/middleware/authenticate.ts",
+          "line": 35,
+          "end_line": 62,
+          "label": "Bearer routing"
+        },
+        {
+          "path": "01-saas-api/backend/src/app.ts",
+          "line": 42,
+          "end_line": 69,
+          "label": "CORS headers"
+        }
+      ],
+      "pos": [
+        40,
+        220
+      ]
+    },
+    {
+      "id": "api",
+      "type": "backend",
+      "label": "Express API",
+      "sublabel": "saas-api :4000",
+      "tag": "load shed · rate limit · /docs",
+      "explanation": "Express app: correlation IDs, metrics, request logging, helmet, CORS, compression, hpp, cookies. /api/v1 first passes a DB-pool load shedder (503 + Retry-After) and then the global rate limiter. Ten routers (auth, users, tenants, invitations, projects, tasks, custom-fields, PATs, webhooks, trash) plus JWKS, OpenAPI/Swagger and health probes. Prometheus /metrics is served on an internal port.",
+      "sources": [
+        {
+          "path": "01-saas-api/backend/src/app.ts",
+          "line": 38,
+          "end_line": 108,
+          "label": "middleware + routers"
+        },
+        {
+          "path": "01-saas-api/backend/src/middleware/load-shedding.ts",
+          "line": 20,
+          "end_line": 43,
+          "label": "load shedder"
+        },
+        {
+          "path": "01-saas-api/docker-compose.yml",
+          "line": 16,
+          "end_line": 46,
+          "label": "app service"
+        }
+      ],
+      "pos": [
+        300,
+        220
+      ]
+    },
+    {
+      "id": "guard",
+      "type": "security",
+      "label": "Auth + Tenant Guard",
+      "sublabel": "JWT/PAT → tenant → role/scope",
+      "explanation": "authenticate verifies RS256 JWTs against a Redis jti denylist and per-user revoke-before marker (fails closed), or resolves PATs via resolve_pat_by_hash with a Redis cache-aside. requireTenant checks tenant_members (also cached), then requireRole / requireScope gate each route, followed by a per-user rate limiter.",
+      "sources": [
+        {
+          "path": "01-saas-api/backend/src/middleware/authenticate.ts",
+          "line": 67,
+          "end_line": 191,
+          "label": "PAT + JWT paths"
+        },
+        {
+          "path": "01-saas-api/backend/src/middleware/tenant.ts",
+          "line": 30,
+          "end_line": 50,
+          "label": "cached membership"
+        },
+        {
+          "path": "01-saas-api/backend/src/middleware/tenant.ts",
+          "line": 132,
+          "end_line": 220,
+          "label": "requireTenant / role"
+        }
+      ],
+      "pos": [
+        580,
+        220
+      ]
+    },
+    {
+      "id": "services",
+      "type": "backend",
+      "label": "Domain Services",
+      "sublabel": "auth · tenants · projects · tasks · …",
+      "explanation": "Identity (signup, MFA/TOTP, OIDC SSO, sessions), workspaces and invitations, project memberships, task hierarchy / relations / activity, custom fields, PATs, webhooks, trash and GDPR export. Each mutation runs in withTenantTransaction and writes domain rows plus outbox events (jobs, webhook fan-out, audit.record intents) in the same transaction, then kicks the relay.",
+      "sources": [
+        {
+          "path": "01-saas-api/backend/src/modules/tasks/task.service.ts",
+          "line": 1,
+          "end_line": 120,
+          "label": "task service"
+        },
+        {
+          "path": "01-saas-api/backend/src/modules/audit/audit.service.ts",
+          "line": 93,
+          "end_line": 130,
+          "label": "audit intent → outbox"
+        },
+        {
+          "path": "01-saas-api/backend/src/modules/auth/auth.service.ts",
+          "line": 160,
+          "end_line": 166,
+          "label": "relay kick"
+        }
+      ],
+      "pos": [
+        880,
+        220
+      ]
+    },
+    {
+      "id": "oidc",
+      "type": "external",
+      "label": "OIDC Providers",
+      "sublabel": "Google · Microsoft",
+      "explanation": "SSO sign-in: the auth module exchanges the authorization code at the provider's token endpoint and verifies the id_token against the provider JWKS (issuer template for Microsoft multi-tenant).",
+      "sources": [
+        {
+          "path": "01-saas-api/backend/src/modules/auth/oidc.service.ts",
+          "line": 60,
+          "end_line": 95,
+          "label": "provider config"
+        },
+        {
+          "path": "01-saas-api/backend/src/modules/auth/oidc.service.ts",
+          "line": 162,
+          "end_line": 170,
+          "label": "token exchange"
+        },
+        {
+          "path": "01-saas-api/backend/src/modules/auth/oidc.service.ts",
+          "line": 317,
+          "end_line": 356,
+          "label": "JWKS verify"
+        }
+      ],
+      "pos": [
+        880,
+        40
+      ]
+    },
+    {
+      "id": "postgres",
+      "type": "database",
+      "label": "PostgreSQL",
+      "sublabel": "RLS · role app_runtime",
+      "tag": "external via DATABASE_URL",
+      "explanation": "Not a compose service: reached through DATABASE_URL (Neon in deployment, sslmode=verify-full). Tenant tables use ENABLE + FORCE ROW LEVEL SECURITY keyed on app.current_tenant / current_user / role, set per transaction with set_config(..., true). Holds the hash-chained, append-only audit_logs. The runtime role is NOSUPERUSER NOBYPASSRLS.",
+      "sources": [
+        {
+          "path": "01-saas-api/backend/src/config/database.ts",
+          "line": 90,
+          "end_line": 105,
+          "label": "tenant tx + set_config"
+        },
+        {
+          "path": "01-saas-api/backend/migrations/007_rls-runtime-role-and-pat-lookup.up.sql",
+          "line": 1,
+          "end_line": 24,
+          "label": "app_runtime role"
+        },
+        {
+          "path": "01-saas-api/backend/migrations/016_sprint4-project-memberships-and-rls.up.sql",
+          "line": 1,
+          "end_line": 40,
+          "label": "project RLS"
+        }
+      ],
+      "pos": [
+        580,
+        420
+      ]
+    },
+    {
+      "id": "outbox",
+      "type": "database",
+      "label": "outbox_events",
+      "sublabel": "jobs · webhooks · audit intents",
+      "explanation": "Transactional outbox table. Rows are inserted by the caller's transaction client so the event commits atomically with the domain change. Event types: job.* emails, webhook.fanout and audit.record.",
+      "sources": [
+        {
+          "path": "01-saas-api/backend/migrations/009_create-outbox-events.up.sql",
+          "line": 3,
+          "end_line": 30,
+          "label": "table + poll indexes"
+        },
+        {
+          "path": "01-saas-api/backend/src/modules/outbox/outbox.repository.ts",
+          "line": 55,
+          "end_line": 80,
+          "label": "insert(client)"
+        }
+      ],
+      "pos": [
+        880,
+        420
+      ]
+    },
+    {
+      "id": "migrate",
+      "type": "backend",
+      "label": "Migration Job",
+      "sublabel": "saas-migrate · one-shot",
+      "explanation": "Runs npm run migrate:up as the schema owner (MIGRATION_DATABASE_URL) before app and worker start; both depend on it completing successfully.",
+      "sources": [
+        {
+          "path": "01-saas-api/docker-compose.yml",
+          "line": 2,
+          "end_line": 13,
+          "label": "migrate service"
+        }
+      ],
+      "pos": [
+        300,
+        420
+      ]
+    },
+    {
+      "id": "redis",
+      "type": "database",
+      "label": "Redis",
+      "sublabel": "limits · cache · idempotency · denylist",
+      "tag": "redis :6379 · AOF · noeviction",
+      "explanation": "Sliding-window rate limiters, Idempotency-Key locks and cached responses, cache-aside for PAT and membership lookups (generation-counter invalidation), JWT jti denylist + per-user revoke-before markers, TOTP replay keys, the retention job lock, and BullMQ queue data.",
+      "sources": [
+        {
+          "path": "01-saas-api/backend/src/middleware/rate-limiter.ts",
+          "line": 1,
+          "end_line": 60,
+          "label": "rate limiter"
+        },
+        {
+          "path": "01-saas-api/backend/src/lib/cache.ts",
+          "line": 1,
+          "end_line": 60,
+          "label": "cache-aside"
+        },
+        {
+          "path": "01-saas-api/docker-compose.yml",
+          "line": 75,
+          "end_line": 99,
+          "label": "redis service"
+        }
+      ],
+      "pos": [
+        440,
+        40
+      ]
+    },
+    {
+      "id": "relay",
+      "type": "backend",
+      "label": "Outbox Relay",
+      "sublabel": "poll 1s · SKIP LOCKED",
+      "explanation": "Started by the worker process. Claims up to 50 ready rows with FOR UPDATE SKIP LOCKED, dispatches Redis enqueues first and audit.record intents last: emails and webhook fan-out go to BullMQ with jobId = outbox event id; audit intents are appended to the tenant's audit hash chain under an advisory lock. Failures get backoff retries.",
+      "sources": [
+        {
+          "path": "01-saas-api/backend/src/services/outbox-relay.service.ts",
+          "line": 153,
+          "end_line": 276,
+          "label": "processBatch + dispatch"
+        },
+        {
+          "path": "01-saas-api/backend/src/modules/outbox/outbox.repository.ts",
+          "line": 82,
+          "end_line": 100,
+          "label": "claimBatch"
+        },
+        {
+          "path": "01-saas-api/backend/src/jobs/worker.ts",
+          "line": 241,
+          "end_line": 245,
+          "label": "startPolling(1000)"
+        }
+      ],
+      "pos": [
+        880,
+        620
+      ]
+    },
+    {
+      "id": "retention",
+      "type": "backend",
+      "label": "Retention Purge",
+      "sublabel": "hourly · Redis lock",
+      "explanation": "Hourly batched DELETEs of expired sessions, auth tokens, processed/failed outbox rows, webhook delivery logs, stale invitations and security events. A renewed Redis lock keeps one replica running at a time. audit_logs are never purged.",
+      "sources": [
+        {
+          "path": "01-saas-api/backend/src/services/retention.service.ts",
+          "line": 1,
+          "end_line": 55,
+          "label": "policy + lock"
+        },
+        {
+          "path": "01-saas-api/backend/src/services/retention.service.ts",
+          "line": 288,
+          "end_line": 310,
+          "label": "hourly start"
+        }
+      ],
+      "pos": [
+        580,
+        620
+      ]
+    },
+    {
+      "id": "queues",
+      "type": "messagebus",
+      "label": "BullMQ Queues",
+      "sublabel": "notifications · webhooks",
+      "tag": "stored in Redis",
+      "explanation": "Two queues on the same Redis: notifications (welcome, verification, password reset, invitation, task-assigned emails; 5 attempts, 1s exponential backoff) and webhooks (one delivery job per subscription; 5 attempts, 5s backoff with jitter).",
+      "sources": [
+        {
+          "path": "01-saas-api/backend/src/jobs/queues.ts",
+          "line": 28,
+          "end_line": 92,
+          "label": "queues + options"
+        },
+        {
+          "path": "01-saas-api/backend/src/services/webhook-dispatcher.service.ts",
+          "line": 47,
+          "end_line": 80,
+          "label": "webhook fan-out"
+        }
+      ],
+      "pos": [
+        580,
+        820
+      ]
+    },
+    {
+      "id": "worker",
+      "type": "backend",
+      "label": "BullMQ Workers",
+      "sublabel": "email ×5 · webhook ×10",
+      "tag": "metrics :9101",
+      "explanation": "Separate process (node dist/jobs/worker.js). Bulkheaded workers: notifications at concurrency 5, webhooks at concurrency 10. Re-hydrates correlation/tenant context from job data and records job duration metrics.",
+      "sources": [
+        {
+          "path": "01-saas-api/backend/src/jobs/worker.ts",
+          "line": 187,
+          "end_line": 209,
+          "label": "worker instances"
+        },
+        {
+          "path": "01-saas-api/backend/src/jobs/worker.ts",
+          "line": 140,
+          "end_line": 185,
+          "label": "webhook job"
+        },
+        {
+          "path": "01-saas-api/docker-compose.yml",
+          "line": 49,
+          "end_line": 72,
+          "label": "worker service"
+        }
+      ],
+      "pos": [
+        300,
+        620
+      ]
+    },
+    {
+      "id": "email",
+      "type": "backend",
+      "label": "Email Service",
+      "sublabel": "templates → mock | Resend",
+      "explanation": "Renders HTML + text templates and hands them to the transport selected by EMAIL_PROVIDER: an in-memory mock (dev/tests) or Resend. Production refuses to start with the mock. The job id is sent as the provider Idempotency-Key so retries never double-send.",
+      "sources": [
+        {
+          "path": "01-saas-api/backend/src/services/email.service.ts",
+          "line": 184,
+          "end_line": 199,
+          "label": "createTransport"
+        },
+        {
+          "path": "01-saas-api/backend/src/config/env.ts",
+          "line": 85,
+          "end_line": 118,
+          "label": "EMAIL_PROVIDER rules"
+        },
+        {
+          "path": "01-saas-api/backend/src/jobs/worker.ts",
+          "line": 55,
+          "end_line": 111,
+          "label": "email job routing"
+        }
+      ],
+      "pos": [
+        40,
+        620
+      ]
+    },
+    {
+      "id": "resend",
+      "type": "external",
+      "label": "Resend API",
+      "sublabel": "transactional email",
+      "explanation": "HTTPS POST to api.resend.com with a 10s timeout. 429/5xx/409 retry via BullMQ; other 4xx are unrecoverable.",
+      "sources": [
+        {
+          "path": "01-saas-api/backend/src/services/email/transports.ts",
+          "line": 79,
+          "end_line": 120,
+          "label": "ResendEmailTransport"
+        }
+      ],
+      "pos": [
+        40,
+        820
+      ]
+    },
+    {
+      "id": "receivers",
+      "type": "external",
+      "label": "Customer Webhook URLs",
+      "sublabel": "tenant-registered endpoints",
+      "explanation": "Outbound POST signed with HMAC-SHA256, redirects refused, DNS resolved once and private IPs blocked by a pinned undici Agent (unless ALLOW_PRIVATE_WEBHOOK_URLS).",
+      "sources": [
+        {
+          "path": "01-saas-api/backend/src/services/webhook-delivery.service.ts",
+          "line": 103,
+          "end_line": 145,
+          "label": "SSRF-safe agent"
+        },
+        {
+          "path": "01-saas-api/backend/src/services/webhook-delivery.service.ts",
+          "line": 220,
+          "end_line": 275,
+          "label": "sign + POST"
+        }
+      ],
+      "pos": [
+        300,
+        820
+      ]
+    },
+    {
+      "id": "observability",
+      "type": "cloud",
+      "label": "Observability Stack",
+      "sublabel": "Prometheus · Tempo · Loki · Grafana",
+      "explanation": "Prometheus scrapes app:9100 and worker:9101 and evaluates SLO rules; Alertmanager emails alerts over SMTP when .env.alerts is present. Tempo receives OTLP traces on :4318; Promtail ships container logs to Loki; Grafana reads all three.",
+      "sources": [
+        {
+          "path": "01-saas-api/backend/docker/prometheus/prometheus.yml",
+          "line": 1,
+          "end_line": 32,
+          "label": "scrape + alerting"
+        },
+        {
+          "path": "01-saas-api/docker-compose.yml",
+          "line": 144,
+          "end_line": 160,
+          "label": "alertmanager"
+        },
+        {
+          "path": "01-saas-api/backend/src/config/telemetry.ts",
+          "line": 11,
+          "end_line": 17,
+          "label": "OTLP exporter"
+        }
+      ],
+      "pos": [
+        40,
+        420
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "saas-api container",
+      "wraps": [
+        "api",
+        "guard",
+        "services"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "PostgreSQL (DATABASE_URL)",
+      "wraps": [
+        "postgres",
+        "outbox"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "saas-worker container",
+      "wraps": [
+        "relay",
+        "retention",
+        "worker",
+        "email"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "client-api",
+      "from": "client",
+      "to": "api",
+      "label": "HTTPS + X-Tenant-ID",
+      "variant": "emphasis"
+    },
+    {
+      "id": "api-redis",
+      "from": "api",
+      "to": "redis",
+      "label": "rate limit · idempotency"
+    },
+    {
+      "id": "api-guard",
+      "from": "api",
+      "to": "guard",
+      "label": "per-router chain"
+    },
+    {
+      "id": "guard-redis",
+      "from": "guard",
+      "to": "redis",
+      "label": "denylist · auth cache",
+      "variant": "security"
+    },
+    {
+      "id": "guard-postgres",
+      "from": "guard",
+      "to": "postgres",
+      "label": "membership / PAT lookup",
+      "variant": "security"
+    },
+    {
+      "id": "guard-services",
+      "from": "guard",
+      "to": "services",
+      "label": "tenant · role · scope",
+      "variant": "emphasis"
+    },
+    {
+      "id": "services-oidc",
+      "from": "services",
+      "to": "oidc",
+      "label": "SSO code exchange"
+    },
+    {
+      "id": "services-postgres",
+      "from": "services",
+      "to": "postgres",
+      "label": "SQL in tenant tx (RLS)",
+      "variant": "emphasis"
+    },
+    {
+      "id": "services-outbox",
+      "from": "services",
+      "to": "outbox",
+      "label": "insert, same tx"
+    },
+    {
+      "id": "migrate-postgres",
+      "from": "migrate",
+      "to": "postgres",
+      "label": "schema owner DDL",
+      "variant": "dashed"
+    },
+    {
+      "id": "relay-outbox",
+      "from": "relay",
+      "to": "outbox",
+      "label": "claim SKIP LOCKED"
+    },
+    {
+      "id": "relay-postgres",
+      "from": "relay",
+      "to": "postgres",
+      "label": "append audit chain"
+    },
+    {
+      "id": "relay-queues",
+      "from": "relay",
+      "to": "queues",
+      "label": "enqueue jobId=event",
+      "variant": "dashed"
+    },
+    {
+      "id": "queues-worker",
+      "from": "queues",
+      "to": "worker",
+      "label": "consume",
+      "variant": "dashed"
+    },
+    {
+      "id": "worker-email",
+      "from": "worker",
+      "to": "email",
+      "label": "render + send"
+    },
+    {
+      "id": "email-resend",
+      "from": "email",
+      "to": "resend",
+      "label": "HTTPS + Idempotency-Key"
+    },
+    {
+      "id": "worker-receivers",
+      "from": "worker",
+      "to": "receivers",
+      "label": "HMAC-signed POST",
+      "variant": "security"
+    },
+    {
+      "id": "worker-postgres",
+      "from": "worker",
+      "to": "postgres",
+      "label": "delivery log · breaker"
+    },
+    {
+      "id": "retention-postgres",
+      "from": "retention",
+      "to": "postgres",
+      "label": "batched purge",
+      "variant": "dashed"
+    },
+    {
+      "id": "obs-api",
+      "from": "observability",
+      "to": "api",
+      "label": "scrape :9100"
+    },
+    {
+      "id": "obs-worker",
+      "from": "observability",
+      "to": "worker",
+      "label": "scrape :9101"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "Write path",
+      "items": [
+        "Load shedder and rate limiter run before any router",
+        "Guard resolves tenant, role and PAT scope before any service runs",
+        "Services write domain rows + outbox events in one RLS tenant transaction"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Async path",
+      "items": [
+        "Worker-hosted relay drains outbox_events every 1s (API also kicks it)",
+        "Emails and webhooks go through BullMQ; audit intents go to the hash chain",
+        "jobId = outbox event id dedupes re-enqueues and provider sends"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Reading notes",
+      "items": [
+        "Retention also takes a Redis lock (arrow omitted)",
+        "API and worker both export OTLP traces to Tempo (arrows omitted)",
+        "Postgres is external (Neon); compose's postgres-test is tests only"
+      ]
+    }
+  ]
+}

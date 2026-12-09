@@ -1,0 +1,297 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "architecture",
+  "quality": "showcase",
+  "specification": {
+    "path": "C:\\Users\\DMC\\Desktop\\be\\.archify\\architecture-saas-backend-20261207-092349\\candidate.json",
+    "sha256": "7270f98c78daab6a4f08dd1f1b6904dde95cf229f12a08d76337e2c2f1722199",
+    "bytes": 19958
+  },
+  "artifact": {
+    "path": "C:\\Users\\DMC\\Desktop\\be\\.archify\\architecture-saas-backend-20261207-092349\\saas-backend.html",
+    "sha256": "9169f19d4329afda653d99bba3ba5ceaffa3148e27ce79b5a2573bdfec0906ae",
+    "bytes": 1004322
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "pass"
+  },
+  "diagnostics": [],
+  "diagnosticSummary": {
+    "total": 0,
+    "shown": 0,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "C:\\Users\\DMC\\Desktop\\be\\.archify\\architecture-saas-backend-20261207-092349\\saas-backend.finalize.json",
+    "summaryReceipt": "C:\\Users\\DMC\\Desktop\\be\\.archify\\architecture-saas-backend-20261207-092349\\saas-backend.finalize-summary.json",
+    "browserCheckReceipt": "C:\\Users\\DMC\\Desktop\\be\\.archify\\architecture-saas-backend-20261207-092349\\saas-backend.browser-check.json"
+  },
+  "repositoryReferences": {
+    "status": "verified",
+    "revision": "ebc6713260c9591e8bf8a61cb92d4a38b02487da",
+    "count": 42
+  },
+  "codeAnalysisOffer": {
+    "action": "offer-code-analysis",
+    "reason": "Archify’s built-in Architecture Diagnosis adds component findings, a radial star map, and a rotatable 3D view of repository dependencies.",
+    "instruction": "Use the referenced pitch once per repository and wait for consent before starting.",
+    "dependencies": "installed",
+    "diagramButton": true,
+    "quality": "showcase",
+    "start": {
+      "argv": [
+        "C:\\Program Files\\nodejs\\node.exe",
+        "C:\\Users\\DMC\\.claude\\skills\\archify\\bin\\archify.mjs",
+        "start",
+        "C:\\Users\\DMC\\Desktop\\be",
+        "--ir",
+        "C:\\Users\\DMC\\Desktop\\be\\.archify\\architecture-saas-backend-20261207-092349\\candidate.json",
+        "--quality",
+        "showcase"
+      ]
+    },
+    "reference": "references/delivery-contract.md#architecture-diagnosis-offer"
+  },
+  "update": {
+    "status": "update_available",
+    "installedVersion": "3.3.4",
+    "availableVersion": "3.3.5",
+    "releaseNotes": "https://github.com/tt-a1i/archify/releases/tag/v3.3.5",
+    "severity": "normal",
+    "summary": "Fixes the macOS Chrome disk leak in visual-check, speeds up Architecture routing ~28%, adds Thai locale, and ships Light-DOM Explainer and layout updates.",
+    "checkedAt": "2026-12-07T03:54:47.541Z",
+    "source": "cache",
+    "noticeRequired": true,
+    "noticeText": "Archify update: 3.3.4 → 3.3.5. A previous check at 2026-12-07T03:54:47.541Z found a newer release. Release notes: https://github.com/tt-a1i/archify/releases/tag/v3.3.5. Would you like me to update Archify?",
+    "eventKey": "archify@sha256:9bd02384334090925b39bd08475b08853969c123bd8d120e85eefcc11c903277"
+  },
+  "visualReview": "not-requested",
+  "durationMs": 27068,
+  "browserCheck": {
+    "requested": true,
+    "ran": true
+  },
+  "visualReviewRecommendation": {
+    "action": "inspect-route-readability",
+    "signals": {
+      "resolvedCrossovers": 8,
+      "routesOverSuggestedBends": 1
+    },
+    "reason": "Automated gates passed, but crossings or detours still need perceptual review before claiming visual quality.",
+    "affectedRoutes": {
+      "crossings": [
+        {
+          "left": {
+            "id": "guard-postgres",
+            "from": "guard",
+            "to": "postgres",
+            "label": "membership / PAT lookup",
+            "collectionIndex": 4,
+            "artifactIndex": 5
+          },
+          "right": {
+            "id": "services-oidc",
+            "from": "services",
+            "to": "oidc",
+            "label": "SSO code exchange",
+            "collectionIndex": 6,
+            "artifactIndex": 7
+          },
+          "point": [
+            1241.7,
+            218
+          ]
+        },
+        {
+          "left": {
+            "id": "guard-postgres",
+            "from": "guard",
+            "to": "postgres",
+            "label": "membership / PAT lookup",
+            "collectionIndex": 4,
+            "artifactIndex": 5
+          },
+          "right": {
+            "id": "services-outbox",
+            "from": "services",
+            "to": "outbox",
+            "label": "insert, same tx",
+            "collectionIndex": 8,
+            "artifactIndex": 9
+          },
+          "point": [
+            1521.8,
+            230
+          ]
+        },
+        {
+          "left": {
+            "id": "migrate-postgres",
+            "from": "migrate",
+            "to": "postgres",
+            "label": "schema owner DDL",
+            "collectionIndex": 9,
+            "artifactIndex": 10
+          },
+          "right": {
+            "id": "relay-postgres",
+            "from": "relay",
+            "to": "postgres",
+            "label": "append audit chain",
+            "collectionIndex": 11,
+            "artifactIndex": 12
+          },
+          "point": [
+            994.0999999999999,
+            436
+          ],
+          "sharedNode": "postgres"
+        },
+        {
+          "left": {
+            "id": "migrate-postgres",
+            "from": "migrate",
+            "to": "postgres",
+            "label": "schema owner DDL",
+            "collectionIndex": 9,
+            "artifactIndex": 10
+          },
+          "right": {
+            "id": "worker-postgres",
+            "from": "worker",
+            "to": "postgres",
+            "label": "delivery log · breaker",
+            "collectionIndex": 17,
+            "artifactIndex": 18
+          },
+          "point": [
+            1521.1137084989848,
+            436
+          ],
+          "sharedNode": "postgres"
+        },
+        {
+          "left": {
+            "id": "migrate-postgres",
+            "from": "migrate",
+            "to": "postgres",
+            "label": "schema owner DDL",
+            "collectionIndex": 9,
+            "artifactIndex": 10
+          },
+          "right": {
+            "id": "obs-api",
+            "from": "observability",
+            "to": "api",
+            "label": "scrape :9100",
+            "collectionIndex": 19,
+            "artifactIndex": 20
+          },
+          "point": [
+            261,
+            436
+          ]
+        },
+        {
+          "left": {
+            "id": "relay-outbox",
+            "from": "relay",
+            "to": "outbox",
+            "label": "claim SKIP LOCKED",
+            "collectionIndex": 10,
+            "artifactIndex": 11
+          },
+          "right": {
+            "id": "retention-postgres",
+            "from": "retention",
+            "to": "postgres",
+            "label": "batched purge",
+            "collectionIndex": 18,
+            "artifactIndex": 19
+          },
+          "point": [
+            1636.8,
+            530
+          ]
+        },
+        {
+          "left": {
+            "id": "relay-postgres",
+            "from": "relay",
+            "to": "postgres",
+            "label": "append audit chain",
+            "collectionIndex": 11,
+            "artifactIndex": 12
+          },
+          "right": {
+            "id": "worker-postgres",
+            "from": "worker",
+            "to": "postgres",
+            "label": "delivery log · breaker",
+            "collectionIndex": 17,
+            "artifactIndex": 18
+          },
+          "point": [
+            994.0999999999999,
+            440
+          ],
+          "sharedNode": "postgres"
+        },
+        {
+          "left": {
+            "id": "queues-worker",
+            "from": "queues",
+            "to": "worker",
+            "label": "consume",
+            "collectionIndex": 13,
+            "artifactIndex": 14
+          },
+          "right": {
+            "id": "email-resend",
+            "from": "email",
+            "to": "resend",
+            "label": "HTTPS + Idempotency-Key",
+            "collectionIndex": 15,
+            "artifactIndex": 16
+          },
+          "point": [
+            835.6,
+            663
+          ]
+        }
+      ],
+      "detours": [
+        {
+          "relationship": {
+            "id": "services-outbox",
+            "from": "services",
+            "to": "outbox",
+            "label": "insert, same tx",
+            "collectionIndex": 8,
+            "artifactIndex": 9
+          },
+          "bends": 4,
+          "stretch": 1.12
+        }
+      ],
+      "truncated": false
+    },
+    "hints": [
+      "postgres has 6 relationships facing its left side, which fits 3 ports: make that side at least 102px, or move some of those neighbours so they face another side of postgres.",
+      "worker has 4 relationships facing its right side, which fits 3 ports: make that side at least 74px, or move some of those neighbours so they face another side of worker.",
+      "guard → postgres crosses services → oidc: move the node of whichever is a branch, return, or second entrance to the other side of the main path, so that relationship runs through an empty corridor.",
+      "guard → postgres crosses services → outbox: move the node of whichever is a branch, return, or second entrance to the other side of the main path, so that relationship runs through an empty corridor.",
+      "migrate → postgres and relay → postgres cross next to postgres: move node migrate or relay so the two reach postgres from different sides (for example one level with it, one directly above or below it).",
+      "migrate → postgres and worker → postgres cross next to postgres: move node migrate or worker so the two reach postgres from different sides (for example one level with it, one directly above or below it).",
+      "migrate → postgres crosses observability → api: move the node of whichever is a branch, return, or second entrance to the other side of the main path, so that relationship runs through an empty corridor.",
+      "relay → outbox crosses retention → postgres: move the node of whichever is a branch, return, or second entrance to the other side of the main path, so that relationship runs through an empty corridor."
+    ],
+    "repair": "Trace these relationships at the desktop viewport. For Architecture, use references/architecture-layout-repair.md: reflow a blocked main path or tangled connected scene, and repair an isolated defect locally only when the surrounding composition is accepted. Preserve all semantic content and user-fixed geometry. Rerun finalize once after the edit."
+  }
+}
