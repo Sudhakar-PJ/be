@@ -1,0 +1,93 @@
+import { Link } from "@tanstack/react-router";
+import { ExternalLinkIcon } from "lucide-react";
+import type { ReactNode } from "react";
+
+import { Button } from "@/components/ui/button";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
+import type { Project } from "@/lib/api/responses";
+
+import { TaskDetail } from "./task-detail";
+
+/** Opens a task over the list in the side sheet (the `task` search param). */
+export function SheetTaskLink({
+  taskId,
+  className,
+  children,
+}: {
+  taskId: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <Link
+      from="/w/$workspaceId/projects/$projectId/"
+      to="."
+      search={(prev) => ({ ...prev, task: taskId })}
+      className={className}
+    >
+      {children}
+    </Link>
+  );
+}
+
+/**
+ * The task list's side sheet. The open task is in the URL, so Back closes it and the link can
+ * be shared; the list and its filters stay underneath.
+ */
+export function TaskSheet({
+  workspaceId,
+  project,
+  taskId,
+  onClose,
+}: {
+  workspaceId: string;
+  project: Project;
+  taskId: string | undefined;
+  onClose: () => void;
+}) {
+  return (
+    <Sheet
+      open={!!taskId}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <SheetContent className="w-full gap-0 sm:max-w-2xl">
+        <SheetHeader className="border-b">
+          <SheetTitle>Task</SheetTitle>
+          <SheetDescription className="sr-only">
+            The task's details. Changes are saved with Save changes.
+          </SheetDescription>
+        </SheetHeader>
+        <div className="flex-1 overflow-y-auto px-4 pt-4">
+          {taskId && (
+            <TaskDetail
+              workspaceId={workspaceId}
+              project={project}
+              taskId={taskId}
+              TaskLink={SheetTaskLink}
+              onDeleted={onClose}
+              actions={
+                <Button asChild variant="ghost" size="sm">
+                  <Link
+                    to="/w/$workspaceId/projects/$projectId/tasks/$taskId"
+                    params={{ workspaceId, projectId: project.id, taskId }}
+                  >
+                    <ExternalLinkIcon data-icon="inline-start" />
+                    <span className="sr-only sm:not-sr-only">Open as page</span>
+                  </Link>
+                </Button>
+              }
+            />
+          )}
+        </div>
+      </SheetContent>
+    </Sheet>
+  );
+}

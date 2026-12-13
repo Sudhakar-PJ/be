@@ -116,15 +116,40 @@ Code shape: [references/fixtures.md](references/fixtures.md).
   `waitForLoadState('networkidle')`, never `waitForTimeout`.
 - When a locator would need text that the element itself displays and asserts, assert with
   `toBeVisible` on a role/label locator instead.
+- Accessible names match as substrings in Playwright: "Title" also finds "New subtask title".
+  Pass `exact: true` there. (Testing Library matches whole names already and has no `exact`
+  on `getByRole`.)
+- `role="status"` is also on every `Spinner`: find a status message by its text, not by
+  `getByRole('status')` alone.
+- Concurrency: open the second "tab" with `context.newPage()` (same session cookie), save
+  there, then save in the first; check the outcome through the API (`getTask`).
+- An API login in the test (`page.request.post('/api/v1/auth/login')`) leaves the refresh
+  cookie in the browser: the app starts signed in, so don't then expect the login form.
 
 ## 6. Test data
 
+- **Prefer the local stack** (`npm run e2e:stack`) for anything that writes: its database is
+  disposable and it runs everything. Against the dev backend (`npm run e2e`):
+- **Journeys that create data run only with `E2E_WRITES=1`** (`e2e/support/writes.ts`,
+  `requireWrites()` at the top of the describe). The local backend's `.env` points at the
+  Neon database and sends mail through Resend, so an unguarded run would write there. Ask
+  the user before running with `E2E_WRITES=1`. Read-only journeys (like the signed-out
+  smoke test) run without it.
+- Account emails use `@example.com` (`newAccount()` in `support/api.ts`), a domain reserved
+  for examples, so a sent message can never reach a real inbox.
 - Seed through the API (`support/api.ts`), not the UI: create the workspace, projects and tasks
   a scenario needs in a fixture, and delete them afterwards (or give each worker its own
   workspace and delete the workspace at worker teardown).
 - Names include the worker index and a run id so parallel runs never collide.
-- Email-link flows (verify, reset, invite) need the token: read it from the backend's test
-  mail sink or database helper in `support/api.ts`; never scrape a real inbox.
+- Email-link flows (verify, reset, invite) run on the local stack (`npm run e2e:stack`,
+  `e2e/stack/README.md`): its mail catcher keeps every email the backend sends, and
+  `emailedLink(address, path)` in `support/mail.ts` returns the newest matching link. Mark
+  such tests with `requireMail()` at describe level, never inside a test (it calls
+  `describe.configure`). Never scrape a real inbox.
+- Specs import `test`/`expect` from `e2e/support/test.ts`, not `@playwright/test`. On the local
+  stack it gives each test (and each setup account) its own `X-Forwarded-For` client IP, so the
+  backend's credential limit (20 a minute per IP) applies per test, as for real users. Never
+  sent to the dev backend.
 - MFA flows: generate codes from the TOTP secret returned at setup
   ([references/fixtures.md](references/fixtures.md#totp)).
 - SSO (OIDC) is not tested end to end until the open backend item in Notes §7 is settled.

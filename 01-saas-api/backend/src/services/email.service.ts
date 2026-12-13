@@ -188,6 +188,7 @@ function createTransport(): EmailTransport {
       apiKey: env.RESEND_API_KEY!,
       from: env.EMAIL_FROM,
       ...(env.EMAIL_REPLY_TO ? { replyTo: env.EMAIL_REPLY_TO } : {}),
+      ...(env.RESEND_BASE_URL ? { baseUrl: env.RESEND_BASE_URL } : {}),
     });
   }
   return new MockEmailTransport();

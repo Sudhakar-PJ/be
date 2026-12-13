@@ -85,6 +85,11 @@ export const envSchema = z
     EMAIL_PROVIDER: z.enum(["mock", "resend"]).default("mock"),
     RESEND_API_KEY: z.string().min(1).optional(),
     /**
+     * Where the Resend transport sends. Unset: Resend's API. Set only by the frontend's E2E
+     * stack, to point at its local mail catcher; refused in production.
+     */
+    RESEND_BASE_URL: z.string().url().optional(),
+    /**
      * Sender, e.g. "Acme <no-reply@mail.acme.com>". The domain must be verified in Resend.
      * Until you have one, "onboarding@resend.dev" only delivers to your own Resend account email.
      */
@@ -108,6 +113,13 @@ export const envSchema = z
         code: z.ZodIssueCode.custom,
         path: ["RESEND_API_KEY"],
         message: "RESEND_API_KEY is required when EMAIL_PROVIDER=resend.",
+      });
+    }
+    if (data.NODE_ENV === "production" && data.RESEND_BASE_URL) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["RESEND_BASE_URL"],
+        message: "RESEND_BASE_URL is for local E2E only; unset it in production.",
       });
     }
     if (data.NODE_ENV === "production" && data.EMAIL_PROVIDER === "mock") {

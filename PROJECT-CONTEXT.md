@@ -3,8 +3,8 @@
 > **Purpose:** Central living reference and handoff document. Any developer or AI assistant working in this workspace must read this document first before giving any guidance or suggestions.  
 > **Learner:** PJ Sudhakar  
 > **Status:** **Project #1 (Multi-Tenant SaaS API) — 100% COMPLETE!** (Milestones 1–6, 5.6–5.8, Sprints 1–6, OIDC/SSO, Sprint 9, Sprint 14, Sprint 15; Sprints 7–8, 10–13 deferred per Scope Recommendation).  
-> **CURRENT ACTIVE PHASE:** Ready to begin **Project #2: Real-Time Collaborative Editor** ([docs/02-project-realtime-collaborative-editor.md](docs/02-project-realtime-collaborative-editor.md)).  
-> **Last Updated:** 2026-12-05
+> **CURRENT ACTIVE PHASE:** Project #1's **frontend** (`01-saas-api/frontend/`), built module by module by Claude. **AI assistants: read [01-saas-api/frontend/NEXT_SESSION.md](01-saas-api/frontend/NEXT_SESSION.md) first** for the current state and the next step. Project #2 ([docs/02-project-realtime-collaborative-editor.md](docs/02-project-realtime-collaborative-editor.md)) comes after.  
+> **Last Updated:** 2026-12-13
 
 > [!IMPORTANT]
 > **DOCUMENT HIERARCHY & INGESTION DIRECTIVE FOR AI ASSISTANTS:**

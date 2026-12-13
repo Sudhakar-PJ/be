@@ -34,7 +34,18 @@ Labels are sentence case. Nothing smaller than 12px.
   compare.
 - **Selection** is visible without colour alone (checkbox plus row tint).
 - **Long lists** (over ~50 rows): keyset-paginated infinite scroll from the API, and
-  virtualisation or `content-visibility` if rendering slows.
+  virtualisation or `content-visibility` if rendering slows. The task table
+  (`features/tasks/task-table.tsx`) is the pattern: `useWindowVirtualizer` (the page scrolls,
+  so the header can stick), spacer rows above and below to keep real `<table>` semantics,
+  rows measured (`measureElement`, falling back to the estimate when a row measures 0),
+  overscan 6 (12 dropped frames on fast wheel flicks), next page fetched 30 rows before the
+  end.
+- **Narrow screens:** columns give way so the table never scrolls sideways. Leave them out of
+  the DOM (a `max-width` media query hook) rather than hiding cells with CSS: a
+  `table-layout: fixed` table still reserves width for `display: none` cells and `<col>`s.
+  Widths go on the header cells (the fixed layout reads the first row).
+- **Wrapper:** `overflow-x-clip`, not the shadcn `Table`'s `overflow-x-auto` container, which
+  becomes the sticky header's scroll parent and stops it sticking.
 - Truncate long titles with `truncate` inside a `min-w-0` flex child; the full text is
   available on hover or in the detail view.
 
@@ -49,9 +60,14 @@ Labels are sentence case. Nothing smaller than 12px.
 
 ## Task detail
 
-- Opening a task from the list or board uses a side **Sheet** (Radix Dialog) about `max-w-xl`
-  wide, so the user keeps their place. The task also has its own URL for deep links from
-  email.
+- Opening a task from the list or board uses a side **Sheet** (Radix Dialog), `sm:max-w-2xl`,
+  so the user keeps their place. The open task is a search param (`?task=`): Back closes it
+  and the link can be shared. The task also has its own page for deep links from email
+  (`features/tasks/task-detail.tsx` is shared by both).
+- One form, one Save: edits collect, a sticky Save/Discard bar appears while dirty, and a
+  concurrent save shows the conflict view instead of overwriting (api-session rule 10).
+- Rows inside a narrow sheet: on phones a status shows its rail only (label `sr-only`), or the
+  title gets squeezed to nothing.
 - Overlay choice: Dialog for a focused input task; AlertDialog for destructive confirmation;
   Sheet for side detail and filters; Popover or HoverCard for small context. A modal is not
   the first answer: inline editing or a sheet usually serves better.

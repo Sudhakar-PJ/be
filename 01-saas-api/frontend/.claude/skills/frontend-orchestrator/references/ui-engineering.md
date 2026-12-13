@@ -43,7 +43,7 @@ Every data-driven component renders all four; never `null` or a blank area:
 | State | Where it lives |
 |---|---|
 | Server data (`/api/v1/...`) | TanStack Query only. Never copied into `useState` or a global store. Query keys start with the tenant: `['tenants', tenantId, 'tasks', filters]`, so switching workspace can never show another workspace's cache. |
-| View state a reload should keep (filters, search, sort, tab, cursor) | URL, through TanStack Router typed search params (`validateSearch` with zod). |
+| View state a reload should keep (filters, search, sort, tab, cursor) | URL, through TanStack Router typed search params (`validateSearch`). Validate by hand, not with zod: route options ship in the first-load bundle. **Return every key, `undefined` when missing or invalid**: the router spreads the validated result over the raw URL params, so a key left out keeps its raw, unchecked value (`router-core` `router.js`, `{ ...parentSearch, ...strictSearch }`). Navigate with only the keys in use, so unknown params don't ride along. |
 | Ephemeral UI (open/closed, draft text, hover) | `useState` in the component. A shared client store only for cross-component UI state that props can't reasonably carry. |
 
 Derive values during render instead of syncing them in effects.

@@ -28,7 +28,7 @@ import "@testing-library/jest-dom/vitest";
 import { afterAll, afterEach, beforeAll } from "vitest";
 import { server } from "./server";
 
-beforeAll(() => server.listen({ onUnhandledRequest: "error" }));  // unmocked call = failure
+beforeAll(() => server.listen({ onUnhandledFrame: "error" }));  // unmocked call = failure (MSW 3; was onUnhandledRequest in v2)
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 ```
@@ -69,6 +69,12 @@ export const problem = (status: number, code: string, extra: Partial<ApiProblemB
   );
 // validation: problem(422, "VALIDATION_ERROR", { errors: [{ field: "body.title", message: "Required" }] })
 ```
+
+**5b. Media queries:** jsdom has a real `matchMedia` that answers for a 1024px-wide window,
+so `max-width: 1279px` matches in tests. A test that needs a wide desktop (or a phone) stubs
+`window.matchMedia` with `vi.spyOn` and restores it after. jsdom applies no Tailwind CSS: a
+`hidden` class doesn't hide anything there, so use the `hidden` attribute (Tailwind's base
+styles enforce it) for things that must also leave the accessibility tree.
 
 **6. No snapshot tests of rendered markup.** They break on every styling change and catch
 nothing. Assert specific text, roles, states and calls. (`toMatchAriaSnapshot` belongs to the

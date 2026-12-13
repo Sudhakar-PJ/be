@@ -1,0 +1,34 @@
+# Disposable services for the E2E stack (npm run e2e:stack). Separate project, ports and
+# names from the backend's docker-compose.yml, so it never touches dev or test data.
+# Postgres keeps its data in tmpfs: every `docker compose up` after a `down` starts empty.
+name: docket-e2e
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    ports:
+      - "127.0.0.1:5434:5432"
+    environment:
+      - POSTGRES_USER=saas_owner
+      - POSTGRES_PASSWORD=docket_e2e_local
+      - POSTGRES_DB=docket_e2e
+    command:
+      ["postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"]
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U saas_owner -d docket_e2e"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:6380:6379"
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 15

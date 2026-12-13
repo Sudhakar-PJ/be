@@ -151,4 +151,28 @@ describe("email environment rules", () => {
     });
     expect(result.success).toBe(true);
   });
+
+  it("refuses RESEND_BASE_URL in production", () => {
+    const result = envSchema.safeParse({
+      ...base,
+      NODE_ENV: "production",
+      ENCRYPTION_MASTER_KEY: strongKey,
+      EMAIL_PROVIDER: "resend",
+      RESEND_API_KEY: "re_live",
+      RESEND_BASE_URL: "http://127.0.0.1:4199",
+    });
+    expect(result.success).toBe(false);
+    expect(JSON.stringify(result.error?.issues)).toContain("RESEND_BASE_URL");
+  });
+
+  it("accepts RESEND_BASE_URL outside production", () => {
+    const parsed = envSchema.parse({
+      ...base,
+      NODE_ENV: "development",
+      EMAIL_PROVIDER: "resend",
+      RESEND_API_KEY: "e2e",
+      RESEND_BASE_URL: "http://127.0.0.1:4199",
+    });
+    expect(parsed.RESEND_BASE_URL).toBe("http://127.0.0.1:4199");
+  });
 });

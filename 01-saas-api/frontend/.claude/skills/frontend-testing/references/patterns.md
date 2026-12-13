@@ -124,4 +124,4 @@ Install in `setup.ts` only what tests need: `navigator.locks` and `BroadcastChan
 - An unawaited `user.*` call.
 - `getBy*` used for something that appears asynchronously (use `findBy*`).
 - Real timers racing a debounce or refresh timer.
-- A handler that wasn't reset (`onUnhandledRequest: "error"` catches the opposite case).
+- A handler that wasn't reset (`onUnhandledFrame: "error"` catches the opposite case).

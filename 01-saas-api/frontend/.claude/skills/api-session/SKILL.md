@@ -84,8 +84,10 @@ the current route as a validated return URL (`owasp-security` `reference/spa.md`
 "session ended, sign in again" screen, not an error.
 
 **6. `X-Tenant-ID` comes from the URL.** The active workspace is the `workspaceId` route
-param (`/w/$workspaceId/…`); the client middleware reads it from the router, not from a
-global set elsewhere. Every workspace-scoped call needs it; `MISSING_TENANT_HEADER` /
+param (`/w/$workspaceId/…`). The spec declares `X-Tenant-ID` as a required header on every
+workspace endpoint, so the generated types make each call pass it explicitly:
+`params: { header: { "X-Tenant-ID": workspaceId } }`, the same id that starts the query key.
+There is no tenant middleware: a hidden default would only bypass that type check. Every workspace-scoped call needs it; `MISSING_TENANT_HEADER` /
 `INVALID_TENANT_ID` (400) mean a client bug. Switching workspace removes the old workspace's
 queries.
 
@@ -117,7 +119,15 @@ retry with the same key.
 **10. Task updates carry the version.** Send `If-Match: "v<version>"` (from the task's `ETag`
 header or `version` field). `412 PRECONDITION_FAILED` / `409 TASK_CONCURRENCY_CONFLICT`:
 refetch, show the conflict UI (theirs vs yours), let the user choose, then retry with the new
-version. Never resend the stale version (Notes §9).
+version. Never resend the stale version (Notes §9). As built in M9 (`features/tasks/task-form.ts`):
+the form keeps the version it was based on, sends only changed fields, and on a conflict
+merges three ways (loaded, yours, theirs) so only fields both sides changed need a choice.
+Save the merge against the *new* version explicitly: state set just before a submit is not
+visible to that submit's closure. `customFieldValues` replaces the whole set: send every key,
+including ones the form doesn't know.
+- The FREE plan allows 60 requests a minute per user. A screen that fans out (a task: task,
+  subtasks, links, activity, each linked task) adds up fast; show 429 in the section that
+  failed (with Retry-After), and keep `staleTime` so moving between tasks reuses the cache.
 
 **11. TanStack Query conventions.**
 - Keys come from `query-keys.ts`; every workspace key starts with `['w', tenantId, …]` so
@@ -125,6 +135,14 @@ version. Never resend the stale version (Notes §9).
 - The default `retry` function retries only network errors and the retryable codes in rule 8;
   never 4xx.
 - Sign-out (any kind) calls `queryClient.clear()`.
+- Queries run only while signed in: the client's default `enabled` checks the session, so a
+  mounted component can't refill the cache after sign-out. A query that must run signed out
+  (public pages) passes `enabled: true`.
+- Route `beforeLoad` code ships in the first-load bundle. A guard that needs a query whose
+  module brings zod (anything reading `responses.ts`) imports it on demand:
+  `const { workspacesQuery } = await import("@/features/workspaces/api")`.
+- `/tenants/{id}` routes take the workspace from the path: send no `X-Tenant-ID` there (the
+  spec types it as `never`). Every other workspace route needs it.
 - Lists use keyset pagination: `useInfiniteQuery` with `cursor` → `{ items, pageInfo }`
   (default page 20, max 100).
 - Never put tokens or show-once secrets in the cache.
@@ -166,5 +184,11 @@ Verified against the backend source on 2026-12-09:
 5. Releasing an Idempotency-Key after a 4xx is fire-and-forget (`redis.del(...).catch()` in
    `idempotency.ts`), so an instant resubmit can see `409 IDEMPOTENCY_IN_FLIGHT`. Rule 9
    treats it as retryable after a short wait.
-6. `X-Cache-Lookup: HIT-IDEMPOTENT` (idempotent replay) is not in the CORS exposed headers, so
+6. **`409 DEADLOCK_DETECTED`** (`Retry-After: 1`, `errorHandler.ts` PG 40P01) is retried like
+   `TRANSACTION_CONFLICT`; the tables above predate it.
+7. **No success response has a body schema** in the spec (2026-12-12: 69 of 69 2xx responses
+   are `content?: never`), so openapi-fetch types `data` as undefined. Rule 1's "never
+   hand-write a response type" can't hold until the backend documents them: see the backend
+   gaps in `FRONTEND_PLAN.md`.
+8. `X-Cache-Lookup: HIT-IDEMPOTENT` (idempotent replay) is not in the CORS exposed headers, so
    the client cannot tell a replay from a fresh 2xx. Treat both as success.
