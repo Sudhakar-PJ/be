@@ -58,6 +58,15 @@ export function showToast(show: (toast: typeof sonnerToast) => void) {
 /** An error toast: what happened, what to do, and the ID support needs. */
 export function notifyProblem(problem: ApiProblem) {
   const { title, detail } = problemMessage(problem);
+  problemToast(problem, title, detail);
+}
+
+/** An error toast headed by what didn't happen ("API-12 stayed in To do"), then why. */
+export function notifyFailure(title: string, problem: ApiProblem) {
+  problemToast(problem, title, problemSentence(problem));
+}
+
+function problemToast(problem: ApiProblem, title: string, detail: string | undefined) {
   showToast((toast) =>
     toast.error(title, {
       description: (

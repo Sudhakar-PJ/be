@@ -188,7 +188,7 @@ Verified against the backend source on 2026-12-09:
    `TRANSACTION_CONFLICT`; the tables above predate it.
 7. **No success response has a body schema** in the spec (2026-12-12: 69 of 69 2xx responses
    are `content?: never`), so openapi-fetch types `data` as undefined. Rule 1's "never
-   hand-write a response type" can't hold until the backend documents them: see the backend
-   gaps in `FRONTEND_PLAN.md`.
+   hand-write a response type" can't hold until the backend documents them: see
+   `BACKEND_GAPS.md`.
 8. `X-Cache-Lookup: HIT-IDEMPOTENT` (idempotent replay) is not in the CORS exposed headers, so
    the client cannot tell a replay from a fresh 2xx. Treat both as success.

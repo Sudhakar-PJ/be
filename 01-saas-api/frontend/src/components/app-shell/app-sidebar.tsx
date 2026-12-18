@@ -1,5 +1,5 @@
 import { Link, useMatchRoute, useParams } from "@tanstack/react-router";
-import { FolderKanbanIcon, LayoutDashboardIcon } from "lucide-react";
+import { FolderKanbanIcon, LayoutDashboardIcon, SettingsIcon } from "lucide-react";
 
 import {
   Sidebar,
@@ -14,12 +14,15 @@ import {
   SidebarRail,
 } from "@/components/ui/sidebar";
 
+import { useCurrentWorkspace } from "@/features/workspaces/use-current-workspace";
+
 import { UserMenu } from "./user-menu";
 import { WorkspaceSwitcher } from "./workspace-switcher";
 
 export function AppSidebar() {
   const matchRoute = useMatchRoute();
   const { workspaceId }: { workspaceId?: string } = useParams({ strict: false });
+  const canAdmin = !!useCurrentWorkspace()?.can.admin;
   return (
     <Sidebar collapsible="icon">
       <SidebarHeader>
@@ -61,6 +64,26 @@ export function AppSidebar() {
                       </Link>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
+                  {canAdmin && (
+                    <SidebarMenuItem>
+                      <SidebarMenuButton
+                        isActive={
+                          !!matchRoute({
+                            to: "/w/$workspaceId/settings",
+                            params: { workspaceId },
+                            fuzzy: true,
+                          })
+                        }
+                        tooltip="Settings"
+                        asChild
+                      >
+                        <Link to="/w/$workspaceId/settings/members" params={{ workspaceId }}>
+                          <SettingsIcon />
+                          <span>Settings</span>
+                        </Link>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  )}
                 </SidebarMenu>
               </nav>
             </SidebarGroupContent>

@@ -6,6 +6,7 @@ import {
   type UseMutationOptions,
 } from "@tanstack/react-query";
 import { useRouteContext } from "@tanstack/react-router";
+import { useMemo } from "react";
 
 import { unwrap } from "@/lib/api/client";
 import type { ApiProblem } from "@/lib/api/problem";
@@ -20,7 +21,7 @@ import {
 import { retryIdempotentWrite } from "@/lib/api/retry";
 import type { IssueType, TaskPriority, TaskStatus } from "@/lib/api/types";
 
-import { toListQuery, type TaskSearch } from "./search";
+import { filterableFields, toListQuery, type TaskSearch } from "./search";
 
 /** The backend's maximum: fewer round trips while scrolling a long list. */
 export const TASK_PAGE_SIZE = 100;
@@ -50,7 +51,7 @@ export function useTasks(
   return useInfiniteQuery({
     // `wait` holds the request back; otherwise the default (signed in) applies.
     ...(wait ? { enabled: false } : {}),
-    queryKey: qk.tasks(workspaceId, query),
+    queryKey: tasksKey(workspaceId, projectId, search, multiSelectKeys),
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ pageParam, signal }) =>
       readBody(
@@ -71,6 +72,31 @@ export function useTasks(
       ).data,
     getNextPageParam: (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),
   });
+}
+
+/** The cache key of one task list (a board column is a list with one status). */
+export function tasksKey(
+  workspaceId: string,
+  projectId: string,
+  search: TaskSearch,
+  multiSelectKeys: ReadonlySet<string>,
+) {
+  return qk.tasks(workspaceId, { projectId, ...toListQuery(search, multiSelectKeys) });
+}
+
+/**
+ * The custom fields the filters offer. A custom field filter waits for their definitions
+ * (`ready`): a multi-select filter is sent differently from a dropdown one.
+ */
+export function useFilterFields(workspaceId: string, projectId: string, search: TaskSearch) {
+  const customFields = useCustomFields(workspaceId, projectId);
+  const fields = useMemo(() => filterableFields(customFields.data), [customFields.data]);
+  const multiSelectKeys = useMemo(
+    () => new Set(fields.filter((f) => f.fieldType === "MULTI_SELECT").map((f) => f.fieldKey)),
+    [fields],
+  );
+  const ready = !search.cf || customFields.isSuccess || customFields.isError;
+  return { fields, multiSelectKeys, ready };
 }
 
 /** The workspace's custom fields plus this project's own. They change rarely. */

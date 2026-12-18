@@ -14,9 +14,9 @@ export function atLeast(role: WorkspaceRole, minimum: WorkspaceRole): boolean {
 export interface Permissions {
   /** Create and edit projects, tasks, comments. Not VIEWER. */
   edit: boolean;
-  /** Members, invitations, settings, tokens, webhooks, trash. ADMIN and OWNER. */
+  /** Invitations, settings, tokens, webhooks, trash. ADMIN and OWNER. */
   admin: boolean;
-  /** Transfer ownership, delete the workspace. OWNER only. */
+  /** Change roles, remove members, transfer ownership, delete the workspace. OWNER only. */
   own: boolean;
 }
 

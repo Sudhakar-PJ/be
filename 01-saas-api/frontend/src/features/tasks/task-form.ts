@@ -120,15 +120,15 @@ export function mergeFields(fields: readonly CustomField[]): MergeField[] {
 }
 
 /**
- * The PATCH body that turns `from` into `to`: only the fields that differ. Custom field
- * values replace the task's whole set, so when any differs the full set goes, starting from
- * what the task holds (keeping values of fields this form doesn't know).
+ * The PATCH body that turns `from` into `to`: only the fields that differ. The API merges
+ * `customFieldValues` into what the task holds, so only changed fields go, and a cleared one
+ * goes as null. Stored keys are never resent: one whose field was deleted in settings would
+ * make the API refuse the whole save (UNKNOWN_CUSTOM_FIELD).
  */
 export function changesBetween(
   from: TaskValues,
   to: TaskValues,
   fields: readonly CustomField[],
-  stored: Record<string, unknown>,
 ): TaskChanges {
   const changes: TaskChanges = {};
   if (!same(from.title, to.title)) changes.title = to.title.trim();
@@ -143,19 +143,15 @@ export function changesBetween(
     changes.estimatedHours = to.estimate.trim() ? Number(to.estimate) : null;
   }
   if (!same(from.logged, to.logged)) changes.loggedHours = Number(to.logged || 0);
-  if (fields.some((f) => !same(from.custom[f.fieldKey], to.custom[f.fieldKey]))) {
-    const known = new Set(fields.map((f) => f.fieldKey));
-    const all: Record<string, unknown> = Object.fromEntries(
-      Object.entries(stored).filter(([key]) => !known.has(key)),
-    );
-    for (const f of fields) {
-      const value = to.custom[f.fieldKey];
-      if (isEmpty(value)) continue;
-      else if (f.fieldType === "NUMBER") all[f.fieldKey] = Number(value);
-      else all[f.fieldKey] = typeof value === "string" ? value.trim() : value;
-    }
-    changes.customFieldValues = all;
+  const custom: Record<string, unknown> = {};
+  for (const f of fields) {
+    const value = to.custom[f.fieldKey];
+    if (same(from.custom[f.fieldKey], value)) continue;
+    if (isEmpty(value)) custom[f.fieldKey] = null;
+    else if (f.fieldType === "NUMBER") custom[f.fieldKey] = Number(value);
+    else custom[f.fieldKey] = typeof value === "string" ? value.trim() : value;
   }
+  if (Object.keys(custom).length) changes.customFieldValues = custom;
   return changes;
 }
 

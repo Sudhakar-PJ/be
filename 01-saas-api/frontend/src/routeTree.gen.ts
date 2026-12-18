@@ -23,11 +23,19 @@ import { Route as InvitationsTokenRouteImport } from './routes/invitations/$toke
 import { Route as AppWWorkspaceIdRouteImport } from './routes/_app/w/$workspaceId'
 import { Route as AppWorkspacesNewRouteImport } from './routes/_app/workspaces/new'
 import { Route as AppWWorkspaceIdIndexRouteImport } from './routes/_app/w/$workspaceId/index'
+import { Route as AppWWorkspaceIdSettingsRouteImport } from './routes/_app/w/$workspaceId/settings'
 import { Route as AppProjectsProjectIdTasksTaskIdRouteImport } from './routes/_app/projects/$projectId/tasks/$taskId'
 import { Route as AppWWorkspaceIdProjectsIndexRouteImport } from './routes/_app/w/$workspaceId/projects/index'
 import { Route as AppWWorkspaceIdProjectsProjectIdRouteImport } from './routes/_app/w/$workspaceId/projects/$projectId'
+import { Route as AppWWorkspaceIdSettingsIndexRouteImport } from './routes/_app/w/$workspaceId/settings/index'
+import { Route as AppWWorkspaceIdSettingsFieldsRouteImport } from './routes/_app/w/$workspaceId/settings/fields'
+import { Route as AppWWorkspaceIdSettingsGeneralRouteImport } from './routes/_app/w/$workspaceId/settings/general'
+import { Route as AppWWorkspaceIdSettingsMembersRouteImport } from './routes/_app/w/$workspaceId/settings/members'
+import { Route as AppWWorkspaceIdSettingsTokensRouteImport } from './routes/_app/w/$workspaceId/settings/tokens'
+import { Route as AppWWorkspaceIdSettingsWebhooksRouteImport } from './routes/_app/w/$workspaceId/settings/webhooks'
 import { Route as AppWWorkspaceIdProjectsProjectIdIndexRouteImport } from './routes/_app/w/$workspaceId/projects/$projectId/index'
 import { Route as AppWWorkspaceIdProjectsProjectIdAboutRouteImport } from './routes/_app/w/$workspaceId/projects/$projectId/about'
+import { Route as AppWWorkspaceIdProjectsProjectIdBoardRouteImport } from './routes/_app/w/$workspaceId/projects/$projectId/board'
 import { Route as AppWWorkspaceIdProjectsProjectIdTasksTaskIdRouteImport } from './routes/_app/w/$workspaceId/projects/$projectId/tasks/$taskId'
 
 const AppRoute = AppRouteImport.update({
@@ -98,6 +106,11 @@ const AppWWorkspaceIdIndexRoute = AppWWorkspaceIdIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AppWWorkspaceIdRoute,
 } as any)
+const AppWWorkspaceIdSettingsRoute = AppWWorkspaceIdSettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
+  getParentRoute: () => AppWWorkspaceIdRoute,
+} as any)
 const AppProjectsProjectIdTasksTaskIdRoute =
   AppProjectsProjectIdTasksTaskIdRouteImport.update({
     id: '/projects/$projectId/tasks/$taskId',
@@ -116,6 +129,42 @@ const AppWWorkspaceIdProjectsProjectIdRoute =
     path: '/projects/$projectId',
     getParentRoute: () => AppWWorkspaceIdRoute,
   } as any)
+const AppWWorkspaceIdSettingsIndexRoute =
+  AppWWorkspaceIdSettingsIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AppWWorkspaceIdSettingsRoute,
+  } as any)
+const AppWWorkspaceIdSettingsFieldsRoute =
+  AppWWorkspaceIdSettingsFieldsRouteImport.update({
+    id: '/fields',
+    path: '/fields',
+    getParentRoute: () => AppWWorkspaceIdSettingsRoute,
+  } as any)
+const AppWWorkspaceIdSettingsGeneralRoute =
+  AppWWorkspaceIdSettingsGeneralRouteImport.update({
+    id: '/general',
+    path: '/general',
+    getParentRoute: () => AppWWorkspaceIdSettingsRoute,
+  } as any)
+const AppWWorkspaceIdSettingsMembersRoute =
+  AppWWorkspaceIdSettingsMembersRouteImport.update({
+    id: '/members',
+    path: '/members',
+    getParentRoute: () => AppWWorkspaceIdSettingsRoute,
+  } as any)
+const AppWWorkspaceIdSettingsTokensRoute =
+  AppWWorkspaceIdSettingsTokensRouteImport.update({
+    id: '/tokens',
+    path: '/tokens',
+    getParentRoute: () => AppWWorkspaceIdSettingsRoute,
+  } as any)
+const AppWWorkspaceIdSettingsWebhooksRoute =
+  AppWWorkspaceIdSettingsWebhooksRouteImport.update({
+    id: '/webhooks',
+    path: '/webhooks',
+    getParentRoute: () => AppWWorkspaceIdSettingsRoute,
+  } as any)
 const AppWWorkspaceIdProjectsProjectIdIndexRoute =
   AppWWorkspaceIdProjectsProjectIdIndexRouteImport.update({
     id: '/',
@@ -126,6 +175,12 @@ const AppWWorkspaceIdProjectsProjectIdAboutRoute =
   AppWWorkspaceIdProjectsProjectIdAboutRouteImport.update({
     id: '/about',
     path: '/about',
+    getParentRoute: () => AppWWorkspaceIdProjectsProjectIdRoute,
+  } as any)
+const AppWWorkspaceIdProjectsProjectIdBoardRoute =
+  AppWWorkspaceIdProjectsProjectIdBoardRouteImport.update({
+    id: '/board',
+    path: '/board',
     getParentRoute: () => AppWWorkspaceIdProjectsProjectIdRoute,
   } as any)
 const AppWWorkspaceIdProjectsProjectIdTasksTaskIdRoute =
@@ -147,11 +202,19 @@ export interface FileRoutesByFullPath {
   '/invitations/$token': typeof InvitationsTokenRoute
   '/w/$workspaceId': typeof AppWWorkspaceIdRouteWithChildren
   '/workspaces/new': typeof AppWorkspacesNewRoute
+  '/w/$workspaceId/settings': typeof AppWWorkspaceIdSettingsRouteWithChildren
   '/w/$workspaceId/': typeof AppWWorkspaceIdIndexRoute
   '/projects/$projectId/tasks/$taskId': typeof AppProjectsProjectIdTasksTaskIdRoute
   '/w/$workspaceId/projects/$projectId': typeof AppWWorkspaceIdProjectsProjectIdRouteWithChildren
+  '/w/$workspaceId/settings/fields': typeof AppWWorkspaceIdSettingsFieldsRoute
+  '/w/$workspaceId/settings/general': typeof AppWWorkspaceIdSettingsGeneralRoute
+  '/w/$workspaceId/settings/members': typeof AppWWorkspaceIdSettingsMembersRoute
+  '/w/$workspaceId/settings/tokens': typeof AppWWorkspaceIdSettingsTokensRoute
+  '/w/$workspaceId/settings/webhooks': typeof AppWWorkspaceIdSettingsWebhooksRoute
   '/w/$workspaceId/projects/': typeof AppWWorkspaceIdProjectsIndexRoute
+  '/w/$workspaceId/settings/': typeof AppWWorkspaceIdSettingsIndexRoute
   '/w/$workspaceId/projects/$projectId/about': typeof AppWWorkspaceIdProjectsProjectIdAboutRoute
+  '/w/$workspaceId/projects/$projectId/board': typeof AppWWorkspaceIdProjectsProjectIdBoardRoute
   '/w/$workspaceId/projects/$projectId/': typeof AppWWorkspaceIdProjectsProjectIdIndexRoute
   '/w/$workspaceId/projects/$projectId/tasks/$taskId': typeof AppWWorkspaceIdProjectsProjectIdTasksTaskIdRoute
 }
@@ -168,8 +231,15 @@ export interface FileRoutesByTo {
   '/workspaces/new': typeof AppWorkspacesNewRoute
   '/w/$workspaceId': typeof AppWWorkspaceIdIndexRoute
   '/projects/$projectId/tasks/$taskId': typeof AppProjectsProjectIdTasksTaskIdRoute
+  '/w/$workspaceId/settings/fields': typeof AppWWorkspaceIdSettingsFieldsRoute
+  '/w/$workspaceId/settings/general': typeof AppWWorkspaceIdSettingsGeneralRoute
+  '/w/$workspaceId/settings/members': typeof AppWWorkspaceIdSettingsMembersRoute
+  '/w/$workspaceId/settings/tokens': typeof AppWWorkspaceIdSettingsTokensRoute
+  '/w/$workspaceId/settings/webhooks': typeof AppWWorkspaceIdSettingsWebhooksRoute
   '/w/$workspaceId/projects': typeof AppWWorkspaceIdProjectsIndexRoute
+  '/w/$workspaceId/settings': typeof AppWWorkspaceIdSettingsIndexRoute
   '/w/$workspaceId/projects/$projectId/about': typeof AppWWorkspaceIdProjectsProjectIdAboutRoute
+  '/w/$workspaceId/projects/$projectId/board': typeof AppWWorkspaceIdProjectsProjectIdBoardRoute
   '/w/$workspaceId/projects/$projectId': typeof AppWWorkspaceIdProjectsProjectIdIndexRoute
   '/w/$workspaceId/projects/$projectId/tasks/$taskId': typeof AppWWorkspaceIdProjectsProjectIdTasksTaskIdRoute
 }
@@ -188,11 +258,19 @@ export interface FileRoutesById {
   '/_app/': typeof AppIndexRoute
   '/_app/w/$workspaceId': typeof AppWWorkspaceIdRouteWithChildren
   '/_app/workspaces/new': typeof AppWorkspacesNewRoute
+  '/_app/w/$workspaceId/settings': typeof AppWWorkspaceIdSettingsRouteWithChildren
   '/_app/w/$workspaceId/': typeof AppWWorkspaceIdIndexRoute
   '/_app/projects/$projectId/tasks/$taskId': typeof AppProjectsProjectIdTasksTaskIdRoute
   '/_app/w/$workspaceId/projects/$projectId': typeof AppWWorkspaceIdProjectsProjectIdRouteWithChildren
+  '/_app/w/$workspaceId/settings/fields': typeof AppWWorkspaceIdSettingsFieldsRoute
+  '/_app/w/$workspaceId/settings/general': typeof AppWWorkspaceIdSettingsGeneralRoute
+  '/_app/w/$workspaceId/settings/members': typeof AppWWorkspaceIdSettingsMembersRoute
+  '/_app/w/$workspaceId/settings/tokens': typeof AppWWorkspaceIdSettingsTokensRoute
+  '/_app/w/$workspaceId/settings/webhooks': typeof AppWWorkspaceIdSettingsWebhooksRoute
   '/_app/w/$workspaceId/projects/': typeof AppWWorkspaceIdProjectsIndexRoute
+  '/_app/w/$workspaceId/settings/': typeof AppWWorkspaceIdSettingsIndexRoute
   '/_app/w/$workspaceId/projects/$projectId/about': typeof AppWWorkspaceIdProjectsProjectIdAboutRoute
+  '/_app/w/$workspaceId/projects/$projectId/board': typeof AppWWorkspaceIdProjectsProjectIdBoardRoute
   '/_app/w/$workspaceId/projects/$projectId/': typeof AppWWorkspaceIdProjectsProjectIdIndexRoute
   '/_app/w/$workspaceId/projects/$projectId/tasks/$taskId': typeof AppWWorkspaceIdProjectsProjectIdTasksTaskIdRoute
 }
@@ -210,11 +288,19 @@ export interface FileRouteTypes {
     | '/invitations/$token'
     | '/w/$workspaceId'
     | '/workspaces/new'
+    | '/w/$workspaceId/settings'
     | '/w/$workspaceId/'
     | '/projects/$projectId/tasks/$taskId'
     | '/w/$workspaceId/projects/$projectId'
+    | '/w/$workspaceId/settings/fields'
+    | '/w/$workspaceId/settings/general'
+    | '/w/$workspaceId/settings/members'
+    | '/w/$workspaceId/settings/tokens'
+    | '/w/$workspaceId/settings/webhooks'
     | '/w/$workspaceId/projects/'
+    | '/w/$workspaceId/settings/'
     | '/w/$workspaceId/projects/$projectId/about'
+    | '/w/$workspaceId/projects/$projectId/board'
     | '/w/$workspaceId/projects/$projectId/'
     | '/w/$workspaceId/projects/$projectId/tasks/$taskId'
   fileRoutesByTo: FileRoutesByTo
@@ -231,8 +317,15 @@ export interface FileRouteTypes {
     | '/workspaces/new'
     | '/w/$workspaceId'
     | '/projects/$projectId/tasks/$taskId'
+    | '/w/$workspaceId/settings/fields'
+    | '/w/$workspaceId/settings/general'
+    | '/w/$workspaceId/settings/members'
+    | '/w/$workspaceId/settings/tokens'
+    | '/w/$workspaceId/settings/webhooks'
     | '/w/$workspaceId/projects'
+    | '/w/$workspaceId/settings'
     | '/w/$workspaceId/projects/$projectId/about'
+    | '/w/$workspaceId/projects/$projectId/board'
     | '/w/$workspaceId/projects/$projectId'
     | '/w/$workspaceId/projects/$projectId/tasks/$taskId'
   id:
@@ -250,11 +343,19 @@ export interface FileRouteTypes {
     | '/_app/'
     | '/_app/w/$workspaceId'
     | '/_app/workspaces/new'
+    | '/_app/w/$workspaceId/settings'
     | '/_app/w/$workspaceId/'
     | '/_app/projects/$projectId/tasks/$taskId'
     | '/_app/w/$workspaceId/projects/$projectId'
+    | '/_app/w/$workspaceId/settings/fields'
+    | '/_app/w/$workspaceId/settings/general'
+    | '/_app/w/$workspaceId/settings/members'
+    | '/_app/w/$workspaceId/settings/tokens'
+    | '/_app/w/$workspaceId/settings/webhooks'
     | '/_app/w/$workspaceId/projects/'
+    | '/_app/w/$workspaceId/settings/'
     | '/_app/w/$workspaceId/projects/$projectId/about'
+    | '/_app/w/$workspaceId/projects/$projectId/board'
     | '/_app/w/$workspaceId/projects/$projectId/'
     | '/_app/w/$workspaceId/projects/$projectId/tasks/$taskId'
   fileRoutesById: FileRoutesById
@@ -368,6 +469,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppWWorkspaceIdIndexRouteImport
       parentRoute: typeof AppWWorkspaceIdRoute
     }
+    '/_app/w/$workspaceId/settings': {
+      id: '/_app/w/$workspaceId/settings'
+      path: '/settings'
+      fullPath: '/w/$workspaceId/settings'
+      preLoaderRoute: typeof AppWWorkspaceIdSettingsRouteImport
+      parentRoute: typeof AppWWorkspaceIdRoute
+    }
     '/_app/projects/$projectId/tasks/$taskId': {
       id: '/_app/projects/$projectId/tasks/$taskId'
       path: '/projects/$projectId/tasks/$taskId'
@@ -389,6 +497,48 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppWWorkspaceIdProjectsProjectIdRouteImport
       parentRoute: typeof AppWWorkspaceIdRoute
     }
+    '/_app/w/$workspaceId/settings/': {
+      id: '/_app/w/$workspaceId/settings/'
+      path: '/'
+      fullPath: '/w/$workspaceId/settings/'
+      preLoaderRoute: typeof AppWWorkspaceIdSettingsIndexRouteImport
+      parentRoute: typeof AppWWorkspaceIdSettingsRoute
+    }
+    '/_app/w/$workspaceId/settings/fields': {
+      id: '/_app/w/$workspaceId/settings/fields'
+      path: '/fields'
+      fullPath: '/w/$workspaceId/settings/fields'
+      preLoaderRoute: typeof AppWWorkspaceIdSettingsFieldsRouteImport
+      parentRoute: typeof AppWWorkspaceIdSettingsRoute
+    }
+    '/_app/w/$workspaceId/settings/general': {
+      id: '/_app/w/$workspaceId/settings/general'
+      path: '/general'
+      fullPath: '/w/$workspaceId/settings/general'
+      preLoaderRoute: typeof AppWWorkspaceIdSettingsGeneralRouteImport
+      parentRoute: typeof AppWWorkspaceIdSettingsRoute
+    }
+    '/_app/w/$workspaceId/settings/members': {
+      id: '/_app/w/$workspaceId/settings/members'
+      path: '/members'
+      fullPath: '/w/$workspaceId/settings/members'
+      preLoaderRoute: typeof AppWWorkspaceIdSettingsMembersRouteImport
+      parentRoute: typeof AppWWorkspaceIdSettingsRoute
+    }
+    '/_app/w/$workspaceId/settings/tokens': {
+      id: '/_app/w/$workspaceId/settings/tokens'
+      path: '/tokens'
+      fullPath: '/w/$workspaceId/settings/tokens'
+      preLoaderRoute: typeof AppWWorkspaceIdSettingsTokensRouteImport
+      parentRoute: typeof AppWWorkspaceIdSettingsRoute
+    }
+    '/_app/w/$workspaceId/settings/webhooks': {
+      id: '/_app/w/$workspaceId/settings/webhooks'
+      path: '/webhooks'
+      fullPath: '/w/$workspaceId/settings/webhooks'
+      preLoaderRoute: typeof AppWWorkspaceIdSettingsWebhooksRouteImport
+      parentRoute: typeof AppWWorkspaceIdSettingsRoute
+    }
     '/_app/w/$workspaceId/projects/$projectId/': {
       id: '/_app/w/$workspaceId/projects/$projectId/'
       path: '/'
@@ -403,6 +553,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppWWorkspaceIdProjectsProjectIdAboutRouteImport
       parentRoute: typeof AppWWorkspaceIdProjectsProjectIdRoute
     }
+    '/_app/w/$workspaceId/projects/$projectId/board': {
+      id: '/_app/w/$workspaceId/projects/$projectId/board'
+      path: '/board'
+      fullPath: '/w/$workspaceId/projects/$projectId/board'
+      preLoaderRoute: typeof AppWWorkspaceIdProjectsProjectIdBoardRouteImport
+      parentRoute: typeof AppWWorkspaceIdProjectsProjectIdRoute
+    }
     '/_app/w/$workspaceId/projects/$projectId/tasks/$taskId': {
       id: '/_app/w/$workspaceId/projects/$projectId/tasks/$taskId'
       path: '/tasks/$taskId'
@@ -413,8 +570,33 @@ declare module '@tanstack/react-router' {
   }
 }
 
+interface AppWWorkspaceIdSettingsRouteChildren {
+  AppWWorkspaceIdSettingsFieldsRoute: typeof AppWWorkspaceIdSettingsFieldsRoute
+  AppWWorkspaceIdSettingsGeneralRoute: typeof AppWWorkspaceIdSettingsGeneralRoute
+  AppWWorkspaceIdSettingsMembersRoute: typeof AppWWorkspaceIdSettingsMembersRoute
+  AppWWorkspaceIdSettingsTokensRoute: typeof AppWWorkspaceIdSettingsTokensRoute
+  AppWWorkspaceIdSettingsWebhooksRoute: typeof AppWWorkspaceIdSettingsWebhooksRoute
+  AppWWorkspaceIdSettingsIndexRoute: typeof AppWWorkspaceIdSettingsIndexRoute
+}
+
+const AppWWorkspaceIdSettingsRouteChildren: AppWWorkspaceIdSettingsRouteChildren =
+  {
+    AppWWorkspaceIdSettingsFieldsRoute: AppWWorkspaceIdSettingsFieldsRoute,
+    AppWWorkspaceIdSettingsGeneralRoute: AppWWorkspaceIdSettingsGeneralRoute,
+    AppWWorkspaceIdSettingsMembersRoute: AppWWorkspaceIdSettingsMembersRoute,
+    AppWWorkspaceIdSettingsTokensRoute: AppWWorkspaceIdSettingsTokensRoute,
+    AppWWorkspaceIdSettingsWebhooksRoute: AppWWorkspaceIdSettingsWebhooksRoute,
+    AppWWorkspaceIdSettingsIndexRoute: AppWWorkspaceIdSettingsIndexRoute,
+  }
+
+const AppWWorkspaceIdSettingsRouteWithChildren =
+  AppWWorkspaceIdSettingsRoute._addFileChildren(
+    AppWWorkspaceIdSettingsRouteChildren,
+  )
+
 interface AppWWorkspaceIdProjectsProjectIdRouteChildren {
   AppWWorkspaceIdProjectsProjectIdAboutRoute: typeof AppWWorkspaceIdProjectsProjectIdAboutRoute
+  AppWWorkspaceIdProjectsProjectIdBoardRoute: typeof AppWWorkspaceIdProjectsProjectIdBoardRoute
   AppWWorkspaceIdProjectsProjectIdIndexRoute: typeof AppWWorkspaceIdProjectsProjectIdIndexRoute
   AppWWorkspaceIdProjectsProjectIdTasksTaskIdRoute: typeof AppWWorkspaceIdProjectsProjectIdTasksTaskIdRoute
 }
@@ -423,6 +605,8 @@ const AppWWorkspaceIdProjectsProjectIdRouteChildren: AppWWorkspaceIdProjectsProj
   {
     AppWWorkspaceIdProjectsProjectIdAboutRoute:
       AppWWorkspaceIdProjectsProjectIdAboutRoute,
+    AppWWorkspaceIdProjectsProjectIdBoardRoute:
+      AppWWorkspaceIdProjectsProjectIdBoardRoute,
     AppWWorkspaceIdProjectsProjectIdIndexRoute:
       AppWWorkspaceIdProjectsProjectIdIndexRoute,
     AppWWorkspaceIdProjectsProjectIdTasksTaskIdRoute:
@@ -435,12 +619,14 @@ const AppWWorkspaceIdProjectsProjectIdRouteWithChildren =
   )
 
 interface AppWWorkspaceIdRouteChildren {
+  AppWWorkspaceIdSettingsRoute: typeof AppWWorkspaceIdSettingsRouteWithChildren
   AppWWorkspaceIdIndexRoute: typeof AppWWorkspaceIdIndexRoute
   AppWWorkspaceIdProjectsProjectIdRoute: typeof AppWWorkspaceIdProjectsProjectIdRouteWithChildren
   AppWWorkspaceIdProjectsIndexRoute: typeof AppWWorkspaceIdProjectsIndexRoute
 }
 
 const AppWWorkspaceIdRouteChildren: AppWWorkspaceIdRouteChildren = {
+  AppWWorkspaceIdSettingsRoute: AppWWorkspaceIdSettingsRouteWithChildren,
   AppWWorkspaceIdIndexRoute: AppWWorkspaceIdIndexRoute,
   AppWWorkspaceIdProjectsProjectIdRoute:
     AppWWorkspaceIdProjectsProjectIdRouteWithChildren,

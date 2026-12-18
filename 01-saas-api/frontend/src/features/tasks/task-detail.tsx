@@ -449,7 +449,7 @@ function TaskForm({
     form.handleSubmit((values) => {
       if (update.isPending) return;
       const fromValues = taskToValues(from, fields);
-      const changes = changesBetween(fromValues, values, fields, from.customFieldValues);
+      const changes = changesBetween(fromValues, values, fields);
       if (Object.keys(changes).length === 0) {
         form.reset(fromValues);
         return;

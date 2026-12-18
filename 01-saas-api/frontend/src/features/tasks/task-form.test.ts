@@ -27,7 +27,7 @@ describe("task form values", () => {
       custom: { env: "staging", points: "3" },
     });
 
-    expect(changesBetween(before, before, fields, t.customFieldValues)).toEqual({});
+    expect(changesBetween(before, before, fields)).toEqual({});
 
     const after = {
       ...before,
@@ -35,11 +35,11 @@ describe("task form values", () => {
       estimate: "",
       custom: { env: "prod", points: "" },
     };
-    expect(changesBetween(before, after, fields, t.customFieldValues)).toEqual({
+    expect(changesBetween(before, after, fields)).toEqual({
       title: "Rotate keys now",
       estimatedHours: null,
-      // The whole set goes, keeping a field this form doesn't know; cleared ones are dropped.
-      customFieldValues: { legacy: "kept", env: "prod" },
+      // The API merges: changed fields only, a cleared one as null, never the stored "legacy".
+      customFieldValues: { env: "prod", points: null },
     });
   });
 
@@ -50,7 +50,6 @@ describe("task form values", () => {
       before,
       { ...before, dueDate: "2026-04-01", logged: "2", custom: { points: "5" } },
       fields,
-      {},
     );
     expect(changes.dueDate).toBe(new Date(2026, 3, 1, 23, 59, 59).toISOString());
     expect(changes.loggedHours).toBe(2);

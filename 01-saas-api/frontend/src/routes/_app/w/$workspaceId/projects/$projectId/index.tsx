@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { ListTodoIcon, PlusIcon } from "lucide-react";
-import { useCallback, useMemo } from "react";
+import { useCallback } from "react";
 
 import { ErrorState } from "@/components/states/error-state";
 import { Button } from "@/components/ui/button";
@@ -14,11 +14,10 @@ import {
 } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useProject, useWorkspaceMembers } from "@/features/projects/api";
-import { useCustomFields, useTasks } from "@/features/tasks/api";
+import { useFilterFields, useTasks } from "@/features/tasks/api";
 import { CreateTaskDialog } from "@/features/tasks/create-task-dialog";
 import {
   activeFilters,
-  filterableFields,
   hasFilters,
   parseTaskSearch,
   type TaskSearch,
@@ -48,16 +47,11 @@ function Tasks({ workspaceId, project }: { workspaceId: string; project: Project
   const navigate = Route.useNavigate();
   const workspace = useCurrentWorkspace();
   const members = useWorkspaceMembers(workspaceId);
-  const customFields = useCustomFields(workspaceId, project.id);
-  const filterFields = useMemo(() => filterableFields(customFields.data), [customFields.data]);
-  const multiSelectKeys = useMemo(
-    () =>
-      new Set(filterFields.filter((f) => f.fieldType === "MULTI_SELECT").map((f) => f.fieldKey)),
-    [filterFields],
-  );
-  // A custom field filter waits for the field definitions: a multi-select filter is sent
-  // differently from a dropdown one.
-  const ready = !search.cf || customFields.isSuccess || customFields.isError;
+  const {
+    fields: filterFields,
+    multiSelectKeys,
+    ready,
+  } = useFilterFields(workspaceId, project.id, search);
   const tasks = useTasks(workspaceId, project.id, search, multiSelectKeys, { wait: !ready });
   const archived = project.status === "ARCHIVED";
   const canCreate = !!workspace?.can.edit && !archived;

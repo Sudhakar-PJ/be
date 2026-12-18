@@ -327,7 +327,7 @@ describe("task detail", () => {
     );
   });
 
-  it("edits custom fields, sending the whole set", async () => {
+  it("edits custom fields, sending only the changed one", async () => {
     const env = customField({ fieldKey: "env", options: ["staging", "production"] });
     const t = task({ customFieldValues: { env: "staging", legacy: 1 } });
     const state = backend("MEMBER", [t], { fields: [env] });
@@ -338,7 +338,7 @@ describe("task detail", () => {
 
     await screen.findByText("Saved");
     expect(state.patches[0]?.body).toEqual({
-      customFieldValues: { legacy: 1, env: "production" },
+      customFieldValues: { env: "production" },
     });
   });
 

@@ -128,6 +128,20 @@ Create endpoints for projects, tasks, access tokens and webhooks accept an `Idem
 
 Task edits send the task's `version` (§9). A `409 TASK_CONCURRENCY_CONFLICT` or `412 PRECONDITION_FAILED` means someone else changed it: refetch, show the user their values next to the current ones, and let them choose. Never resend the old version, and never overwrite silently.
 
+## Partial updates that merge
+
+`PATCH /tasks/{id}` merges `customFieldValues` into the stored object (`||` in SQL). Send only
+the keys that changed, `null` to clear one; never echo stored keys back (a key whose field was
+deleted fails the whole request with `UNKNOWN_CUSTOM_FIELD`). Check how the backend applies a
+nested object before deciding whether to send the full set or a diff.
+
+## Invitation links
+
+`POST /tenants/{id}/invitations` returns the raw `inviteToken` (also emailed). The members
+page offers "Copy invite link" once, from component state, for an email that doesn't arrive;
+treat it like a show-once secret for storage (never the query cache, URL or logs), without
+the confirm dialog: it only works for the invited address.
+
 ## Sensitive flows
 
 Read [references/sensitive-flows.md](references/sensitive-flows.md) when a form needs the current password (`REAUTH_REQUIRED`), or shows a secret once (backup codes, TOTP secret/QR, `whsec_` webhook secret, access token).

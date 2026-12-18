@@ -99,6 +99,16 @@ The board is the app's main gesture surface. Apply the phases above to dnd-kit:
 - **Status change by drag** is an optimistic update: the card stays where it was dropped, and on a server error it returns to its column. The return is a state correction, so it moves with the same short `ease-out` transition, then the error toast explains.
 - **Hover and lift:** no scale or shadow growth on hover. While dragging, a slightly raised shadow on the dragged card is state indication and is fine.
 - **Reduced motion:** tracking stays; sibling shuffles and the drop settle become instant.
+- **As built (M10, `features/tasks/task-board.tsx`):** `DragOverlay` with `MouseSensor`
+  (8 px), `TouchSensor` (200 ms press, 6 px tolerance) and `KeyboardSensor` (Space only, so
+  Enter keeps opening the task; `scrollBehavior: "instant"`). Drop: 200 ms
+  `cubic-bezier(0.23, 1, 0.32, 1)`; `dropAnimation={null}` for keyboard drops and reduced
+  motion. A refused move returns without a transition: the card changes list, so animating
+  it would need a FLIP across columns; the toast explains instead.
+- **Focus after a keyboard drop:** the card is redrawn in its new column, so dnd-kit's own
+  focus restore finds a detached element. Focus the new card's handle when it mounts (only if
+  focus is on `body`), and keep that intent until the save settles: a refused save redraws it
+  once more.
 
 ## Touch checklist
 

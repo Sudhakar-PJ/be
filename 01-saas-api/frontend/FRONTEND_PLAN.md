@@ -74,61 +74,10 @@ matter: `localhost` on different ports is the same site.
 | Drag and drop | dnd-kit (board) |
 | Tests | Vitest + Testing Library + MSW; Playwright (`@playwright/test`) for end-to-end |
 
-## Backend gaps found while planning
+## Backend gaps
 
-- **Task list has no sort** (found in M8). `GET /tasks` always orders by `created_at DESC`
-  (the keyset cursor is built on it), so the list can't sort by priority, due date or
-  status. Sorting the loaded pages in the browser would be wrong once there's a second
-  page, so M8 ships newest-first only. Needs a `sort` parameter with a cursor per sort key.
-- **Task filters take one value each** (found in M8). `status`, `priority` and `issueType`
-  accept a single value, so "all open tasks" (everything but Done and Canceled) isn't one
-  query. The filter controls are single-choice to match.
-- **No total count on task lists** (found in M8). `pageInfo` has no total, so the list says
-  "300 tasks so far" while pages are still to come, not "300 of 2,140".
-- **Archived projects still accept tasks** (found in M8). `POST /tasks` doesn't check the
-  project's status. The UI offers no New task in an archived project; the API would still
-  take one.
-- **FREE plan rate limit is tight for the app** (found in M9). `PLAN_RATE_LIMITS.FREE` is 60
-  requests a minute per user. Opening one task fetches the task, subtasks, links, activity and
-  each linked task (5–8 requests), so triaging a dozen tasks a minute, or a few reloads, hits
-  429. The sections then say "too many requests" with a retry, but it shows up in normal
-  use. Consider a higher FREE budget for reads, or the next item.
-- **Relations carry only task IDs** (found in M9). `GET /tasks/{id}/relations` returns IDs, so
-  the UI fetches each linked task to show its number and title (one request per link).
-  Embedding `{number, title, projectId, status}` of the other task would make it one request.
-- **Project list can't filter by status** (found in M7). `GET /projects` has only `cursor`
-  and `limit`, so archived projects are listed with active ones (marked and muted).
-- **Workspace summary counts private projects** (found in M7). `GET /tenants/{id}` counts
-  `projects` outside the user's RLS context, so the overview's project count includes
-  private projects the viewer can't open, and reveals that they exist.
-- **Member lists are database rows** (found in M7): `GET /tenants/{id}/members` and
-  `GET /projects/{id}/members` send snake_case; batch 1 of the response schemas should map them.
-
-- **Duplicate workspace slug** (found in M5) returns the generic `409 RESOURCE_CONFLICT`
-  (Postgres 23505), not a specific code. The create form maps it to the short-name field,
-  which is right today only because the slug is the one unique column on that insert.
-- **No Idempotency-Key on `POST /tenants`** (found in M5). A retried create after a lost
-  response makes a second workspace; the form only prevents double submits.
-
-- **Workspace security policies are read-only.** The tenant has `enforce_2fa` and
-  `sso_required`, but `PATCH /tenants/:id` only accepts `name`; no endpoint sets the
-  policies or allowed email domains. M12 shows them read-only until the backend adds one.
-- **Custom field definitions** can be created and deleted, not edited (no PATCH).
-- **No audit-log endpoint** for workspace admins (the audit module has no routes). Only the
-  user's own security events are readable (`GET /users/me/security-events`).
-- **SSO callback** returns JSON to the API URL (integration notes §7): SSO waits on that.
-- **Readiness body is undocumented** (found in M0). `GET /ready` and `/health/ready` return
-  the `checkReadiness()` result (overall status plus PostgreSQL and Redis checks) with 200 or
-  503, but `src/docs/openapi.ts` declares no response schema, so the generated client types
-  the body as unknown. The status widget shows only ready/not ready until a schema is added.
-  The 503 body is that same object, not RFC 9457 problem details.
-- **No success response body is documented** (found in M2). In `src/docs/openapi.ts` the
-  `op()` helper emits `success` as a description only, so all 69 2xx responses in
-  `/openapi.json` have no content schema and the generated client types every response
-  body as undefined. Requests, parameters and errors are typed; responses are not. M2 only
-  needs the token (`data.accessToken`), read with a runtime check. **Decide before M4:**
-  add response schemas to the backend spec (preferred: types stay generated), or validate
-  each response in the frontend with zod schemas written by hand.
+Moved to [`BACKEND_GAPS.md`](BACKEND_GAPS.md), grouped by severity. Add new ones there at the
+end of each module.
 
 ---
 
@@ -283,7 +232,7 @@ and a **conflict view** on 409/412 (show both, let the user choose); subtasks; r
 **Done when:** a concurrent edit in another tab produces the conflict view, never a silent
 overwrite; the email deep link opens the right workspace and task.
 
-**Status (2026-12-13): built, awaiting review.** A title in the list opens the task in a side
+**Status (2026-12-13): approved 2026-12-18.** A title in the list opens the task in a side
 sheet (`?task=` in the URL, so Back closes it and the link can be shared; the row is marked);
 "Open as page" goes to `/w/$workspaceId/projects/$projectId/tasks/$taskId`. The email link
 `/projects/$projectId/tasks/$taskId?workspace=` redirects there (the workspace guard checks
@@ -318,21 +267,143 @@ keyboard moving, same filters as the list.
 **Done when:** drag and keyboard moves both work; a failed move snaps back with a toast;
 motion follows `animate` (no bounce, short); E2E covers a move.
 
+**Status (2026-12-18): approved 2026-12-18.** A **Board** tab beside List (M8's "Tasks"
+tab, renamed) and About (`/w/$workspaceId/projects/$projectId/board`); the tabs carry the
+filters across. Six columns,
+one per status, each its own list (newest first, 100 at a time, "Show more"), with the list's
+filters except status (the columns are the statuses). Cards: ID, type tag, title (three lines
+at most), priority, due date (overdue marked), assignee initials; a click opens the task in
+the side sheet, as in the list. Moving (`@dnd-kit/core` 6.3.1): mouse after 8 px of travel,
+touch after a 200 ms press, keyboard on the title link (Space picks up, left and right arrows
+change column, Space drops, Escape cancels; Enter still opens the task), with screen reader
+announcements in Docket's words. A move shows at once and saves only `status` with
+`If-Match`; nothing else is refetched (6 list requests per board load, none per move). If the
+save is refused the card goes back and a toast says why (open subtasks in the detail's words);
+on 412, if the other save left the status alone the move is retried on the new version,
+otherwise the card goes where the other person put it, with a toast. Focus follows a
+keyboard-moved card to its new column. Viewers and archived projects can open cards, not move
+them. Motion: the lifted copy follows the pointer with a raised shadow; a pointer drop settles
+in 200 ms ease-out; keyboard drops and reduced motion don't animate. A refused move returns
+without animation (the toast explains); `animate` asks for a short return transition, left
+out because the card changes column (it would need a FLIP across lists).
+Found and fixed on the way: visually hidden text in off-screen columns stretched the page to
+2,057 px (absolute elements escape an unpositioned scroll container); a card redrawn in its
+new column lost keyboard focus.
+Checks: 466 unit tests (7 for the board: columns and filters, keyboard move with If-Match and
+no refetch, Escape, a refused move, 412 retried, 412 moved elsewhere, viewer). In a real
+browser (Chromium, API faked with Playwright routes, nothing written): mouse drag, keyboard
+moves including one that scrolls the board to Canceled, the refused move, Enter opening the
+sheet, light and dark, worst-case data (255-character mixed-script and unbroken titles, long
+names, 130 tasks in a column) at 1440/375/320 px with no page overflow, reduced motion. **Not
+run:** the E2E journey `e2e/tests/tasks/board.spec.ts` (mouse move, keyboard move, refused
+move, each checked through the API) needs the local Docker stack, and Docker isn't installed
+on this machine. Touch drag not tried on a real phone.
+
 ### M11. Workspace admin: people
 Members and roles, remove member, transfer ownership, invitations (send, list, revoke),
 project members.
 **Done when:** OWNER/ADMIN only; the sole-owner and self-demotion cases show clear messages.
+
+**Status (2026-12-18): approved by PJ 2026-12-18.** **Settings** in the sidebar for owners and
+admins (`/w/$workspaceId/settings`, which opens Members; M12–M14 add their pages under it).
+Members and viewers who open the URL are told only owners and admins can. The Members page:
+- **Invitations** first (the frequent task): email and role (Admin, Member, Viewer; owners
+  are made from members), with the address checked against the members first. After a send,
+  "Copy invite link" is offered once for an email that doesn't arrive: the token lives in
+  component state only, never the query cache (checked by a test, which also checks the
+  list's token hash isn't kept). Pending invitations with inviter, role and expiry, and
+  Withdraw (one already used or expired just leaves the list, with a note).
+- **Members**: name, email, joined, role. Owners change a role from the row (at once, with a
+  toast); making someone an owner, lowering your own role, removing someone, leaving and
+  transferring ownership ask first, in plain words about what changes. The only owner who
+  tries to lower their role or leave is told why not and what to do (no button to try);
+  `LAST_OWNER_REQUIRED` from the server (another owner left meanwhile) shows the same words.
+  After a change to your own role the role is refetched, so the page shows what you can do
+  now; leaving drops the workspace from the app and goes home. Admins see the list
+  read-only, with a line saying only owners change roles.
+- Project members were done in M7 (a project's About tab).
+Checks: 486 unit tests (13 for members: role change, sole owner both ways, self-demotion and
+its refetch, last-owner race, make owner, remove, transfer, leave, admin view, member
+blocked, invite with link and cache check, already a member, pending conflict, withdraw and
+already used). In Chromium with a faked API: owner, admin and member views; light and dark;
+1440, 375 and 320 px with 44 members, a 67-character name and a 100-character email: no page
+overflow. Found and fixed there: the Send button sat 4 px off the inputs, and focus was lost
+after a send (now back on Email). No E2E journey for this module: it needs Docker.
 
 ### M12. Workspace admin: configuration
 Workspace name; custom field definitions (create, delete; no edit, backend gap); security
 policies shown **read-only** (backend gap).
 **Done when:** custom fields created here appear in task forms and filters.
 
+**Status (2026-12-18): approved by PJ 2026-12-18.** Settings now has tabs: Members, General,
+Custom fields (owners and admins; the M11 layout checks the role).
+- **General:** rename the workspace (2–100 characters). The sidebar, switcher and page
+  titles show the new name at once. **Security** shows two-factor and single sign-on as On or
+  Off, with what each means for members, read-only ("These can't be changed in the app yet").
+- **Custom fields:** every field in the workspace, grouped "All projects" then "Only in
+  <project>": name, key, type, options (first five, then "and N more"), Required. **New
+  field**: name, key (follows the name until edited), type, which projects it applies to,
+  options for dropdown and multi-select (one per line, up to 100, each once), Required.
+  The form refuses a key that another field on the same tasks already uses, across scopes
+  (the API only checks within one; see `BACKEND_GAPS.md`). **Delete** asks first, and says that
+  values stay stored with the tasks. Creating or deleting refreshes every project's fields,
+  so task forms and filters change without a reload (tested: a field made in settings shows
+  as a filter on a project page that had already loaded its fields).
+- **Fixed in M9's task form:** the API *merges* `customFieldValues` into what a task holds
+  (`custom_field_values || $new`). The form sent the whole set, keeping stored keys it didn't
+  know and leaving cleared ones out. So a cleared value came back, and once a field is
+  deleted (possible from M12 on) every custom-field edit on a task that still had its value
+  failed with `UNKNOWN_CUSTOM_FIELD`. Now only changed fields go, a cleared one as `null`.
+Checks: 502 unit tests (9 new for settings, 2 task-form tests updated for the merge). In
+Chromium with a faked API: light and dark at 1440, 375 and 320 px with an 89-character
+workspace name, a 50-character field name and key, 100 long options and a field whose
+project is in the trash: no page overflow. Found and fixed there: focus fell to the page
+after a delete (now the section heading), a short key broke mid-word, and the project picker
+spilled out of the dialog with a long project name (now as wide as the field, names wrap).
+No E2E journey: it needs Docker.
+
 ### M13. Workspace admin: integrations
 Access tokens (scopes; raw token shown once), webhooks (https-only URL check, secret shown
 once, delivery log, rotate secret, edit, delete, "URL must be public" for failing deliveries).
 **Done when:** shown-once secrets never land in the query cache or logs and are cleared when
 the dialog closes; the user must confirm they saved them.
+
+**Status (2026-12-18): built, awaiting review.** Two more settings tabs, **Access tokens** and
+**Webhooks** (owners and admins).
+- **Access tokens:** everyone's tokens (admins see all), newest first: name, preview, access
+  in words ("Tasks: read and write · Projects: read", or "Full access"), who made it,
+  created, last used, expiry; Revoked and Expired marked. **New token**: name, expiry (30 or
+  90 days, 1 year, never), full access or per area (tasks, projects, members, webhooks: no
+  access, read, read and write). **Revoke** asks first, naming whose token it is.
+- **Webhooks:** URL, events, Active or Paused, and a warning once deliveries fail ("The last
+  3 deliveries failed. It pauses after 10 in a row"; "Paused after 10 failed deliveries in a
+  row… then resume"). **New / Edit** (URL and events; edit sends only what changed),
+  **Pause / Resume**, **Rotate signing secret** (asks first: the old one stops at once),
+  **Delete**, and **Deliveries**: a side sheet with status, event, attempt, time, duration,
+  the error, and the payload. A delivery blocked because the URL resolved to a private
+  address says "The URL must be public". The URL field refuses non-https, localhost,
+  `.local`/`.internal` names and private IP literals before sending; the API's own refusal
+  lands on the same field.
+- **Shown-once secrets** (raw token, signing secret on create and rotate) appear in one
+  dialog (`components/secret-dialog.tsx`): Copy, and "Done" only after "I've saved it";
+  Escape and outside clicks don't close it. The secret goes from the response straight into
+  that dialog's state: not the query cache, and not the mutation's result either (the
+  mutation cache keeps results for minutes). Tests check both caches after each secret.
+  M11's invite link now works the same way (it went through the mutation result).
+- **No Idempotency-Key** on token and webhook creates, on purpose: the API caches a keyed
+  response for 24 hours, secret included (backend gap below). The button is disabled while
+  the request runs instead.
+- Decision for PJ: these pages follow the plan (owners and admins). Members can make tokens
+  through the API but have no page for their own; it could be an "Access tokens" tab open to
+  members, or part of M15.
+Checks: 522 unit tests (8 new; the invite test now checks the mutation cache too). In
+Chromium with a faked API: light and dark at 1440, 375 and 320 px with a long token name, a
+220-character webhook URL and every event: no page overflow, no console errors. The secret
+dialog stayed open on Escape, Copy put the secret on the clipboard, and after Done the
+secret was in neither the page nor the URL and focus was back on "New token" / "New
+webhook". Found and fixed there: on narrow screens a webhook's buttons squeezed its URL into
+a sliver (actions now go under it), and the open settings tab could be scrolled out of view.
+No E2E journey: it needs Docker.
 
 ### M14. Workspace admin: data
 Trash with restore (parent-deleted and key-conflict cases), workspace export download

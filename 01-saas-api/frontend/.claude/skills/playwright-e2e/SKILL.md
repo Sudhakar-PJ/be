@@ -123,6 +123,10 @@ Code shape: [references/fixtures.md](references/fixtures.md).
   `getByRole('status')` alone.
 - Concurrency: open the second "tab" with `context.newPage()` (same session cookie), save
   there, then save in the first; check the outcome through the API (`getTask`).
+- Board drags: a mouse drag needs `page.mouse` moves in steps (dnd-kit starts after 8 px). A
+  keyboard drag ignores an arrow pressed in the frame after pick-up: after each key, wait for
+  the announcement (`expect(page.getByText("Over In review.")).toBeAttached()`), not a
+  timeout. ("Picked up…" is replaced at once by "Over <column>.")
 - An API login in the test (`page.request.post('/api/v1/auth/login')`) leaves the refresh
   cookie in the browser: the app starts signed in, so don't then expect the login form.
 

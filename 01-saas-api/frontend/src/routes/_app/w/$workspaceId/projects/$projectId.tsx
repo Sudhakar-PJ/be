@@ -1,4 +1,4 @@
-import { createFileRoute, Link, Outlet } from "@tanstack/react-router";
+import { createFileRoute, Link, Outlet, useSearch } from "@tanstack/react-router";
 import { LockIcon } from "lucide-react";
 
 import { ErrorState } from "@/components/states/error-state";
@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useProject } from "@/features/projects/api";
+import { activeFilters, parseTaskSearch } from "@/features/tasks/search";
 import { isApiProblem } from "@/lib/api/problem";
 import type { Project } from "@/lib/api/responses";
 
@@ -21,7 +22,7 @@ export const Route = createFileRoute("/_app/w/$workspaceId/projects/$projectId")
   component: ProjectLayout,
 });
 
-/** The project's name and its two views, Tasks (the default) and About. */
+/** The project's name and its views: List (the default), Board and About. */
 function ProjectLayout() {
   const { workspaceId, projectId } = Route.useParams();
   const project = useProject(workspaceId, projectId);
@@ -53,6 +54,11 @@ const tab =
 
 function ProjectHeader({ workspaceId, project }: { workspaceId: string; project: Project }) {
   const params = { workspaceId, projectId: project.id };
+  // List and Board share their filters: switching view keeps them (not the open task).
+  const filters = {
+    ...activeFilters(parseTaskSearch(useSearch({ strict: false }))),
+    task: undefined,
+  };
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
@@ -72,10 +78,20 @@ function ProjectHeader({ workspaceId, project }: { workspaceId: string; project:
         <Link
           to="/w/$workspaceId/projects/$projectId"
           params={params}
+          search={filters}
           activeOptions={{ exact: true, includeSearch: false }}
           className={tab}
         >
-          Tasks
+          List
+        </Link>
+        <Link
+          to="/w/$workspaceId/projects/$projectId/board"
+          params={params}
+          search={{ ...filters, status: undefined }}
+          activeOptions={{ includeSearch: false }}
+          className={tab}
+        >
+          Board
         </Link>
         <Link to="/w/$workspaceId/projects/$projectId/about" params={params} className={tab}>
           About

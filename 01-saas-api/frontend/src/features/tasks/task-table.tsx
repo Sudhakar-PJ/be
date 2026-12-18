@@ -12,6 +12,7 @@ import { PRIORITY_LABEL, STATUS_LABEL, TYPE_LABEL } from "@/lib/task-labels";
 import { cn } from "@/lib/utils";
 
 import { SheetTaskLink } from "./task-sheet";
+import { formatDue, PRIORITY_CLASS, startOfToday } from "./task-format";
 
 // 36px plus the row's 1px border. Rows are measured as they render too, so zoom or a
 // different border width can't make the list drift.
@@ -34,17 +35,6 @@ function useColumns() {
   return useMemo(() => ({ id: !phone, people: !narrow, dates: !medium }), [phone, narrow, medium]);
 }
 type Columns = ReturnType<typeof useColumns>;
-
-const dueFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
-const dueFormatYear = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
-
-// Urgent is the only priority that earns colour; the rest step down in weight.
-const PRIORITY_CLASS: Record<Task["priority"], string> = {
-  URGENT: "font-medium text-destructive-text",
-  HIGH: "font-medium",
-  MEDIUM: "",
-  LOW: "text-muted-foreground",
-};
 
 /**
  * The task list: 36px rows, only the rows on screen rendered (a list can run to thousands),
@@ -309,14 +299,3 @@ const TaskRow = memo(function TaskRow({
     </TableRow>
   );
 });
-
-function startOfToday(): number {
-  const now = new Date();
-  return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-}
-
-function formatDue(date: Date): string {
-  return date.getFullYear() === new Date().getFullYear()
-    ? dueFormat.format(date)
-    : dueFormatYear.format(date);
-}

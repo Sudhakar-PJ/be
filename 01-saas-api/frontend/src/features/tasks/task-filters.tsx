@@ -28,9 +28,12 @@ export function TaskFilters({
   onChange,
   members,
   customFields,
+  status = true,
 }: {
   search: TaskSearch;
   onChange: (next: TaskSearch) => void;
+  /** The board leaves out the status filter: its columns are the statuses. */
+  status?: boolean;
   members: WorkspaceMember[] | undefined;
   customFields: CustomField[];
 }) {
@@ -132,14 +135,16 @@ export function TaskFilters({
           hidden={phone && !open}
           className={phone ? "flex w-full flex-wrap gap-2" : "contents"}
         >
-          <FilterSelect
-            label="Status"
-            value={search.status}
-            options={Object.entries(STATUS_LABEL)}
-            onChange={(v) => {
-              set("status", v as TaskSearch["status"]);
-            }}
-          />
+          {status && (
+            <FilterSelect
+              label="Status"
+              value={search.status}
+              options={Object.entries(STATUS_LABEL)}
+              onChange={(v) => {
+                set("status", v as TaskSearch["status"]);
+              }}
+            />
+          )}
           <FilterSelect
             label="Priority"
             value={search.priority}

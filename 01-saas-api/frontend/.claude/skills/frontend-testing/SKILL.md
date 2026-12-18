@@ -105,3 +105,8 @@ Detailed patterns, including the refresh-race test, live in
 [references/patterns.md](references/patterns.md) (render helper, per-test handler overrides,
 infinite queries, optimistic updates, fake timers with userEvent, BroadcastChannel and
 `navigator.locks` in jsdom).
+
+dnd-kit in jsdom (`features/tasks/board.test.tsx`): jsdom lays nothing out, so fake
+`Element.prototype.getBoundingClientRect` (columns side by side, cards stacked, the drag
+overlay where the lifted card was). The keyboard sensor listens on the document: fire keys
+at the focused element, not `window`, and wait a frame after pick-up before the arrows.

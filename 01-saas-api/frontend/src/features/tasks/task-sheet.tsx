@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { ExternalLinkIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -14,22 +14,33 @@ import type { Project } from "@/lib/api/responses";
 
 import { TaskDetail } from "./task-detail";
 
-/** Opens a task over the list in the side sheet (the `task` search param). */
+/**
+ * Opens a task in the side sheet over the current view, list or board (the `task` search
+ * param). The board passes `ref` and `aria-describedby`: the link is the card's drag handle
+ * for the keyboard.
+ */
 export function SheetTaskLink({
   taskId,
   className,
   children,
+  ref,
+  "aria-describedby": describedBy,
 }: {
   taskId: string;
   className?: string;
   children: ReactNode;
+  ref?: Ref<HTMLAnchorElement>;
+  "aria-describedby"?: string | undefined;
 }) {
   return (
     <Link
-      from="/w/$workspaceId/projects/$projectId/"
+      ref={ref}
       to="."
-      search={(prev) => ({ ...prev, task: taskId })}
+      search={(prev: Record<string, unknown>) => ({ ...prev, task: taskId })}
       className={className}
+      aria-describedby={describedBy}
+      // A link's native drag would fight the board's.
+      draggable={false}
     >
       {children}
     </Link>
@@ -37,8 +48,8 @@ export function SheetTaskLink({
 }
 
 /**
- * The task list's side sheet. The open task is in the URL, so Back closes it and the link can
- * be shared; the list and its filters stay underneath.
+ * The side sheet of the task list and board. The open task is in the URL, so Back closes it
+ * and the link can be shared; the view and its filters stay underneath.
  */
 export function TaskSheet({
   workspaceId,

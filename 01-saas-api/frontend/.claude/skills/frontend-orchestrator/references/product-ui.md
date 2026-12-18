@@ -72,6 +72,17 @@ Labels are sentence case. Nothing smaller than 12px.
   Sheet for side detail and filters; Popover or HoverCard for small context. A modal is not
   the first answer: inline editing or a sheet usually serves better.
 
+## Board
+
+- One column per status, each its own paged list with the list view's filters (less status).
+  Columns `w-72`, capped at 80vw so on phones the next column peeks in; the row of columns
+  scrolls sideways inside a `relative` container (see below), never the page.
+- A card's title link is its one tab stop and its keyboard drag handle: Enter opens the task,
+  Space picks the card up. The link covers the card (`after:absolute after:inset-0` on the
+  link, `relative` on the card), so a click anywhere opens it and a drag anywhere moves it.
+- Visually hidden text is absolutely positioned: inside an unpositioned `overflow-x-auto`
+  container it escapes the clip and widens the page. Make such containers `relative`.
+
 ## Destructive actions
 
 | Action | Pattern |

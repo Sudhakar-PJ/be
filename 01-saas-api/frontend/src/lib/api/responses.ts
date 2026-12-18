@@ -223,6 +223,45 @@ export const workspaceMembersResponse = envelope(
 );
 export type WorkspaceMember = z.output<typeof workspaceMembersResponse>["data"]["members"][number];
 
+/*
+ * Pending invitations (admins). The list is database rows today (snake_case) and carries the
+ * token's hash, which the app never needs: only the fields below are kept.
+ */
+const invitedRole = z.enum(["ADMIN", "MEMBER", "VIEWER"]);
+const invitationFields = { id: z.string(), email: z.string(), role: invitedRole };
+const invitationSchema = z.union([
+  z.object({
+    ...invitationFields,
+    invitedBy: z.string().nullable(),
+    expiresAt: z.string(),
+    createdAt: z.string(),
+  }),
+  z
+    .object({
+      ...invitationFields,
+      invited_by: z.string().nullable(),
+      expires_at: z.string(),
+      created_at: z.string(),
+    })
+    .transform((r) => ({
+      id: r.id,
+      email: r.email,
+      role: r.role,
+      invitedBy: r.invited_by,
+      expiresAt: r.expires_at,
+      createdAt: r.created_at,
+    })),
+]);
+export type Invitation = z.output<typeof invitationSchema>;
+export const invitationsResponse = envelope(z.object({ invitations: z.array(invitationSchema) }));
+/** POST /tenants/{id}/invitations: the invitation and its raw token (also emailed). */
+export const invitationCreatedResponse = envelope(
+  z.object({
+    invitation: z.object({ ...invitationFields, expiresAt: z.string() }),
+    inviteToken: z.string(),
+  }),
+);
+
 export const PROJECT_ROLES = ["LEAD", "CONTRIBUTOR", "VIEWER"] as const;
 export type ProjectRole = (typeof PROJECT_ROLES)[number];
 export const projectMembersResponse = envelope(
@@ -295,6 +334,7 @@ export type CustomField = z.infer<typeof customFieldSchema>;
 export const customFieldsResponse = envelope(
   z.object({ customFields: z.array(customFieldSchema) }),
 );
+export const customFieldCreatedResponse = envelope(z.object({ customField: customFieldSchema }));
 
 /** GET /tasks/{id}/subtasks: the children, oldest first, with a progress summary. */
 export const subtasksResponse = envelope(
@@ -342,4 +382,88 @@ export const taskActivitySchema = z.object({
 export type TaskActivity = z.infer<typeof taskActivitySchema>;
 export const activityPageResponse = envelope(
   z.object({ items: z.array(taskActivitySchema), pageInfo: pageInfoSchema }),
+);
+
+/*
+ * Access tokens and webhooks. The secret (raw token, signing secret) comes only in the
+ * create (and rotate) response. These schemas strip it: the hooks hand it to the dialog's
+ * state directly, so it never reaches a query or mutation cache.
+ */
+export const PAT_SCOPES = [
+  "*",
+  "tasks:read",
+  "tasks:write",
+  "issues:read",
+  "issues:write",
+  "projects:read",
+  "projects:write",
+  "members:read",
+  "members:write",
+  "webhooks:read",
+  "webhooks:write",
+  "webhooks:admin",
+  "task:read",
+  "task:write",
+] as const;
+export type PatScope = (typeof PAT_SCOPES)[number];
+export const patSchema = z.object({
+  id: z.string(),
+  userId: z.string(),
+  name: z.string(),
+  tokenPreview: z.string(),
+  scopes: z.array(z.enum(PAT_SCOPES)),
+  expiresAt: z.string().nullable(),
+  lastUsedAt: z.string().nullable(),
+  revokedAt: z.string().nullable(),
+  createdAt: z.string(),
+});
+export type Pat = z.infer<typeof patSchema>;
+export const patsPageResponse = envelope(
+  z.object({ pats: z.array(patSchema), pageInfo: pageInfoSchema }),
+);
+export const patCreatedResponse = envelope(
+  z.object({ pat: patSchema.extend({ rawToken: z.string() }) }),
+);
+
+export const WEBHOOK_EVENTS = [
+  "*",
+  "task.created",
+  "task.updated",
+  "task.deleted",
+  "project.created",
+  "project.updated",
+  "project.deleted",
+] as const;
+export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number];
+export const webhookSchema = z.object({
+  id: z.string(),
+  createdBy: z.string(),
+  url: z.string(),
+  events: z.array(z.string()),
+  isActive: z.boolean(),
+  consecutiveFailures: z.number(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type Webhook = z.infer<typeof webhookSchema>;
+export const webhooksPageResponse = envelope(
+  z.object({ subscriptions: z.array(webhookSchema), pageInfo: pageInfoSchema }),
+);
+export const webhookResponse = envelope(z.object({ subscription: webhookSchema }));
+export const webhookWithSecretResponse = envelope(
+  z.object({ subscription: webhookSchema.extend({ secret: z.string() }) }),
+);
+export const webhookDeliverySchema = z.object({
+  id: z.string(),
+  event: z.string(),
+  payload: z.unknown(),
+  responseStatus: z.number().nullable(),
+  errorMessage: z.string().nullable(),
+  durationMs: z.number(),
+  attemptNumber: z.number(),
+  deliveredAt: z.string(),
+});
+export type WebhookDelivery = z.infer<typeof webhookDeliverySchema>;
+export const webhookDeliveriesPageResponse = envelope(
+  z.object({ deliveries: z.array(webhookDeliverySchema), pageInfo: pageInfoSchema }),
 );

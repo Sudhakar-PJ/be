@@ -12,8 +12,15 @@ export const qk = {
   projectMembers: (tenantId: string, projectId: string) =>
     ["w", tenantId, "project", projectId, "members"] as const,
   members: (tenantId: string) => ["w", tenantId, "members"] as const,
+  invitations: (tenantId: string) => ["w", tenantId, "invitations"] as const,
   customFields: (tenantId: string, projectId: string) =>
     ["w", tenantId, "project", projectId, "custom-fields"] as const,
+  /** Every definition in the workspace, any scope (settings). */
+  allCustomFields: (tenantId: string) => ["w", tenantId, "custom-fields"] as const,
+  pats: (tenantId: string) => ["w", tenantId, "pats"] as const,
+  webhooks: (tenantId: string) => ["w", tenantId, "webhooks"] as const,
+  webhookDeliveries: (tenantId: string, webhookId: string) =>
+    ["w", tenantId, "webhooks", webhookId, "deliveries"] as const,
   tasks: (tenantId: string, filters?: object) => ["w", tenantId, "tasks", filters ?? {}] as const,
   task: (tenantId: string, taskId: string) => ["w", tenantId, "task", taskId] as const,
   // Under the task's key: invalidating a task refreshes its subtasks, relations and history.

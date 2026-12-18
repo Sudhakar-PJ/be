@@ -60,7 +60,7 @@ policies per workspace, scoped access tokens and signed webhooks. The product cl
 - **Admin:** personal access tokens, webhooks with delivery log, trash with restore,
   workspace export.
 - **Known backend gaps:** workspace security policies are read-only, custom field definitions
-  can't be edited, there is no workspace audit-log endpoint, and the SSO callback isn't ready.
+  can't be edited, there is no workspace audit-log endpoint, and the SSO callback isn't ready. The full list is in `BACKEND_GAPS.md`.
 
 ## Brand Commitments
 
