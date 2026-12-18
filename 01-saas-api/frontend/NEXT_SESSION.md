@@ -1,7 +1,6 @@
 # Handoff for the next AI session (frontend)
 
-Last updated 2026-12-18, end of day. Read this first, then `../../PROJECT-CONTEXT.md` (rules;
-its section 6, "begin with milestone 5.7b", is historical: the backend is complete),
+Last updated 2026-12-18, end of day. Read this first, then `../../PROJECT-CONTEXT.md` (rules),
 `FRONTEND_PLAN.md` (modules and status) and `BACKEND_GAPS.md` (backend holes). Machine-local
 memory from earlier sessions may not exist on a new machine; everything it held is here.
 

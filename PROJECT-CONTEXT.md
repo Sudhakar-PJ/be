@@ -314,11 +314,7 @@ MILESTONE 6 EXECUTION ORDER:
 
 ## 6. Next Immediate Action for AI Assistants
 
-> [!CAUTION]
-> **MANDATORY PREREQUISITE BEFORE STARTING MILESTONE 5.8 (`0.21`) OR SPRINT 1:**  
-> A 3rd code review (2026-12-02) uncovered open bugs in previously checked-off items (`0.1`, `0.4`, `0.12`, `0.19`) plus process/scope gaps.  
-> **ANY AI ASSISTANT STARTING A SESSION MUST BEGIN WITH MILESTONE 5.7b (`0.25`–`0.31`) IN `SAAS-ENTERPRISE-ROADMAP.md`.**  
-> Discuss each issue, reproduce each bug with a failing test first, fix it, and verify green before moving to `0.21` or Sprint 1.
+> Project #1's backend is complete; the milestone checklists below are the record of that work. For the current next step, read [01-saas-api/frontend/NEXT_SESSION.md](01-saas-api/frontend/NEXT_SESSION.md).
 
 ### Milestone 5.6: The Security, Concurrency & RLS Hardening Checklist
 
