@@ -7,8 +7,8 @@ memory from earlier sessions may not exist on a new machine; everything it held 
 
 ## Start here (the first thing to do in a new session)
 
-1. Run `git status` in the repo. If M10–M13 (list under "Commit state") are still
-   uncommitted, don't commit them; PJ does. If files are missing, stop and ask PJ.
+1. Run `git status` and `git log -3` in the repo. Everything up to M13 was committed in
+   `a8d9936`; anything changed since is someone's newer work, so ask PJ before touching it.
 2. **M13 is awaiting PJ's review.** Ask PJ to approve it, and to answer M13's open question:
    should members get a page for their own access tokens (an "Access tokens" tab open to
    members showing only their own, or part of M15 account)? The default until PJ answers is
@@ -38,17 +38,9 @@ memory from earlier sessions may not exist on a new machine; everything it held 
 
 ## Commit state
 
-- Committed: M0–M9 (`4a6e280 frontend upto m9`).
-- **Not committed** (PJ commits to `main`): everything from M10 to M13 plus the docs:
-  - M10 board: `src/features/tasks/{task-board,board-card,move-task,task-format}.ts(x)`,
-    `board.test.tsx`, `routes/.../projects/$projectId/board.tsx`,
-    `e2e/tests/tasks/board.spec.ts`, `@dnd-kit/core` in `package.json`.
-  - M11 people: `src/features/members/`, `routes/.../settings.tsx`, `routes/.../settings/`.
-  - M12 configuration: `src/features/settings/`; fix to `src/features/tasks/task-form.ts`
-    (custom values sent as a diff).
-  - M13 integrations: `src/features/integrations/`, `src/components/secret-dialog.tsx`.
-  - Shared: `src/lib/api/{responses,query-keys}.ts`, `routeTree.gen.ts`, sidebar, docs
-    (`FRONTEND_PLAN.md`, `BACKEND_GAPS.md`, this file, `PRODUCT.md`) and `.claude/skills/`.
+- Committed: M0–M9 (`4a6e280`), then M10–M13 with the docs and `BACKEND_GAPS.md`
+  (`a8d9936 upto M13 and found backend holes`, 2026-12-18). The tree was clean after it.
+- PJ commits to `main` himself; never commit for him.
 
 ## What was done on 2026-12-18
 
@@ -134,7 +126,7 @@ The customer app still needs M14–M16: workspace admin (M14), account (M15) and
 
 ## Open items on PJ's side
 
-- Review and approve M13, answer its question (members' own tokens), and commit M10–M13.
+- Review and approve M13, and answer its question (members' own tokens).
 - Type batch 1 of `BACKEND_RESPONSE_SCHEMAS.md` into the backend. Until it lands, responses
   are checked with temporary zod schemas in `src/lib/api/responses.ts`.
 - Plug the holes in `BACKEND_GAPS.md` when there's a chance (see "Backend holes" above).
