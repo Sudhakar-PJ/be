@@ -167,7 +167,7 @@ function AddSubtask({ workspaceId, parent }: { workspaceId: string; parent: Task
       <div className="flex gap-2">
         <Input
           id={inputId}
-          placeholder="Add a subtask"
+          placeholder="Add a subtask…"
           autoComplete="off"
           maxLength={255}
           value={title}

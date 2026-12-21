@@ -11,6 +11,7 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 import { isApiProblem } from "@/lib/api/problem";
+import { copyText } from "./copy-text";
 
 import { problemMessage, problemReport } from "./notify-problem";
 
@@ -61,7 +62,7 @@ export function CorrelationId({ id, report }: { id: string; report: string }) {
         size="icon-sm"
         aria-label={copied ? "Copied" : "Copy error details"}
         onClick={() => {
-          void navigator.clipboard.writeText(report).then(() => {
+          copyText(report, () => {
             setCopied(true);
           });
         }}

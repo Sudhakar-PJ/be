@@ -29,7 +29,7 @@ test.describe("Task detail", () => {
     await page.goto(`/w/${workspaceId}/projects/${projectId}`);
     await page.getByRole("link", { name: "Rotate JWT signing keys" }).click();
     await expect(page).toHaveURL(/task=[0-9a-f-]{36}/);
-    const sheet = page.getByRole("dialog", { name: "Task" });
+    const sheet = page.getByRole("dialog", { name: /Rotate JWT signing keys$/ });
     await expect(sheet.getByRole("textbox", { name: "Title", exact: true })).toHaveValue(
       "Rotate JWT signing keys",
     );

@@ -71,7 +71,7 @@ export function Webhooks({ workspaceId }: { workspaceId: string }) {
             id="webhooks-heading"
             ref={heading}
             tabIndex={-1}
-            className="text-base font-semibold outline-none"
+            className="rounded-sm text-base font-semibold outline-none focus-visible:ring-3 focus-visible:ring-ring"
           >
             Webhooks
           </h2>
@@ -238,7 +238,7 @@ function WebhookRow({
               variant="ghost"
               size="icon-sm"
               aria-label={`More actions for ${webhook.url}`}
-              disabled={pausing}
+              pending={pausing}
             >
               {pausing ? <Spinner /> : <MoreHorizontalIcon />}
             </Button>
@@ -249,7 +249,7 @@ function WebhookRow({
                 onAction("edit");
               }}
             >
-              Edit
+              Edit…
             </DropdownMenuItem>
             <DropdownMenuItem
               onSelect={() => {
@@ -263,7 +263,7 @@ function WebhookRow({
                 onAction("rotate");
               }}
             >
-              Rotate signing secret
+              Rotate signing secret…
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem
@@ -272,7 +272,7 @@ function WebhookRow({
                 onAction("delete");
               }}
             >
-              Delete
+              Delete…
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

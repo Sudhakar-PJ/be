@@ -23,6 +23,13 @@ function day(value: string | null): string {
   return Number.isNaN(d.getTime()) ? value : dateOnly.format(d);
 }
 
+const hourFormat = new Intl.NumberFormat(undefined, { style: "unit", unit: "hour" });
+/** "2.5 h" in the reader's locale; a value that isn't a number shows as stored. */
+function hours(value: string): string {
+  const n = Number(value);
+  return Number.isFinite(n) ? hourFormat.format(n) : `${value} h`;
+}
+
 /** One history entry as a sentence. Unknown actions still read sensibly. */
 function describeActivity(entry: Entry, nameOf: (userId: string | null) => string): string {
   const { oldValue: from, newValue: to } = entry;
@@ -30,7 +37,7 @@ function describeActivity(entry: Entry, nameOf: (userId: string | null) => strin
     case "TASK_CREATED":
       return "created the task";
     case "TITLE_UPDATED":
-      return `renamed it to "${to ?? ""}"`;
+      return `renamed it to “${to ?? ""}”`;
     case "DESCRIPTION_UPDATED":
       return to ? "edited the description" : "cleared the description";
     case "STATUS_CHANGED":
@@ -48,9 +55,9 @@ function describeActivity(entry: Entry, nameOf: (userId: string | null) => strin
     case "DUE_DATE_CHANGED":
       return to ? `set the due date to ${day(to)}` : "cleared the due date";
     case "ESTIMATE_UPDATED":
-      return to ? `set the estimate to ${to} h` : "cleared the estimate";
+      return to ? `set the estimate to ${hours(to)}` : "cleared the estimate";
     case "LOGGED_HOURS_UPDATED":
-      return `logged ${to ?? "0"} h in total`;
+      return `logged ${hours(to ?? "0")} in total`;
     case "USER_MENTIONED":
       return `mentioned ${nameOf(to)}`;
     default:

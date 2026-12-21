@@ -49,10 +49,12 @@ describe("route guards", () => {
     server.use(http.post("*/api/v1/auth/logout", () => HttpResponse.json({ status: "success" })));
     const user = userEvent.setup();
     const app = renderApp("/");
-    await user.click(await screen.findByRole("button", { name: "Account: Priya Raman" }));
+    await user.click(await screen.findByRole("button", { name: /^Account: Priya Raman/ }));
     await user.click(await screen.findByRole("menuitem", { name: "Sign out" }));
 
     expect(await screen.findByRole("heading", { name: "Sign in to Docket" })).toBeInTheDocument();
+    // The tab is named after the page.
+    expect(document.title).toBe("Sign in to Docket");
     expect(app.location().search).toEqual({});
     // Nothing of the last user's stays in memory.
     expect(

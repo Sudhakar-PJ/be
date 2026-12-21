@@ -108,10 +108,15 @@ export function WorkspaceExport({ workspace }: { workspace: CurrentWorkspace }) 
         )}
         <p role="status" className="text-sm text-muted-foreground tabular-nums">
           {state.step === "running" && (
-            <span className="inline-flex items-center gap-2">
-              <Spinner />
-              Exporting… {formatBytes(state.bytes)}
-            </span>
+            <>
+              {/* The counter changes every 64 KB: hidden from the live region, which says only
+                  that the export started and, below, how it ended. */}
+              <span className="inline-flex items-center gap-2" aria-hidden>
+                <Spinner />
+                Exporting… {formatBytes(state.bytes)}
+              </span>
+              <span className="sr-only">Exporting…</span>
+            </>
           )}
           {state.step === "done" && `Saved ${state.fileName} (${formatBytes(state.bytes)}).`}
         </p>

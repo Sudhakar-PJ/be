@@ -11,7 +11,7 @@ export const Route = createFileRoute("/_app/account")({
 
 // The settings and project tabs' look.
 const tab =
-  "-mb-px inline-flex h-9 shrink-0 items-center border-b-2 border-transparent px-1 text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:rounded-sm focus-visible:ring-3 focus-visible:ring-ring focus-visible:outline-none data-[status=active]:border-primary data-[status=active]:font-medium data-[status=active]:text-foreground";
+  "-mb-px inline-flex h-9 shrink-0 items-center border-b-2 border-transparent px-1 text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:rounded-sm focus-visible:ring-3 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none data-[status=active]:border-primary data-[status=active]:font-medium data-[status=active]:text-foreground";
 
 /** The signed-in user's own pages: not tied to a workspace. */
 function AccountLayout() {

@@ -105,9 +105,21 @@ export function TaskFilters({
   const [open, setOpen] = useState(false);
   const panelId = useId();
   const filterCount = chips.length - (search.q ? 1 : 0);
+  // A removed chip takes its button with it: focus moves to the chip now in its place, else
+  // the last one, else the search box.
+  const rootRef = useRef<HTMLDivElement>(null);
+  const refocus = (index: number) => {
+    requestAnimationFrame(() => {
+      const root = rootRef.current;
+      if (!root) return;
+      const left = root.querySelectorAll<HTMLElement>("[data-chip-remove]");
+      const next = left[Math.min(index, left.length - 1)] ?? root.querySelector("input");
+      next?.focus();
+    });
+  };
 
   return (
-    <div className="flex flex-col gap-2">
+    <div ref={rootRef} className="flex flex-col gap-2">
       <div role="search" className="flex flex-wrap items-center gap-2">
         <SearchBox
           value={search.q ?? ""}
@@ -194,8 +206,12 @@ export function TaskFilters({
         </div>
       </div>
       {hasFilters(search) && (
-        <div className="flex flex-wrap items-center gap-1.5" aria-label="Active filters">
-          {chips.map((chip) => (
+        <div
+          role="group"
+          className="flex flex-wrap items-center gap-1.5"
+          aria-label="Active filters"
+        >
+          {chips.map((chip, index) => (
             <span
               key={chip.label}
               className="inline-flex h-7 max-w-full min-w-0 items-center gap-1 rounded-md border bg-muted/50 pr-0.5 pl-2 text-xs pointer-coarse:h-11"
@@ -204,8 +220,12 @@ export function TaskFilters({
               <Button
                 variant="ghost"
                 size="icon-xs"
+                data-chip-remove
                 aria-label={`Remove filter: ${chip.label}`}
-                onClick={chip.remove}
+                onClick={() => {
+                  chip.remove();
+                  refocus(index);
+                }}
               >
                 <XIcon />
               </Button>
@@ -216,6 +236,7 @@ export function TaskFilters({
             size="xs"
             onClick={() => {
               onChange({});
+              refocus(0);
             }}
           >
             Clear all
@@ -313,6 +334,7 @@ function SearchBox({ value, onSearch }: { value: string; onSearch: (q: string) =
         type="search"
         aria-label="Search tasks"
         placeholder="Search tasks…"
+        spellCheck={false}
         value={text}
         maxLength={SEARCH_MAX}
         onChange={(event) => {

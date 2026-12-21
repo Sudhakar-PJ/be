@@ -405,7 +405,7 @@ describe("webhooks", () => {
 
     const menu = await screen.findByRole("button", { name: `More actions for ${hook.url}` });
     await user.click(menu);
-    await user.click(await screen.findByRole("menuitem", { name: "Edit" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Edit…" }));
     const form = within(await screen.findByRole("dialog", { name: "Edit webhook" }));
     expect(form.getByLabelText("URL")).toHaveValue(hook.url);
     await user.click(form.getByRole("checkbox", { name: "Task updated" }));
@@ -473,7 +473,7 @@ describe("webhooks", () => {
     const app = renderApp(webhooksPath);
 
     await user.click(await screen.findByRole("button", { name: `More actions for ${hook.url}` }));
-    await user.click(await screen.findByRole("menuitem", { name: "Rotate signing secret" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Rotate signing secret…" }));
     const confirm = within(
       await screen.findByRole("alertdialog", { name: "Rotate the signing secret?" }),
     );
@@ -484,7 +484,7 @@ describe("webhooks", () => {
     expectNotCached(app, ROTATED);
 
     await user.click(screen.getByRole("button", { name: `More actions for ${hook.url}` }));
-    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Delete…" }));
     await user.click(await screen.findByRole("button", { name: "Delete webhook" }));
     expect(await screen.findByText("Webhook deleted")).toBeVisible();
     expect(await screen.findByText("No webhooks")).toBeVisible();

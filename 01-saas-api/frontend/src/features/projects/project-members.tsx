@@ -1,9 +1,9 @@
 import { XIcon } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { FormRootError } from "@/components/forms/form-root-error";
 import { ErrorState } from "@/components/states/error-state";
-import { notifyProblem, problemSentence } from "@/components/states/notify-problem";
+import { notifyProblem, problemSentence, showToast } from "@/components/states/notify-problem";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, FieldLabel } from "@/components/ui/field";
@@ -37,10 +37,36 @@ export function ProjectMembers({
   canManage: boolean;
 }) {
   const members = useProjectMembers(workspaceId, projectId);
+  // Here, not in the row: the row is gone by the time Undo is pressed.
+  const readd = useAddProjectMember(workspaceId, projectId, { onError: notifyProblem });
+  const remove = useRemoveProjectMember(workspaceId, projectId, {
+    onSuccess: (_, { userId }) => {
+      const gone = members.data?.find((m) => m.userId === userId);
+      if (!gone) return;
+      showToast((toast) =>
+        toast.success(`${gone.fullName} was removed from the project`, {
+          action: {
+            label: "Undo",
+            onClick: () => {
+              readd.mutate({ userId, role: gone.role });
+            },
+          },
+        }),
+      );
+    },
+    onError: notifyProblem,
+  });
+  // The removed row took its button with it: focus goes to the heading.
+  const headingRef = useRef<HTMLHeadingElement>(null);
 
   return (
     <section aria-labelledby="project-members" className="flex flex-col gap-3">
-      <h3 id="project-members" className="text-sm font-semibold">
+      <h3
+        id="project-members"
+        ref={headingRef}
+        tabIndex={-1}
+        className="rounded-sm text-sm font-semibold outline-none focus-visible:ring-3 focus-visible:ring-ring"
+      >
         Members
       </h3>
       {members.isError ? (
@@ -57,9 +83,12 @@ export function ProjectMembers({
                 <MemberRow
                   key={member.userId}
                   member={member}
-                  workspaceId={workspaceId}
-                  projectId={projectId}
                   canManage={canManage}
+                  removing={remove.isPending && remove.variables.userId === member.userId}
+                  onRemove={() => {
+                    remove.mutate({ userId: member.userId });
+                    headingRef.current?.focus();
+                  }}
                 />
               ))}
         </ul>
@@ -73,16 +102,15 @@ export function ProjectMembers({
 
 function MemberRow({
   member,
-  workspaceId,
-  projectId,
   canManage,
+  removing,
+  onRemove,
 }: {
   member: ProjectMember;
-  workspaceId: string;
-  projectId: string;
   canManage: boolean;
+  removing: boolean;
+  onRemove: () => void;
 }) {
-  const remove = useRemoveProjectMember(workspaceId, projectId, { onError: notifyProblem });
   return (
     <li className="flex min-h-12 items-center gap-3 px-3 py-2">
       <div className="flex min-w-0 flex-1 flex-col">
@@ -99,12 +127,10 @@ function MemberRow({
           variant="ghost"
           size="icon-sm"
           aria-label={`Remove ${member.fullName}`}
-          disabled={remove.isPending}
-          onClick={() => {
-            remove.mutate({ userId: member.userId });
-          }}
+          pending={removing}
+          onClick={onRemove}
         >
-          {remove.isPending ? <Spinner /> : <XIcon />}
+          {removing ? <Spinner /> : <XIcon />}
         </Button>
       )}
     </li>

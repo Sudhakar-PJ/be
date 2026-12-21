@@ -44,7 +44,7 @@ export function CustomFields({ workspaceId }: { workspaceId: string }) {
             id="fields-heading"
             ref={heading}
             tabIndex={-1}
-            className="text-base font-semibold outline-none"
+            className="rounded-sm text-base font-semibold outline-none focus-visible:ring-3 focus-visible:ring-ring"
           >
             Custom fields
           </h2>

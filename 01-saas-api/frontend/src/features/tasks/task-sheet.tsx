@@ -13,6 +13,7 @@ import {
 import type { Project } from "@/lib/api/responses";
 
 import { TaskDetail } from "./task-detail";
+import { TaskName } from "./task-name";
 
 /**
  * Opens a task in the side sheet over the current view, list or board (the `task` search
@@ -71,7 +72,14 @@ export function TaskSheet({
     >
       <SheetContent className="w-full gap-0 sm:max-w-2xl">
         <SheetHeader className="border-b">
-          <SheetTitle>Task</SheetTitle>
+          {/* Named after its task, so a screen reader says which one opened. */}
+          <SheetTitle className="truncate">
+            {taskId ? (
+              <TaskName workspaceId={workspaceId} taskId={taskId} projectKey={project.key} />
+            ) : (
+              "Task"
+            )}
+          </SheetTitle>
           <SheetDescription className="sr-only">
             The task's details. Changes are saved with Save changes.
           </SheetDescription>

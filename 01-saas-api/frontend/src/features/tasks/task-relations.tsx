@@ -1,5 +1,5 @@
 import { XIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 
 import { notifyProblem, problemSentence } from "@/components/states/notify-problem";
 import { Button } from "@/components/ui/button";
@@ -64,10 +64,17 @@ export function TaskRelations({
   const relations = useRelations(workspaceId, task.id);
   const headingId = useId();
   const remove = useRemoveRelation(workspaceId, task.id, { onError: notifyProblem });
+  // A removed link takes its button with it: focus goes to the section heading.
+  const headingRef = useRef<HTMLHeadingElement>(null);
 
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-2">
-      <h3 id={headingId} className="text-sm font-semibold">
+      <h3
+        id={headingId}
+        ref={headingRef}
+        tabIndex={-1}
+        className="rounded-sm text-sm font-semibold outline-none focus-visible:ring-3 focus-visible:ring-ring"
+      >
         Linked tasks
       </h3>
       {relations.isError ? (
@@ -87,28 +94,37 @@ export function TaskRelations({
               relation.sourceTaskId === task.id ? relation.targetTaskId : relation.sourceTaskId;
             return (
               <li key={relation.id} className="flex min-w-0 items-center gap-2 px-2 py-1 text-sm">
-                <span className="w-24 shrink-0 text-xs text-muted-foreground">
+                <span
+                  id={`link-${relation.id}-type`}
+                  className="w-24 shrink-0 text-xs text-muted-foreground"
+                >
                   {relationLabel(relation, task.id)}
                 </span>
-                <RelatedTask
-                  workspaceId={workspaceId}
-                  taskId={otherId}
-                  projectKey={projectKey}
-                  projectId={task.projectId}
-                  TaskLink={TaskLink}
-                />
+                <span id={`link-${relation.id}-task`} className="flex min-w-0">
+                  <RelatedTask
+                    workspaceId={workspaceId}
+                    taskId={otherId}
+                    projectKey={projectKey}
+                    projectId={task.projectId}
+                    TaskLink={TaskLink}
+                  />
+                </span>
                 {canEdit && (
                   <Button
                     type="button"
                     variant="ghost"
                     size="icon-sm"
                     className="ml-auto shrink-0"
-                    aria-label={`Remove link: ${relationLabel(relation, task.id)}`}
-                    disabled={remove.isPending && remove.variables.id === relation.id}
+                    // Named after the task: "Remove link: Blocks DOC-12 Fix the login page".
+                    id={`link-${relation.id}-remove`}
+                    aria-labelledby={`link-${relation.id}-remove link-${relation.id}-type link-${relation.id}-task`}
+                    pending={remove.isPending && remove.variables.id === relation.id}
                     onClick={() => {
                       remove.mutate(relation);
+                      headingRef.current?.focus();
                     }}
                   >
+                    <span className="sr-only">Remove link:</span>
                     <XIcon />
                   </Button>
                 )}

@@ -186,7 +186,8 @@
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    /* Full-strength ring colour: raw links and buttons rely on the browser outline. */
+    @apply border-border outline-ring;
   }
   body {
     @apply bg-background text-foreground;
@@ -202,5 +203,20 @@
   }
   ::selection {
     background: color-mix(in oklch, var(--primary) 25%, transparent);
+  }
+}
+
+/*
+ * Reduced motion (WCAG 2.3.3): overlays, sheets and transitions become instant. Spinners keep
+ * turning: they say work is happening and move in place.
+ */
+@media (prefers-reduced-motion: reduce) {
+  *:not(.animate-spin),
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

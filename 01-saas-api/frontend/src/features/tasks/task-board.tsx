@@ -302,7 +302,8 @@ function BoardColumn({
             <SectionError what="Tasks" error={tasks.error} onRetry={() => void tasks.refetch()} />
           </div>
         ) : !tasks.data ? (
-          <div aria-busy="true" aria-label={`Loading ${STATUS_LABEL[status]}`}>
+          <div role="status" aria-busy="true">
+            <span className="sr-only">Loading {STATUS_LABEL[status]}…</span>
             {Array.from({ length: 3 }, (_, i) => (
               <Skeleton key={i} className="mb-1.5 h-20 w-full" />
             ))}

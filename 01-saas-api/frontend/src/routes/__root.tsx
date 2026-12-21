@@ -39,7 +39,7 @@ function Root() {
 function Loading() {
   return (
     <div className="flex min-h-svh items-center justify-center" role="status">
-      <Spinner aria-hidden />
+      <Spinner />
       <span className="sr-only">Loading Docket</span>
     </div>
   );

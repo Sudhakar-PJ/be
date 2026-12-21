@@ -117,6 +117,8 @@ describe("account", () => {
       expect(app.location().pathname).toBe("/account/profile");
     });
     const name = await screen.findByLabelText("Name");
+    // Signed-in pages name the tab "<page> · Docket".
+    expect(document.title).toBe("Profile · Docket");
     expect(screen.getByLabelText("Email")).toHaveAttribute("readonly");
     await user.clear(name);
     await user.type(name, "  Priya R. ");

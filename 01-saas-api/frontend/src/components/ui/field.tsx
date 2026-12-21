@@ -1,4 +1,4 @@
-import { useMemo } from "react"
+import { createContext, useContext, useId, useMemo } from "react"
 import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "cn"
 
@@ -67,19 +67,39 @@ const fieldVariants = cva(
   }
 )
 
+/*
+ * Docket addition: a Field gives its FieldError an id, and an invalid control inside the
+ * Field (Input, Textarea, SelectTrigger) adds that id to its aria-describedby, so focusing
+ * the control reads its error, not only "invalid" (WCAG 1.3.1, 3.3.1).
+ */
+const FieldErrorIdContext = createContext<string | undefined>(undefined)
+
+/** The control's aria-describedby with the Field's error id added while it is invalid. */
+function useDescribedBy(
+  invalid: boolean | "true" | "false" | "grammar" | "spelling" | undefined,
+  describedBy: string | undefined
+): string | undefined {
+  const errorId = useContext(FieldErrorIdContext)
+  if (!errorId || !invalid || invalid === "false") return describedBy
+  return describedBy ? `${describedBy} ${errorId}` : errorId
+}
+
 function Field({
   className,
   orientation = "vertical",
   ...props
 }: React.ComponentProps<"div"> & VariantProps<typeof fieldVariants>) {
+  const errorId = useId()
   return (
-    <div
-      role="group"
-      data-slot="field"
-      data-orientation={orientation}
-      className={cn(fieldVariants({ orientation }), className)}
-      {...props}
-    />
+    <FieldErrorIdContext.Provider value={errorId}>
+      <div
+        role="group"
+        data-slot="field"
+        data-orientation={orientation}
+        className={cn(fieldVariants({ orientation }), className)}
+        {...props}
+      />
+    </FieldErrorIdContext.Provider>
   )
 }
 
@@ -175,10 +195,12 @@ function FieldError({
   className,
   children,
   errors,
+  id,
   ...props
 }: React.ComponentProps<"div"> & {
   errors?: Array<{ message?: string } | undefined>
 }) {
+  const fieldErrorId = useContext(FieldErrorIdContext)
   const content = useMemo(() => {
     if (children) {
       return children
@@ -213,6 +235,7 @@ function FieldError({
   return (
     <div
       role="alert"
+      id={id ?? fieldErrorId}
       data-slot="field-error"
       className={cn("text-sm font-normal text-destructive", className)}
       {...props}
@@ -223,6 +246,7 @@ function FieldError({
 }
 
 export {
+  useDescribedBy,
   Field,
   FieldLabel,
   FieldDescription,

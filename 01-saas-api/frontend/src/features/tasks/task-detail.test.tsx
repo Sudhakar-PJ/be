@@ -224,17 +224,48 @@ describe("task detail", () => {
     const app = renderApp(listPath("status=TODO"));
 
     await user.click(await screen.findByRole("link", { name: "Rotate JWT signing keys" }));
-    const sheet = await screen.findByRole("dialog", { name: "Task" });
+    const sheet = await screen.findByRole("dialog", { name: /-12 Rotate JWT signing keys$/ });
     expect(await within(sheet).findByRole("textbox", { name: "Title" })).toHaveValue(
       "Rotate JWT signing keys",
     );
-    expect(within(sheet).getByText("API-12")).toBeInTheDocument();
+    // The sheet is named after the task: its ID and title.
+    expect(
+      within(sheet).getByRole("heading", { name: "API-12 Rotate JWT signing keys" }),
+    ).toBeVisible();
     expect(app.location().search).toEqual({ status: "TODO", task: t.id });
     expect(await within(sheet).findByText(/moved it from To do to In progress/)).toBeVisible();
 
     await user.click(within(sheet).getByRole("button", { name: "Close" }));
     await waitFor(() => {
       expect(app.location().search).toEqual({ status: "TODO" });
+    });
+  });
+
+  it("asks before closing the sheet over unsaved edits, and keeps them on Keep editing", async () => {
+    const t = task({ title: "Rotate keys", number: 12 });
+    backend("MEMBER", [t]);
+    const user = userEvent.setup();
+    const app = renderApp(listPath(`task=${t.id}`));
+
+    const sheet = await screen.findByRole("dialog", { name: /-12 Rotate keys$/ });
+    const title = await within(sheet).findByRole("textbox", { name: "Title" });
+    await user.clear(title);
+    await user.type(title, "Rotate signing keys");
+
+    await user.click(within(sheet).getByRole("button", { name: "Close" }));
+    const ask = await screen.findByRole("alertdialog", { name: "Discard your changes?" });
+    await user.click(within(ask).getByRole("button", { name: "Keep editing" }));
+    expect(app.location().search).toEqual({ task: t.id });
+    expect(title).toHaveValue("Rotate signing keys");
+
+    await user.click(within(sheet).getByRole("button", { name: "Close" }));
+    await user.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "Discard changes",
+      }),
+    );
+    await waitFor(() => {
+      expect(app.location().search).toEqual({});
     });
   });
 
@@ -389,9 +420,10 @@ describe("task detail", () => {
     // The task itself, and tasks already linked, are never offered.
     await user.click(within(links).getByRole("button", { name: "Link a task" }));
     await user.type(screen.getByRole("textbox", { name: "Find a task to link" }), "re");
-    expect(await screen.findByRole("button", { name: /Export streams/ })).toBeVisible();
-    expect(screen.queryByRole("button", { name: /Rotate keys/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: /Webhook retries/ })).toBeNull();
+    const results = screen.getByRole("group", { name: "Results" });
+    expect(await within(results).findByRole("button", { name: /Export streams/ })).toBeVisible();
+    expect(within(results).queryByRole("button", { name: /Rotate keys/ })).toBeNull();
+    expect(within(results).queryByRole("button", { name: /Webhook retries/ })).toBeNull();
 
     state.relate = () => problem(409, "CIRCULAR_DEPENDENCY_DETECTED");
     await user.click(screen.getByRole("button", { name: /Export streams/ }));
@@ -419,7 +451,7 @@ describe("task detail", () => {
     const user = userEvent.setup();
     const app = renderApp(listPath(`task=${t.id}`));
 
-    const sheet = await screen.findByRole("dialog", { name: "Task" });
+    const sheet = await screen.findByRole("dialog", { name: /-9 Rotate keys$/ });
     await user.click(await within(sheet).findByRole("button", { name: "Move to trash" }));
 
     await waitFor(() => {

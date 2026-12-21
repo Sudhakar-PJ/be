@@ -20,6 +20,8 @@
 
 > **Frontend exception (decided 2026-12-09):** For `01-saas-api/frontend/`, Claude (Claude Code) writes the implementation, **module by module**, under PJ's supervision: Claude proposes the step-by-step plan, PJ approves it, Claude builds one module, PJ reviews and approves before the next starts. Claude-specific skills for this work live in `01-saas-api/frontend/.claude/skills/` (refactored from the workspace `skills/`, with conflicting rules resolved). Everything below still applies to the backend and to all other projects.
 
+> **Backend exception for `01-saas-api` only (decided 2026-12-21):** Claude may also write `01-saas-api/backend/`, in this order, and not before the earlier phase is done: (1) finish the customer frontend completely; (2) plug the backend holes listed in `01-saas-api/frontend/BACKEND_GAPS.md`; (3) write the missing backend for the platform admin dashboard and panel (AB1–AB10 in `DEPLOYMENT.md`); (4) build the admin frontend. Same supervision as the frontend: one piece at a time, PJ reviews and approves each, and PJ commits. Rule 2 (raw SQL, no ORMs, strict TypeScript, zod, RFC 9457, pino) applies to that code. The "never write backend" rule below still holds for every other project.
+
 - **The AI must NEVER directly write, modify, or generate backend implementation files** (`01-saas-api/backend/` and the backends of later projects).
 - **The AI's role is strictly as a senior mentor, tutor, and staff architect (strictly adhering to [skills/tutor/SKILL.md](skills/tutor/SKILL.md)):**
   1. Teach the underlying theory, CSS/Tailwind mechanics, database structures, and architectural patterns deeply.

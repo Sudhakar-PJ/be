@@ -103,7 +103,8 @@ function Tasks({ workspaceId, project }: { workspaceId: string; project: Project
       {tasks.isError ? (
         <ErrorState error={tasks.error} onRetry={() => void tasks.refetch()} />
       ) : !ready || !rows ? (
-        <div className="flex flex-col gap-2" aria-busy="true" aria-label="Loading tasks">
+        <div role="status" className="flex flex-col gap-2" aria-busy="true">
+          <span className="sr-only">Loading tasks…</span>
           {Array.from({ length: 6 }, (_, i) => (
             <Skeleton key={i} className="h-9 w-full" />
           ))}

@@ -26,7 +26,7 @@ test.describe("Sign in and out", () => {
     await expect(page.getByRole("heading", { name: "Welcome" })).toBeVisible({ timeout: AUTH_MS });
 
     // 4. Sign out from the account menu
-    await page.getByRole("button", { name: `Account: ${account.fullName}` }).click();
+    await page.getByRole("button", { name: new RegExp(`^Account: ${account.fullName}`) }).click();
     await page.getByRole("menuitem", { name: "Sign out" }).click();
     await expect(page.getByRole("heading", { name: "Sign in to Docket" })).toBeVisible();
 

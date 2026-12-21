@@ -109,9 +109,14 @@ export function TaskTable({
   return (
     // overflow-x-clip, not auto: an auto container would become the header's sticky parent.
     <div className="rounded-lg border overflow-x-clip">
-      <table className="w-full table-fixed text-[13px]">
+      {/* Virtualised: only rows near the screen exist, so the counts say where each one is.
+          -1 means more pages are still to load. */}
+      <table
+        className="w-full table-fixed text-[13px]"
+        aria-rowcount={hasNextPage ? -1 : tasks.length + 1}
+      >
         <TableHeader className="sticky top-0 z-10 bg-background">
-          <TableRow className="hover:bg-transparent">
+          <TableRow className="hover:bg-transparent" aria-rowindex={1}>
             {/* Fixed layout takes the column widths from this row. The ID column fits the
                 longest ID: mono 12px is 0.6em a character, plus padding. */}
             {columns.id && (
@@ -213,6 +218,7 @@ const TaskRow = memo(function TaskRow({
     <TableRow
       ref={measure}
       data-index={index}
+      aria-rowindex={index + 2}
       data-selected={selected || undefined}
       className={cn(
         "h-9 [&>td]:py-1.5",

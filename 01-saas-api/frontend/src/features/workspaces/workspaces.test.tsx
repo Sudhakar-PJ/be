@@ -171,7 +171,7 @@ describe("switching workspaces", () => {
       ).not.toHaveLength(0);
     });
 
-    await user.click(screen.getByRole("button", { name: "Workspace: Harbor Labs" }));
+    await user.click(screen.getByRole("button", { name: /^Workspace: Harbor Labs/ }));
     const menu = await screen.findByRole("menu");
     expect(within(menu).getByRole("menuitem", { name: /Harbor Labs.*Owner/ })).toHaveAttribute(
       "aria-current",
@@ -260,7 +260,7 @@ describe("roles", () => {
     ).toBeInTheDocument();
     expect(state.listCalls).toBeGreaterThan(before);
     expect(await screen.findByText("You don't have permission to do that")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Workspace: Harbor Labs" })).toHaveTextContent(
+    expect(screen.getByRole("button", { name: /^Workspace: Harbor Labs/ })).toHaveTextContent(
       "Viewer",
     );
   });

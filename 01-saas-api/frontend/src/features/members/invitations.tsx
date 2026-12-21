@@ -25,6 +25,7 @@ import { useWorkspaceMembers } from "@/features/projects/api";
 import { ROLE_LABEL } from "@/features/workspaces/permissions";
 import type { Invitation, WorkspaceMember } from "@/lib/api/responses";
 import { applyServerErrors, type CodeMessages } from "@/lib/forms";
+import { copyText } from "@/components/states/copy-text";
 
 import { useInvitations, useInvite, useRevokeInvitation, type NewInvitation } from "./api";
 
@@ -125,7 +126,7 @@ function InviteForm({ workspaceId }: { workspaceId: string }) {
                   type="email"
                   autoComplete="off"
                   spellCheck={false}
-                  placeholder="dana@example.com…"
+                  placeholder="dana@example.com"
                   aria-invalid={fieldState.invalid}
                 />
                 <FieldError errors={[fieldState.error]} />
@@ -202,7 +203,7 @@ function SentLink({
           variant="outline"
           size="sm"
           onClick={() => {
-            void navigator.clipboard.writeText(sent.link).then(() => {
+            copyText(sent.link, () => {
               setCopied(true);
             });
           }}
@@ -286,7 +287,7 @@ function PendingRow({
       <Button
         variant="ghost"
         size="sm"
-        disabled={revoke.isPending}
+        pending={revoke.isPending}
         aria-label={`Withdraw invitation to ${invitation.email}`}
         onClick={() => {
           revoke.mutate({ inviteId: invitation.id });

@@ -30,14 +30,14 @@ test.describe("Workspaces", () => {
     await expect(page.getByText("Owner", { exact: true }).first()).toBeVisible();
 
     // 3. Create a second one from the switcher
-    await page.getByRole("button", { name: `Workspace: Harbor ${suffix}` }).click();
+    await page.getByRole("button", { name: new RegExp(`^Workspace: Harbor ${suffix}`) }).click();
     await page.getByRole("menuitem", { name: "Create workspace" }).click();
     await page.getByLabel("Workspace name").fill(`North ${suffix}`);
     await page.getByRole("button", { name: "Create workspace" }).click();
     await expect(page.getByRole("heading", { name: `North ${suffix}` })).toBeVisible();
 
     // 4. Switch back to the first
-    await page.getByRole("button", { name: `Workspace: North ${suffix}` }).click();
+    await page.getByRole("button", { name: new RegExp(`^Workspace: North ${suffix}`) }).click();
     await page.getByRole("menuitem", { name: new RegExp(`Harbor ${suffix}`) }).click();
     await expect(page.getByRole("heading", { name: `Harbor ${suffix}` })).toBeVisible();
 

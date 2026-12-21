@@ -1,6 +1,6 @@
 import { useNavigate, useRouteContext } from "@tanstack/react-router";
 import { EllipsisIcon } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { ErrorState } from "@/components/states/error-state";
 import { notifyProblem, showToast } from "@/components/states/notify-problem";
@@ -47,6 +47,8 @@ export function MembersList({ workspace }: { workspace: CurrentWorkspace }) {
   const canManage = workspace.can.own;
   const [action, setAction] = useState<PendingAction | null>(null);
   const [error, setError] = useState<ApiProblem | null>(null);
+  // The removed row took its menu button with it: focus lands on the list's heading instead.
+  const headingRef = useRef<HTMLHeadingElement>(null);
 
   const owners = members.data?.filter((m) => m.role === "OWNER").length ?? 0;
   const soleOwner = workspace.role === "OWNER" && owners <= 1;
@@ -85,6 +87,7 @@ export function MembersList({ workspace }: { workspace: CurrentWorkspace }) {
         await navigate({ to: "/", replace: true });
         return;
       }
+      headingRef.current?.focus();
       showToast((toast) => toast.success(`${nameOf(members.data, userId)} was removed`));
     },
     onError: failed,
@@ -128,7 +131,12 @@ export function MembersList({ workspace }: { workspace: CurrentWorkspace }) {
   return (
     <section aria-labelledby="members-heading" className="flex flex-col gap-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 id="members-heading" className="text-base font-semibold">
+        <h2
+          id="members-heading"
+          ref={headingRef}
+          tabIndex={-1}
+          className="rounded-sm text-base font-semibold outline-none focus-visible:ring-3 focus-visible:ring-ring"
+        >
           Members
           {members.data && (
             <span className="ml-2 text-sm font-normal text-muted-foreground tabular-nums">
@@ -213,9 +221,9 @@ function MemberRow({
       {canManage ? (
         <Select
           value={member.role}
-          disabled={busy}
           onValueChange={(next) => {
-            onRole(next as WorkspaceRole);
+            // Not disabled while a change is saving: disabling would drop keyboard focus.
+            if (!busy) onRole(next as WorkspaceRole);
           }}
         >
           <SelectTrigger className="w-28" aria-label={`Role of ${member.fullName}`}>
@@ -238,7 +246,7 @@ function MemberRow({
             <Button
               variant="ghost"
               size="icon-sm"
-              disabled={busy}
+              aria-disabled={busy || undefined}
               aria-label={`More actions for ${member.fullName}`}
             >
               <EllipsisIcon />
@@ -270,7 +278,7 @@ function MemberRow({
 }
 
 function nameOf(members: WorkspaceMember[] | undefined, userId: string): string {
-  return members?.find((m) => m.userId === userId)?.fullName ?? "They";
+  return members?.find((m) => m.userId === userId)?.fullName ?? "This member";
 }
 
 function withArticle(label: string): string {

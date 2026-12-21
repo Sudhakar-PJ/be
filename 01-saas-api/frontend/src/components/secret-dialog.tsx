@@ -12,6 +12,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Field, FieldLabel } from "@/components/ui/field";
+import { copyText } from "@/components/states/copy-text";
 
 /**
  * Shows a secret the API returns once (an access token, a webhook signing secret). It only
@@ -91,7 +92,7 @@ function SecretBody({
           variant="outline"
           className="self-start"
           onClick={() => {
-            void navigator.clipboard.writeText(secret).then(() => {
+            copyText(secret, () => {
               setCopied(true);
             });
           }}

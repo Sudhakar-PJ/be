@@ -1,7 +1,10 @@
 import * as React from "react"
 import { cn } from "cn"
 
+import { useDescribedBy } from "@/components/ui/field"
+
 function Input({ className, type, ...props }: React.ComponentProps<"input">) {
+  const describedBy = useDescribedBy(props["aria-invalid"], props["aria-describedby"])
   return (
     <input
       type={type}
@@ -11,6 +14,7 @@ function Input({ className, type, ...props }: React.ComponentProps<"input">) {
         className
       )}
       {...props}
+      aria-describedby={describedBy}
     />
   )
 }

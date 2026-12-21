@@ -5,6 +5,7 @@ import { Controller, useForm, type UseFormReturn } from "react-hook-form";
 import { z } from "zod";
 
 import { FormRootError } from "@/components/forms/form-root-error";
+import { UnsavedChangesGuard } from "@/components/forms/unsaved-changes-guard";
 import { ErrorState } from "@/components/states/error-state";
 import { notifyProblem, showToast } from "@/components/states/notify-problem";
 import { Button } from "@/components/ui/button";
@@ -215,7 +216,8 @@ export function TaskDetail({
   }
   if (!task.data || !fields.data) {
     return (
-      <div className="flex flex-col gap-3" aria-busy="true" aria-label="Loading task">
+      <div role="status" className="flex flex-col gap-3" aria-busy="true">
+        <span className="sr-only">Loading task…</span>
         <Skeleton className="h-5 w-24" />
         <Skeleton className="h-9 w-full" />
         <Skeleton className="h-24 w-full" />
@@ -343,6 +345,8 @@ function LoadedTask({
         members={members}
         canEdit={canEdit}
         TaskLink={TaskLink}
+        // Moving the task to the trash closes it: nothing to keep then.
+        leaving={remove.isPending || remove.isSuccess}
       />
       {task.issueType !== "SUBTASK" && (
         <TaskSubtasks
@@ -389,6 +393,7 @@ function TaskForm({
   members,
   canEdit,
   TaskLink,
+  leaving,
 }: {
   workspaceId: string;
   project: Project;
@@ -397,6 +402,7 @@ function TaskForm({
   members: WorkspaceMember[] | undefined;
   canEdit: boolean;
   TaskLink: TaskLinkComponent;
+  leaving: boolean;
 }) {
   /** The saved version the form's edits are based on (its If-Match). */
   const [base, setBase] = useState(task);
@@ -459,286 +465,295 @@ function TaskForm({
     });
   const save = saveAgainst(base);
 
+  // Unsaved edits (or a conflict still to settle) ask before they're thrown away.
+  const guard = <UnsavedChangesGuard when={(isDirty || !!conflict) && !leaving} />;
+
   if (conflict) {
     return (
-      <ConflictView
-        conflict={conflict}
-        project={project}
-        fields={fields}
-        members={members}
-        workspaceId={workspaceId}
-        onKeepTheirs={() => {
-          setBase(conflict.latest);
-          form.reset(conflict.latestValues);
-          setConflict(null);
-        }}
-        onUseMerged={(merged: TaskValues) => {
-          // The merge is now an edit of the latest version: save it against that.
-          setBase(conflict.latest);
-          loadDraft(form, conflict.latestValues, merged, fields);
-          setConflict(null);
-          void saveAgainst(conflict.latest)();
-        }}
-      />
+      <>
+        {guard}
+        <ConflictView
+          conflict={conflict}
+          project={project}
+          fields={fields}
+          members={members}
+          workspaceId={workspaceId}
+          onKeepTheirs={() => {
+            setBase(conflict.latest);
+            form.reset(conflict.latestValues);
+            setConflict(null);
+          }}
+          onUseMerged={(merged: TaskValues) => {
+            // The merge is now an edit of the latest version: save it against that.
+            setBase(conflict.latest);
+            loadDraft(form, conflict.latestValues, merged, fields);
+            setConflict(null);
+            void saveAgainst(conflict.latest)();
+          }}
+        />
+      </>
     );
   }
 
   const disabled = !canEdit;
   return (
-    <form
-      noValidate
-      aria-label="Task details"
-      onSubmit={(event) => {
-        void save(event);
-      }}
-      className="flex flex-col gap-4"
-    >
-      {stale && isDirty && !update.isPending && (
-        <p
-          role="status"
-          className="rounded-md border border-warning/40 bg-warning-subtle px-3 py-2 text-sm text-warning-text"
-        >
-          Someone else saved this task while you were editing. Your changes are kept; when you save,
-          you'll see both versions and choose.
-        </p>
-      )}
-      <FieldGroup>
-        <Controller
-          name="title"
-          control={form.control}
-          render={({ field, fieldState }) => (
-            <Field data-invalid={fieldState.invalid || undefined}>
-              <FieldLabel htmlFor="detail-title" className="sr-only">
-                Title
-              </FieldLabel>
-              <Textarea
-                {...field}
-                id="detail-title"
-                rows={1}
-                maxLength={255}
-                disabled={disabled}
-                aria-invalid={fieldState.invalid}
-                className="-mx-2 min-h-0 w-[calc(100%+1rem)] resize-none border-transparent px-2 text-lg dark:bg-transparent font-semibold shadow-none field-sizing-content hover:border-input disabled:opacity-100"
-                onKeyDown={(event) => {
-                  // A title is one line: Enter saves.
-                  if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                    event.preventDefault();
-                    void save();
-                  }
-                }}
-              />
-              <FieldError errors={[fieldState.error]} />
-            </Field>
+    <>
+      {guard}
+      <form
+        noValidate
+        aria-label="Task details"
+        onSubmit={(event) => {
+          void save(event);
+        }}
+        className="flex flex-col gap-4"
+      >
+        {/* Always mounted, so screen readers announce the warning when it appears. */}
+        <div role="status" className="empty:hidden">
+          {stale && isDirty && !update.isPending && (
+            <p className="rounded-md border border-warning/40 bg-warning-subtle px-3 py-2 text-sm text-warning-text">
+              Someone else saved this task while you were editing. Your changes are kept; when you
+              save, you'll see both versions and choose.
+            </p>
           )}
-        />
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Choice
-            form={form}
-            name="status"
-            label="Status"
-            disabled={disabled}
-            options={TASK_STATUSES.map((s) => [s, STATUS_LABEL[s]])}
-          />
-          <Choice
-            form={form}
-            name="priority"
-            label="Priority"
-            disabled={disabled}
-            options={TASK_PRIORITIES.map((p) => [p, PRIORITY_LABEL[p]])}
-          />
-          <Choice
-            form={form}
-            name="issueType"
-            label="Type"
-            disabled={disabled}
-            options={ISSUE_TYPES.map((t) => [t, TYPE_LABEL[t]])}
-          />
+        </div>
+        <FieldGroup>
           <Controller
-            name="assigneeId"
+            name="title"
             control={form.control}
             render={({ field, fieldState }) => (
               <Field data-invalid={fieldState.invalid || undefined}>
-                <FieldLabel htmlFor="detail-assignee">Assignee</FieldLabel>
-                <Select
-                  value={field.value ?? NONE}
-                  disabled={disabled || !members}
-                  onValueChange={(next) => {
-                    field.onChange(next === NONE ? null : next);
-                  }}
-                >
-                  <SelectTrigger
-                    id="detail-assignee"
-                    className="w-full"
-                    aria-invalid={fieldState.invalid}
-                  >
-                    <SelectValue placeholder="Loading members…" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={NONE}>Unassigned</SelectItem>
-                    {field.value && members && !members.some((m) => m.userId === field.value) && (
-                      <SelectItem value={field.value}>A former member</SelectItem>
-                    )}
-                    {members?.map((m) => (
-                      <SelectItem key={m.userId} value={m.userId}>
-                        {m.fullName}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <FieldError errors={[fieldState.error]} />
-              </Field>
-            )}
-          />
-          <Controller
-            name="parentTaskId"
-            control={form.control}
-            render={({ field, fieldState }) => (
-              <Field data-invalid={fieldState.invalid || undefined} className="sm:col-span-2">
-                <FieldLabel htmlFor="detail-parent">Parent task</FieldLabel>
-                <div className="flex gap-2">
-                  <div className="min-w-0 flex-1">
-                    <TaskPicker
-                      id="detail-parent"
-                      workspaceId={workspaceId}
-                      projectId={project.id}
-                      projectKey={project.key}
-                      label="Find a parent task"
-                      placeholder="None"
-                      disabled={disabled}
-                      invalid={fieldState.invalid}
-                      exclude={(other) => other.id === task.id || other.issueType === "SUBTASK"}
-                      onPick={(other) => {
-                        field.onChange(other.id);
-                      }}
-                    >
-                      {field.value ? (
-                        <TaskName
-                          workspaceId={workspaceId}
-                          taskId={field.value}
-                          projectKey={project.key}
-                        />
-                      ) : undefined}
-                    </TaskPicker>
-                  </div>
-                  {field.value && !disabled && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => {
-                        field.onChange(null);
-                      }}
-                    >
-                      Clear
-                    </Button>
-                  )}
-                </div>
-                {field.value && (
-                  <TaskLink
-                    taskId={field.value}
-                    className="self-start text-xs text-muted-foreground underline"
-                  >
-                    Open parent
-                  </TaskLink>
-                )}
-                <FieldError errors={[fieldState.error]} />
-              </Field>
-            )}
-          />
-          <Controller
-            name="dueDate"
-            control={form.control}
-            render={({ field, fieldState }) => (
-              <Field data-invalid={fieldState.invalid || undefined}>
-                <FieldLabel htmlFor="detail-due">Due</FieldLabel>
-                <Input
+                <FieldLabel htmlFor="detail-title" className="sr-only">
+                  Title
+                </FieldLabel>
+                <Textarea
                   {...field}
-                  id="detail-due"
-                  type="date"
+                  id="detail-title"
+                  rows={1}
+                  maxLength={255}
                   disabled={disabled}
+                  aria-invalid={fieldState.invalid}
+                  className="-mx-2 min-h-0 w-[calc(100%+1rem)] resize-none border-transparent px-2 text-lg dark:bg-transparent font-semibold shadow-none field-sizing-content hover:border-input disabled:opacity-100"
+                  onKeyDown={(event) => {
+                    // A title is one line: Enter saves.
+                    if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                      event.preventDefault();
+                      void save();
+                    }
+                  }}
+                />
+                <FieldError errors={[fieldState.error]} />
+              </Field>
+            )}
+          />
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Choice
+              form={form}
+              name="status"
+              label="Status"
+              disabled={disabled}
+              options={TASK_STATUSES.map((s) => [s, STATUS_LABEL[s]])}
+            />
+            <Choice
+              form={form}
+              name="priority"
+              label="Priority"
+              disabled={disabled}
+              options={TASK_PRIORITIES.map((p) => [p, PRIORITY_LABEL[p]])}
+            />
+            <Choice
+              form={form}
+              name="issueType"
+              label="Type"
+              disabled={disabled}
+              options={ISSUE_TYPES.map((t) => [t, TYPE_LABEL[t]])}
+            />
+            <Controller
+              name="assigneeId"
+              control={form.control}
+              render={({ field, fieldState }) => (
+                <Field data-invalid={fieldState.invalid || undefined}>
+                  <FieldLabel htmlFor="detail-assignee">Assignee</FieldLabel>
+                  <Select
+                    value={field.value ?? NONE}
+                    disabled={disabled || !members}
+                    onValueChange={(next) => {
+                      field.onChange(next === NONE ? null : next);
+                    }}
+                  >
+                    <SelectTrigger
+                      id="detail-assignee"
+                      className="w-full"
+                      aria-invalid={fieldState.invalid}
+                    >
+                      <SelectValue placeholder="Loading members…" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NONE}>Unassigned</SelectItem>
+                      {field.value && members && !members.some((m) => m.userId === field.value) && (
+                        <SelectItem value={field.value}>A former member</SelectItem>
+                      )}
+                      {members?.map((m) => (
+                        <SelectItem key={m.userId} value={m.userId}>
+                          {m.fullName}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <FieldError errors={[fieldState.error]} />
+                </Field>
+              )}
+            />
+            <Controller
+              name="parentTaskId"
+              control={form.control}
+              render={({ field, fieldState }) => (
+                <Field data-invalid={fieldState.invalid || undefined} className="sm:col-span-2">
+                  <FieldLabel htmlFor="detail-parent">Parent task</FieldLabel>
+                  <div className="flex gap-2">
+                    <div className="min-w-0 flex-1">
+                      <TaskPicker
+                        id="detail-parent"
+                        workspaceId={workspaceId}
+                        projectId={project.id}
+                        projectKey={project.key}
+                        label="Find a parent task"
+                        placeholder="None"
+                        disabled={disabled}
+                        invalid={fieldState.invalid}
+                        exclude={(other) => other.id === task.id || other.issueType === "SUBTASK"}
+                        onPick={(other) => {
+                          field.onChange(other.id);
+                        }}
+                      >
+                        {field.value ? (
+                          <TaskName
+                            workspaceId={workspaceId}
+                            taskId={field.value}
+                            projectKey={project.key}
+                          />
+                        ) : undefined}
+                      </TaskPicker>
+                    </div>
+                    {field.value && !disabled && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => {
+                          field.onChange(null);
+                        }}
+                      >
+                        Clear
+                      </Button>
+                    )}
+                  </div>
+                  {field.value && (
+                    <TaskLink
+                      taskId={field.value}
+                      className="self-start text-xs text-muted-foreground underline"
+                    >
+                      Open parent
+                    </TaskLink>
+                  )}
+                  <FieldError errors={[fieldState.error]} />
+                </Field>
+              )}
+            />
+            <Controller
+              name="dueDate"
+              control={form.control}
+              render={({ field, fieldState }) => (
+                <Field data-invalid={fieldState.invalid || undefined}>
+                  <FieldLabel htmlFor="detail-due">Due</FieldLabel>
+                  <Input
+                    {...field}
+                    id="detail-due"
+                    type="date"
+                    disabled={disabled}
+                    aria-invalid={fieldState.invalid}
+                  />
+                  <FieldError errors={[fieldState.error]} />
+                </Field>
+              )}
+            />
+            <div className="grid grid-cols-2 gap-4">
+              <HoursField form={form} name="estimate" label="Estimate, h" disabled={disabled} />
+              <HoursField form={form} name="logged" label="Logged, h" disabled={disabled} />
+            </div>
+          </div>
+          <Controller
+            name="description"
+            control={form.control}
+            render={({ field, fieldState }) => (
+              <Field data-invalid={fieldState.invalid || undefined}>
+                <FieldLabel htmlFor="detail-description">Description</FieldLabel>
+                <Textarea
+                  {...field}
+                  id="detail-description"
+                  rows={5}
+                  maxLength={10_000}
+                  disabled={disabled}
+                  placeholder={disabled ? "No description" : "Add a description"}
+                  className="max-h-96"
                   aria-invalid={fieldState.invalid}
                 />
                 <FieldError errors={[fieldState.error]} />
               </Field>
             )}
           />
-          <div className="grid grid-cols-2 gap-4">
-            <HoursField form={form} name="estimate" label="Estimate, h" disabled={disabled} />
-            <HoursField form={form} name="logged" label="Logged, h" disabled={disabled} />
-          </div>
-        </div>
-        <Controller
-          name="description"
-          control={form.control}
-          render={({ field, fieldState }) => (
-            <Field data-invalid={fieldState.invalid || undefined}>
-              <FieldLabel htmlFor="detail-description">Description</FieldLabel>
-              <Textarea
-                {...field}
-                id="detail-description"
-                rows={5}
-                maxLength={10_000}
-                disabled={disabled}
-                placeholder={disabled ? "No description" : "Add a description"}
-                className="max-h-96"
-                aria-invalid={fieldState.invalid}
-              />
-              <FieldError errors={[fieldState.error]} />
-            </Field>
+          {fields.length > 0 && (
+            <FieldSet>
+              <FieldLegend variant="label">Custom fields</FieldLegend>
+              <FieldGroup>
+                {fields.map((def) => (
+                  <Controller
+                    key={def.id}
+                    name={`custom.${def.fieldKey}`}
+                    control={form.control}
+                    render={({ field, fieldState }) => (
+                      <CustomFieldControl
+                        def={def}
+                        id={`detail-cf-${def.fieldKey}`}
+                        name={field.name}
+                        value={field.value}
+                        onChange={field.onChange}
+                        onBlur={field.onBlur}
+                        inputRef={field.ref}
+                        error={fieldState.error}
+                        disabled={disabled}
+                      />
+                    )}
+                  />
+                ))}
+              </FieldGroup>
+            </FieldSet>
           )}
-        />
-        {fields.length > 0 && (
-          <FieldSet>
-            <FieldLegend variant="label">Custom fields</FieldLegend>
-            <FieldGroup>
-              {fields.map((def) => (
-                <Controller
-                  key={def.id}
-                  name={`custom.${def.fieldKey}`}
-                  control={form.control}
-                  render={({ field, fieldState }) => (
-                    <CustomFieldControl
-                      def={def}
-                      id={`detail-cf-${def.fieldKey}`}
-                      name={field.name}
-                      value={field.value}
-                      onChange={field.onChange}
-                      onBlur={field.onBlur}
-                      inputRef={field.ref}
-                      error={fieldState.error}
-                      disabled={disabled}
-                    />
-                  )}
-                />
-              ))}
-            </FieldGroup>
-          </FieldSet>
-        )}
-      </FieldGroup>
-      <FormRootError error={form.formState.errors.root?.server} problem={update.error} />
-      {canEdit && (isDirty || update.isPending) ? (
-        <div className="sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center justify-end gap-2 border-t bg-background px-1 py-3">
-          <span className="mr-auto text-sm text-muted-foreground">Unsaved changes</span>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={update.isPending}
-            onClick={() => {
-              form.reset(baseValues);
-            }}
-          >
-            Discard
-          </Button>
-          <Button type="submit" disabled={update.isPending}>
-            {update.isPending && <Spinner data-icon="inline-start" />}
-            Save changes
-          </Button>
-        </div>
-      ) : (
-        <p role="status" className="min-h-5 text-sm text-muted-foreground">
-          {savedAt ? "Saved" : ""}
+        </FieldGroup>
+        <FormRootError error={form.formState.errors.root?.server} problem={update.error} />
+        {/* Always mounted (outside the swap below), so "Saved" is announced. */}
+        <p role="status" className="min-h-5 text-sm text-muted-foreground empty:hidden">
+          {savedAt && !isDirty && !update.isPending ? "Saved" : ""}
         </p>
-      )}
-    </form>
+        {canEdit && (isDirty || update.isPending) ? (
+          <div className="sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center justify-end gap-2 border-t bg-background px-1 py-3">
+            <span className="mr-auto text-sm text-muted-foreground">Unsaved changes</span>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={update.isPending}
+              onClick={() => {
+                form.reset(baseValues);
+              }}
+            >
+              Discard
+            </Button>
+            <Button type="submit" disabled={update.isPending}>
+              {update.isPending && <Spinner data-icon="inline-start" />}
+              Save changes
+            </Button>
+          </div>
+        ) : null}
+      </form>
+    </>
   );
 }
 

@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import type { CustomField, Project, Task, WorkspaceMember } from "@/lib/api/responses";
@@ -62,6 +62,11 @@ export function ConflictView({
   const { merge, mine, latestValues } = conflict;
   const [choices, setChoices] = useState<Partial<Record<MergeField, "mine" | "theirs">>>({});
   const headingId = useId();
+  // The form the user was saving from is gone: start them at this view's heading.
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    headingRef.current?.focus();
+  }, []);
   const nothingToSave = merge.conflicts.length === 0 && merge.mine.length === 0;
 
   const labelOf = (field: MergeField) =>
@@ -110,7 +115,12 @@ export function ConflictView({
       className="flex flex-col gap-4 rounded-md border border-warning/40 bg-warning-subtle/40 p-4"
     >
       <div className="flex flex-col gap-1">
-        <h3 id={headingId} className="font-semibold">
+        <h3
+          id={headingId}
+          ref={headingRef}
+          tabIndex={-1}
+          className="rounded-sm font-semibold outline-none focus-visible:ring-3 focus-visible:ring-ring"
+        >
           Someone else saved this task first
         </h3>
         <p className="text-sm text-muted-foreground">

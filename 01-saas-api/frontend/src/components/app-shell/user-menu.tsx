@@ -40,14 +40,12 @@ export function UserMenu() {
       <SidebarMenuItem>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <SidebarMenuButton
-              size="lg"
-              aria-label={name ? `Account: ${name}` : "Account"}
-              className="data-[state=open]:bg-sidebar-accent"
-            >
-              <Avatar size="sm">
+            <SidebarMenuButton size="lg" className="data-[state=open]:bg-sidebar-accent">
+              <Avatar size="sm" aria-hidden>
                 <AvatarFallback>{name ? initials(name) : ""}</AvatarFallback>
               </Avatar>
+              {/* Hidden prefix, then the visible text (WCAG 2.5.3). */}
+              <span className="sr-only">Account:</span>{" "}
               <span className="flex min-w-0 flex-1 flex-col text-left leading-tight">
                 {me.isPending ? (
                   <>
@@ -56,7 +54,7 @@ export function UserMenu() {
                   </>
                 ) : (
                   <>
-                    <span className="truncate text-sm font-medium">{name || "Your account"}</span>
+                    <span className="truncate text-sm font-medium">{name || "Your account"}</span>{" "}
                     <span className="truncate text-xs text-muted-foreground">{email}</span>
                   </>
                 )}

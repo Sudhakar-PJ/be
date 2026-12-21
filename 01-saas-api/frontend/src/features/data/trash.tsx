@@ -77,7 +77,7 @@ export function Trash({ workspaceId }: { workspaceId: string }) {
           id="trash-heading"
           ref={heading}
           tabIndex={-1}
-          className="text-base font-semibold outline-none"
+          className="rounded-sm text-base font-semibold outline-none focus-visible:ring-3 focus-visible:ring-ring"
         >
           Trash
         </h2>
@@ -168,13 +168,14 @@ function TrashRow({
           }}
         >
           Restore its project first
+          <span className="sr-only">, to restore {item.title}</span>
         </Button>
       ) : (
         <Button
           variant="outline"
           size="sm"
           aria-label={`Restore ${item.title}`}
-          disabled={disabled}
+          pending={disabled}
           onClick={onRestore}
         >
           {restoring && <Spinner data-icon="inline-start" />}

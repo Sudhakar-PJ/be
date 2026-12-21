@@ -231,7 +231,7 @@ function BackupCodeForm({ mfaToken, onRestart, onSwitch }: MethodFormProps) {
                 spellCheck={false}
                 autoCapitalize="none"
                 autoFocus
-                placeholder="a1b2-c3d4-e5f6…"
+                placeholder="a1b2-c3d4-e5f6"
                 className="font-mono"
                 aria-invalid={fieldState.invalid}
                 aria-describedby="mfa-backup-help"

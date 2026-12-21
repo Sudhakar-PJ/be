@@ -80,6 +80,10 @@ export function WebhookDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className="max-h-[calc(100svh-2rem)] overflow-y-auto sm:max-w-lg"
+        // A stray click outside would lose what was typed: Esc, Cancel and × still close it.
+        onInteractOutside={(event) => {
+          event.preventDefault();
+        }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           restoreFocus();
@@ -171,7 +175,7 @@ function WebhookForm({
                 autoComplete="off"
                 spellCheck={false}
                 maxLength={2048}
-                placeholder="https://example.com/hooks/docket…"
+                placeholder="https://example.com/hooks/docket"
                 aria-invalid={fieldState.invalid}
               />
               <FieldError errors={[fieldState.error]} />

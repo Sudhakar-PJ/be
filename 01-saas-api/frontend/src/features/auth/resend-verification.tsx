@@ -17,7 +17,8 @@ export function ResendButton({
     <Button
       variant={variant}
       size={variant === "outline" ? "sm" : "default"}
-      disabled={!email || resend.isPending}
+      disabled={!email}
+      pending={resend.isPending}
       onClick={send}
     >
       {resend.isPending ? (

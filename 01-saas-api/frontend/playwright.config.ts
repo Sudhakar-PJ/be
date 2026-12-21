@@ -9,7 +9,9 @@ import { defineConfig, devices } from "@playwright/test";
  *   Postgres, Redis, API, worker, mail catcher and Vite on :3100. Everything runs.
  */
 const localStack = process.env.E2E_STACK === "local";
-const baseURL = localStack ? "http://localhost:3100" : "http://localhost:3000";
+// E2E_PORT: when another app already holds :3000, Playwright would reuse it and test that app.
+const port = process.env.E2E_PORT ?? "3000";
+const baseURL = localStack ? "http://localhost:3100" : `http://localhost:${port}`;
 
 export default defineConfig({
   testDir: "./e2e",
@@ -32,7 +34,7 @@ export default defineConfig({
         stdout: "pipe",
       }
     : {
-        command: "npm run dev",
+        command: `npm run dev -- --port ${port} --strictPort`,
         url: baseURL,
         reuseExistingServer: !process.env.CI,
       },

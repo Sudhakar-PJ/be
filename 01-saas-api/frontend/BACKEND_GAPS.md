@@ -2,9 +2,10 @@
 
 Problems in the backend (`../backend`) found while building the frontend, grouped by how much
 they matter. Each says which module found it, what's wrong, what the frontend does about it
-for now, and a suggested fix. PJ wants them plugged when there's a chance and picks when;
-the assistant gives snippets (with a test) and doesn't change backend code. Suggested order
-and the after-fix steps: "Backend holes" in `NEXT_SESSION.md`.
+for now, and a suggested fix. They are phase 2 of PJ's order (rule 1 in `NEXT_SESSION.md`):
+after the customer frontend is finished, the assistant writes the fixes itself, one at a
+time with a test, for PJ to review. Suggested order and the after-fix steps: "Backend holes"
+in `NEXT_SESSION.md`.
 
 Add new gaps here at the end of each module (and mention them in the module's hand-off).
 Delete an entry once the backend fixes it, and undo the frontend workaround it names.
@@ -80,7 +81,7 @@ Contents: [Security](#security-and-data-exposure) · [Wrong behaviour](#wrong-be
 - **`GET /users/me` doesn't say whether MFA is on or a password exists** (M15). *Frontend:*
   no MFA page yet; the profile schema accepts `mfaEnabled` and `hasPassword` as optional.
   *Fix 1:* add both to the profile response. Written out in full in "Ready to type: fix 1"
-  at the end of this file. Not typed yet.
+  at the end of this file. Not applied yet (phase 2).
 - **Changing the password signs out this session too** (M15). It revokes every session and
   JWT and answers "Please log in again". *Frontend:* signs out and shows "Password changed"
   on sign-in. *Fix 3:* revoke the others, then issue this browser a new session.
@@ -179,7 +180,8 @@ Contents: [Security](#security-and-data-exposure) · [Wrong behaviour](#wrong-be
 
 ## Ready to type: fix 1 (M15)
 
-Written out in full so it can be typed without the chat. Fixes the entry "`GET /users/me`
+Written out in full (from when PJ typed backend code; now the assistant can apply it in
+phase 2). Fixes the entry "`GET /users/me`
 doesn't say whether MFA is on or a password exists" above. `UserRecord` already loads
 `password_hash`; the MFA state comes from `mfaRepository.isTotpEnabled`, which exists. The
 hash itself never leaves the service.

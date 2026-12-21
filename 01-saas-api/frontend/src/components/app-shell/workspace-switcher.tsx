@@ -41,14 +41,13 @@ export function WorkspaceSwitcher() {
       <SidebarMenuItem>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <SidebarMenuButton
-              size="lg"
-              aria-label={current ? `Workspace: ${current.name}` : "Choose a workspace"}
-              className="data-[state=open]:bg-sidebar-accent"
-            >
+            <SidebarMenuButton size="lg" className="data-[state=open]:bg-sidebar-accent">
               <Mark name={name} />
+              {/* The name starts with a hidden prefix and then the visible text, so voice
+                  control ("click Harbor Labs") and screen readers agree (WCAG 2.5.3). */}
+              <span className="sr-only">Workspace:</span>{" "}
               <span className="flex min-w-0 flex-1 flex-col text-left leading-tight">
-                <span className="truncate text-sm font-semibold">{name}</span>
+                <span className="truncate text-sm font-semibold">{name}</span>{" "}
                 <span className="truncate text-xs text-muted-foreground">
                   {current ? ROLE_LABEL[current.role] : "No workspace selected"}
                 </span>

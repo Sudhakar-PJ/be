@@ -17,6 +17,7 @@ import { blockedAsPrivate, eventLabel } from "./webhook-url";
 import { useDeliveries } from "./webhooks-api";
 
 const when = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
+const millis = new Intl.NumberFormat(undefined, { style: "unit", unit: "millisecond" });
 
 export function DeliveriesSheet({
   workspaceId,
@@ -100,6 +101,8 @@ function DeliveryRow({ delivery }: { delivery: WebhookDelivery }) {
               : "bg-destructive-subtle text-destructive-text"
           }
         >
+          {/* The colour says delivered or failed: the words say it too. */}
+          <span className="sr-only">{ok ? "Delivered, response" : "Failed, response"} </span>
           {status ?? "No response"}
         </Badge>
         <span className="text-sm font-medium">{eventLabel(delivery.event)}</span>
@@ -107,7 +110,7 @@ function DeliveryRow({ delivery }: { delivery: WebhookDelivery }) {
           <span className="text-xs text-muted-foreground">attempt {delivery.attemptNumber}</span>
         )}
         <span className="ms-auto text-xs text-muted-foreground tabular-nums">
-          {when.format(new Date(delivery.deliveredAt))} · {delivery.durationMs} ms
+          {when.format(new Date(delivery.deliveredAt))} · {millis.format(delivery.durationMs)}
         </span>
       </div>
       {delivery.errorMessage && (
@@ -120,8 +123,17 @@ function DeliveryRow({ delivery }: { delivery: WebhookDelivery }) {
       <details className="text-sm">
         <summary className="w-fit cursor-pointer rounded-sm text-muted-foreground hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring focus-visible:outline-none">
           Payload
+          <span className="sr-only">
+            {" "}
+            of {eventLabel(delivery.event)}, {when.format(new Date(delivery.deliveredAt))}
+          </span>
         </summary>
-        <pre className="mt-2 max-h-64 overflow-auto rounded-md bg-muted p-2 font-mono text-xs">
+        {/* Focusable: it scrolls, and keyboard users must be able to scroll it. */}
+        <pre
+          tabIndex={0}
+          aria-label="Payload"
+          className="mt-2 max-h-64 overflow-auto rounded-md bg-muted p-2 font-mono text-xs"
+        >
           {JSON.stringify(delivery.payload, null, 2)}
         </pre>
       </details>

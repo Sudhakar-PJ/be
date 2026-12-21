@@ -76,7 +76,7 @@ export function TaskPicker({
         <Input
           aria-label={label}
           aria-controls={listId}
-          placeholder="Search by title"
+          placeholder="Search by title…"
           autoComplete="off"
           value={text}
           maxLength={200}
@@ -106,7 +106,7 @@ export function TaskPicker({
                 <li key={task.id}>
                   <button
                     type="button"
-                    className="flex w-full min-w-0 items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+                    className="flex w-full min-w-0 items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                     onClick={() => {
                       onPick(task);
                       setOpen(false);
@@ -123,6 +123,16 @@ export function TaskPicker({
             </ul>
           )}
         </div>
+        {/* The list above isn't announced as it changes: this says what it now holds. */}
+        <p role="status" className="sr-only">
+          {!query.trim() || results.isError
+            ? ""
+            : !items
+              ? "Searching…"
+              : items.length === 0
+                ? "No tasks match."
+                : `${String(items.length)} ${items.length === 1 ? "task" : "tasks"} found.`}
+        </p>
       </PopoverContent>
     </Popover>
   );

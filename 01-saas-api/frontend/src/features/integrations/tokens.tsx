@@ -58,7 +58,7 @@ export function AccessTokens({ workspaceId }: { workspaceId: string }) {
             id="tokens-heading"
             ref={heading}
             tabIndex={-1}
-            className="text-base font-semibold outline-none"
+            className="rounded-sm text-base font-semibold outline-none focus-visible:ring-3 focus-visible:ring-ring"
           >
             Access tokens
           </h2>

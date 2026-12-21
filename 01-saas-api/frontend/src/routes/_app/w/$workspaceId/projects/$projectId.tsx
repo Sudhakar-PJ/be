@@ -50,7 +50,7 @@ function ProjectLayout() {
 }
 
 const tab =
-  "-mb-px inline-flex h-9 items-center border-b-2 border-transparent px-1 text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:rounded-sm focus-visible:ring-3 focus-visible:ring-ring focus-visible:outline-none data-[status=active]:border-primary data-[status=active]:font-medium data-[status=active]:text-foreground";
+  "-mb-px inline-flex h-9 items-center border-b-2 border-transparent px-1 text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:rounded-sm focus-visible:ring-3 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none data-[status=active]:border-primary data-[status=active]:font-medium data-[status=active]:text-foreground";
 
 function ProjectHeader({ workspaceId, project }: { workspaceId: string; project: Project }) {
   const params = { workspaceId, projectId: project.id };

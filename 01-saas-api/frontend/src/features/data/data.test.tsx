@@ -127,7 +127,7 @@ describe("trash", () => {
     expect(list.getByText("Project, with 1 task")).toBeVisible();
     expect(list.queryByText("Went with it")).toBeNull();
     expect(list.queryByRole("button", { name: "Restore Deleted before" })).toBeNull();
-    await user.click(list.getByRole("button", { name: "Restore its project first" }));
+    await user.click(list.getByRole("button", { name: /^Restore its project first/ }));
     expect(document.getElementById(`trash-${gone.id}`)).toHaveFocus();
 
     await user.click(list.getByRole("button", { name: "Restore Old site" }));

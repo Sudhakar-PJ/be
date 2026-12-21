@@ -484,6 +484,55 @@ Lighthouse, full E2E journey suite in CI against the local API, error tracking d
 **Done when:** no critical a11y or security findings; E2E green in CI; production build
 served with the headers.
 
+**Status (2026-12-21): part 1 (accessibility) built, awaiting review.** Split into parts,
+each approved on its own: (1) accessibility; (2) motion audit; (3) bundle size and route
+splitting; (4) E2E specs for M10–M15 plus the CI job (written here, run where there is
+Docker); (5) Lighthouse; (6) error tracking (PJ decides); (7) security headers, once PJ picks
+a host.
+
+Part 1, checked with an axe scan (`e2e/a11y/screens.spec.ts`: 23 screens, light and dark,
+WCAG 2.1 A/AA, API faked with `page.route`) and a code review against the web interface
+guidelines:
+- **Names match what's on screen** (WCAG 2.5.3): the workspace switcher and user menu had
+  `aria-label`s that hid their visible text. The scan's only failures, on every signed-in
+  screen.
+- **Field errors are read with their field**: `Field` gives its `FieldError` an id, and
+  `Input`, `Textarea` and `SelectTrigger` add it to `aria-describedby` while invalid
+  (`useDescribedBy` in `components/ui/field.tsx`). Every form gets it, no form code changed.
+- **Each page names the tab** (`useDocumentTitle`: "Members · Docket", "Sign in to Docket").
+- **Reduced motion**: one global rule makes transitions and animations instant; spinners
+  still turn.
+- **Focus**: the skip link lands on the page title; focus rings are full strength and not
+  clipped in the tab strips. Focus is kept when a row disappears (member, project member,
+  link, filter chip) or a save conflict replaces the form, and a wrong password in "Delete
+  account" puts the cursor back in it. `Button` has a `pending` state: clicks are ignored
+  but the button keeps focus (a focused button that turns `disabled` drops focus to the
+  page). The "focus the heading after navigation" effect no longer fires on load in dev
+  (StrictMode runs effects twice).
+- **Announcements**: "Saved" and "Someone else saved this task" stay mounted, so they're
+  announced; task search says how many results; the export announces start and end, not
+  every 64 KB; loading placeholders say "Loading tasks…". `Spinner` is decorative now (it
+  had `role="status"`, which added "Loading" to every button that showed one).
+- **Names**: the task sheet is named after its task ("API-12 Rotate keys"); a link's remove
+  button names the linked task; delivery badges say delivered or failed in words; the
+  payload box scrolls from the keyboard; virtualised task table rows carry their position
+  (`aria-rowindex`).
+- **Losing work**: closing the task sheet, Back, or a link with unsaved edits asks first
+  ("Discard your changes?", `components/forms/unsaved-changes-guard.tsx`, TanStack Router's
+  `useBlocker`; closing the tab gets the browser's prompt). Form dialogs no longer close on
+  a click outside (Esc, Cancel and × still do). Removing a project member has Undo.
+- **Small**: copy buttons say when the browser refuses the clipboard; menu items that open
+  a dialog end in "…"; hours use the reader's locale; curly quotes; placeholders that show
+  an exact format (an email, a URL, a backup code) lose the "…".
+
+Not done, on purpose: Undo for withdrawing an invitation (a new one sends a new email) and
+for removing a link (adding it back is one step).
+
+Checks: 569 unit tests (3 new: field errors, the unsaved-changes prompt, page titles in two
+existing tests), typecheck, lint, build; axe: 46 of 46 scans clean, no violation of any
+impact; screenshots in light and dark at 1440 and 320px of the skip link, focused title and
+tab, the task sheet and the discard prompt.
+
 ### Later (not scheduled)
 - **SSO** sign-in buttons and callback page, after the backend callback item is settled.
 - **Deploy:** domain, frontend host, `CORS_ORIGIN`/`APP_BASE_URL` on the backend, E2E against

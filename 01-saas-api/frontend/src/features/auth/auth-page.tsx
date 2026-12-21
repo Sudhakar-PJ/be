@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 
+import { useDocumentTitle } from "@/hooks/use-document-title";
+
 /** The frame of every signed-out page: the wordmark, then one narrow column. */
 export function AuthLayout({ children }: { children: ReactNode }) {
   return (
@@ -22,6 +24,7 @@ interface AuthPageProps {
 
 /** One signed-out task: a heading, what to do, the form, and where else to go. */
 export function AuthPage({ title, description, children, footer }: AuthPageProps) {
+  useDocumentTitle(title);
   return (
     <div className="flex flex-col gap-6">
       <header className="flex flex-col gap-1">

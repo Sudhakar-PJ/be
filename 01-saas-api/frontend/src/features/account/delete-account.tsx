@@ -57,8 +57,11 @@ function DeleteAccountDialog({ me, children }: { me: UserProfile; children: Reac
       await session.logout();
       await navigate({ to: "/login", search: { reason: "account-deleted" }, replace: true });
     },
-    onError: () => {
-      // Shown in the dialog, not as a toast.
+    onError: (problem) => {
+      // Shown in the dialog, not as a toast. A wrong password puts the cursor back in it.
+      if (problem.code === "INVALID_CREDENTIALS") {
+        requestAnimationFrame(() => document.getElementById("delete-password")?.focus());
+      }
     },
   });
   const matches = typed.trim().toLowerCase() === me.email.toLowerCase();
