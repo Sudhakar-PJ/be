@@ -368,7 +368,7 @@ once, delivery log, rotate secret, edit, delete, "URL must be public" for failin
 **Done when:** shown-once secrets never land in the query cache or logs and are cleared when
 the dialog closes; the user must confirm they saved them.
 
-**Status (2026-12-18): built, awaiting review.** Two more settings tabs, **Access tokens** and
+**Status (2026-12-18): approved 2026-12-21.** Two more settings tabs, **Access tokens** and
 **Webhooks** (owners and admins).
 - **Access tokens:** everyone's tokens (admins see all), newest first: name, preview, access
   in words ("Tasks: read and write · Projects: read", or "Full access"), who made it,
@@ -393,9 +393,16 @@ the dialog closes; the user must confirm they saved them.
 - **No Idempotency-Key** on token and webhook creates, on purpose: the API caches a keyed
   response for 24 hours, secret included (backend gap below). The button is disabled while
   the request runs instead.
-- Decision for PJ: these pages follow the plan (owners and admins). Members can make tokens
-  through the API but have no page for their own; it could be an "Access tokens" tab open to
-  members, or part of M15.
+- **Members' own tokens** (PJ's decision, 2026-12-21, added after M13's approval): members
+  get Settings in the sidebar with one tab, **Access tokens**, listing only their own (the
+  API filters by role) without "made by", and New token offers only Tasks and Projects
+  (members can't manage webhooks). The other settings pages say "Only owners and admins can
+  open this page"; `/settings` sends members to their tokens. Viewers still can't open
+  settings. Routes members may open are marked `staticData.openToMembers`. Tokens belong to
+  one workspace, which is why this lives in workspace settings and not in M15's account
+  pages. Found on the way: the backend never checks the `members:*` scopes, so the form no
+  longer offers a Members area to anyone (`BACKEND_GAPS.md`). 3 new unit tests. Seen in
+  Chromium with a faked API (light and dark, 1440 and 320 px) with M14.
 Checks: 522 unit tests (8 new; the invite test now checks the mutation cache too). In
 Chromium with a faked API: light and dark at 1440, 375 and 320 px with a long token name, a
 220-character webhook URL and every event: no page overflow, no console errors. The secret
@@ -411,12 +418,64 @@ Trash with restore (parent-deleted and key-conflict cases), workspace export dow
 **Done when:** restoring a task whose project is deleted links to the project; a large
 export downloads without loading it into memory.
 
+**Status (2026-12-21): approved.** Two more settings tabs: **Trash** (owners and
+admins) and **Export** (shown to owners only; an admin who opens it is told it's the
+owner's).
+- **Trash:** the API's 100 most recently deleted projects and tasks, newest first: title,
+  "Project, with 3 tasks" or "Task in Website", deleted and "kept until" dates. A project's
+  tasks deleted with it (same timestamp) fold into its row and come back with it. A task
+  deleted *before* its project was shows **Restore its project first**, which moves focus
+  to the project's row instead of failing. **Restore** then a toast with **Open** (the
+  project, or the task's page); focus goes to the heading as the row disappears. Refusals
+  in words: parent task still deleted, project key taken by another project (keys can't be
+  changed: backend gap), already gone. At 100 items a note says older ones are hidden.
+- **Export:** one button. In Chromium it asks where to save first, then streams straight
+  into that file (File System Access API) with a live byte count and **Stop export**; a
+  failure or stop aborts the write, so no partial file is left. Other browsers build the
+  file in memory and download it at the end. The API sends gzip with `Content-Encoding:
+  gzip`, so the browser has already unzipped it: the file is plain `.ndjson`
+  (`harbor-labs-export-2026-12-21.ndjson`). A stream that breaks, or ends mid-line, is
+  reported as "The export didn't finish… Nothing was saved".
+Checks: 543 unit tests (11 new; `writeExport` is tested on its own for a broken connection,
+because MSW turns an erroring body into an empty one). In Chromium with a faked API: trash
+and export at 1440, 375 and 320 px, light and dark, with a 90-character project name, an
+unbroken 80-character word and non-Latin text: no overflow, no console errors; "Restore its
+project first" focused the project row; a 2,000-line export downloaded whole. Fixed there:
+that link repeated the project's long name (now short), and "deleted … deleted for good"
+read twice (now "kept until"). Not seen: the save picker itself (headless Chromium can't
+show it; the test stubs it). No E2E journey: it needs Docker.
+
 ### M15. Account
 Profile; change password; sessions/devices with revoke (one, all others); security log
 with paging; MFA setup, disable and backup codes, behind the re-auth dialog; delete account
 (blocked while sole owner of a workspace).
 **Done when:** re-auth wrong password shows in the dialog and never signs out; changing the
 password signs out other sessions; backup codes are shown once with "I saved them".
+
+**Status (2026-12-21): part 1 approved; sessions and MFA wait for the backend.** PJ's
+decision: build what the API supports now, and add **Sessions** and **MFA** (setup,
+disable, backup codes) once backend fixes 1–3 land (`BACKEND_GAPS.md`, "M15").
+`/account`, opened from the user menu ("Your account"), with three tabs:
+- **Profile:** name (saved to the `me` cache, so the sidebar updates; workspace data
+  refetches for member lists); email read-only (no API to change it). Timezone and locale
+  left out: nothing in the app uses them yet.
+- **Delete account** (on Profile): a dialog that needs your email typed and, for password
+  accounts, your password. A wrong password shows on the field and keeps you signed in.
+  "Only owner of a workspace" lists the workspaces you own, each linking to its Members page.
+  An SSO account that signed in over 10 minutes ago is asked to sign in again. After deleting:
+  sign-in page with "Your account was deleted".
+- **Security:** change password (current, new; same-as-current refused). A wrong current
+  password shows on its field, never a sign-out. On success the API signs out every session,
+  this one included, so the app signs out and shows "Password changed" on sign-in. SSO-only
+  accounts (once fix 1 says so) see that there's no password to change.
+- **Activity:** the security log in words ("Sign-in failed: wrong password", with a warning
+  icon), device ("Chrome on Windows") and IP, newest first, "Load older".
+Checks: 563 unit tests (10 new). In Chromium with a faked API, light and dark at 1440 and
+320 px, with a 75-character email, IPv6 addresses and an event type the app doesn't know:
+no overflow, no console errors. Fixed there: an unknown event type didn't wrap and pushed
+past the time column (the time now goes under the text on narrow screens), and the delete
+dialog's refusal also raised an error toast. Not done yet: sessions, MFA, the shared re-auth
+dialog (it arrives with MFA; delete account asks for the password itself).
 
 ### M16. Hardening
 Production CSP and security headers (host config), accessibility pass

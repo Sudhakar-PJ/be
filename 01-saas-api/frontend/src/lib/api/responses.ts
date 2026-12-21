@@ -49,6 +49,9 @@ export const userProfileSchema = z.object({
   locale: z.string(),
   avatarUrl: z.string().nullable(),
   createdAt: z.string(),
+  // Coming in backend fix 1 (BACKEND_GAPS.md); absent until it lands.
+  hasPassword: z.boolean().optional(),
+  mfaEnabled: z.boolean().optional(),
 });
 export type UserProfile = z.infer<typeof userProfileSchema>;
 export const userProfileResponse = envelope(z.object({ user: userProfileSchema }));
@@ -466,4 +469,33 @@ export const webhookDeliverySchema = z.object({
 export type WebhookDelivery = z.infer<typeof webhookDeliverySchema>;
 export const webhookDeliveriesPageResponse = envelope(
   z.object({ deliveries: z.array(webhookDeliverySchema), pageInfo: pageInfoSchema }),
+);
+
+/*
+ * Trash (M14). GET /trash: the 100 most recently deleted projects and tasks of the last 30
+ * days, newest first, no paging. A project's projectId is its own id.
+ */
+export const trashItemSchema = z.object({
+  id: z.string(),
+  entityType: z.enum(["PROJECT", "TASK"]),
+  title: z.string(),
+  projectId: z.string(),
+  deletedAt: z.string(),
+  expiresAt: z.string(),
+});
+export type TrashItem = z.infer<typeof trashItemSchema>;
+export const trashResponse = envelope(z.object({ items: z.array(trashItemSchema) }));
+
+/* The signed-in user's own security log (M15): sign-ins, password and MFA changes. */
+export const securityEventSchema = z.object({
+  id: z.string(),
+  eventType: z.string(),
+  ipAddress: z.string().nullable(),
+  userAgent: z.string().nullable(),
+  metadata: z.unknown(),
+  createdAt: z.string(),
+});
+export type SecurityEvent = z.infer<typeof securityEventSchema>;
+export const securityEventsPageResponse = envelope(
+  z.object({ events: z.array(securityEventSchema), pageInfo: pageInfoSchema }),
 );

@@ -17,6 +17,12 @@ Contents: [Security](#security-and-data-exposure) · [Wrong behaviour](#wrong-be
 
 ## Security and data exposure
 
+- **"Sign out other sessions" signs out this one too** (M15). The refresh cookie has
+  `path: "/api/v1/auth"`, so `DELETE /users/me/sessions/other` never receives it; with no
+  current token, `revokeOtherForUser` revokes every session. `GET /users/me/sessions` also
+  doesn't mark the current one. *Frontend:* no sessions page yet. *Fix 2:* a session id
+  claim in the access token; mark `current` in the list and keep it in "revoke others".
+
 - **Idempotent creates cache secrets in Redis for 24 hours** (M13). `idempotency()` stores the
   whole 2xx response, so `POST /pats` with an Idempotency-Key keeps the raw token, and
   `POST /webhooks` the signing secret, in Redis in plain text for a day, and a replay hands
@@ -49,8 +55,40 @@ Contents: [Security](#security-and-data-exposure) · [Wrong behaviour](#wrong-be
   first. *Fix:* refuse with a specific code.
 - **No Idempotency-Key on `POST /tenants`** (M5). A retried create after a lost response makes
   a second workspace. *Frontend:* only prevents double submits.
+- **The `members:read` and `members:write` token scopes do nothing** (M13, found adding the
+  members' tokens tab). `VALID_PAT_SCOPES` accepts them, but every `/tenants/*` route
+  (members, invitations) runs `requireUserSession`, which refuses tokens, and no route calls
+  `requireScope("members:…")`. A token with them can't reach anything they name. *Frontend:*
+  the New token form no longer offers a Members area (existing tokens still describe it).
+  *Fix:* either let tokens read members (`GET /tenants/{id}/members` without
+  `requireUserSession`, behind `requireScope("members:read")`) or drop the two scopes from
+  `VALID_PAT_SCOPES`.
+- **A viewer can't revoke their own token** (M13). `DELETE /pats/{id}` needs MEMBER, so
+  someone lowered to VIEWER keeps their old tokens (now read-only, since a token acts with
+  its maker's current role) and can't revoke them; only an admin can. *Frontend:* viewers
+  don't get the tokens tab. *Fix:* let the token's owner revoke it whatever their role (the
+  service already checks owner-or-admin).
+
+- **A project whose key was reused can't be restored** (M14). Restore answers `409
+  PROJECT_KEY_ALREADY_EXISTS` "Rename it before restoring", but `PATCH /projects/{id}` can't
+  change a key, so the only way back is deleting the other project. *Frontend:* says so in
+  the refusal. *Fix:* let restore take a new key (`POST /trash/{id}/restore` with
+  `{ key }`), or allow changing a project's key.
 
 ## Missing features
+
+- **`GET /users/me` doesn't say whether MFA is on or a password exists** (M15). *Frontend:*
+  no MFA page yet; the profile schema accepts `mfaEnabled` and `hasPassword` as optional.
+  *Fix 1:* add both to the profile response. Written out in full in "Ready to type: fix 1"
+  at the end of this file. Not typed yet.
+- **Changing the password signs out this session too** (M15). It revokes every session and
+  JWT and answers "Please log in again". *Frontend:* signs out and shows "Password changed"
+  on sign-in. *Fix 3:* revoke the others, then issue this browser a new session.
+- **The email can't be changed** (M15): no endpoint. *Frontend:* shows it read-only.
+
+- **No workspace policy for member tokens** (M13). Any MEMBER can create tokens, and owners
+  can't turn that off. Low priority: a token can never do more than its maker. *Fix:* a
+  security-policy flag (say `members_can_create_tokens`, default on) checked in `POST /pats`.
 
 - **Task list has no sort** (M8). `GET /tasks` always orders by `created_at DESC` (the keyset
   cursor is built on it), so the list can't sort by priority, due date or status. Sorting the
@@ -85,6 +123,19 @@ Contents: [Security](#security-and-data-exposure) · [Wrong behaviour](#wrong-be
   token pages are in admin settings. Partly a frontend decision for PJ: an "Access tokens"
   tab open to members (their own tokens only), or part of M15.
 - **SSO callback returns JSON to the API URL** (integration notes §7). SSO sign-in waits on it.
+
+- **Trash items say too little** (M14). A task item has no key (`WEB-12`), no parent task
+  id, and only a project id, so the trash can't show the key, can't point a subtask at its
+  deleted parent, and names a task's project only if that project's page is loaded.
+  *Frontend:* names projects from the loaded list and the trash itself. *Fix:* add
+  `taskNumber`, `projectKey`, `projectName` and `parentTaskId` to task items.
+- **Trash has no paging** (M14). `GET /trash` returns at most 100 items. *Frontend:* says
+  older ones are hidden. *Fix:* keyset paging on `(deleted_at, id)`.
+- **The export has no end marker** (M14). A stream cut off exactly between two lines looks
+  complete. *Frontend:* catches connection errors and a last line without its newline.
+  *Fix:* finish with `{"type":"end","counts":{…}}`. Also, the file name ends in `.gz`
+  while `Content-Encoding: gzip` makes browsers unzip it; the frontend names the file
+  itself.
 
 ## Request count and the rate limit
 
@@ -125,6 +176,109 @@ Contents: [Security](#security-and-data-exposure) · [Wrong behaviour](#wrong-be
   `checkReadiness()` result with 200 or 503, but the OpenAPI spec declares no schema, and the
   503 body isn't RFC 9457 problem details. *Frontend:* the status widget shows only ready or
   not ready.
+
+## Ready to type: fix 1 (M15)
+
+Written out in full so it can be typed without the chat. Fixes the entry "`GET /users/me`
+doesn't say whether MFA is on or a password exists" above. `UserRecord` already loads
+`password_hash`; the MFA state comes from `mfaRepository.isTotpEnabled`, which exists. The
+hash itself never leaves the service.
+
+**1. `backend/src/modules/users/user.schema.ts`:** two fields on `UserProfileResponse`:
+
+```ts
+export interface UserProfileResponse {
+  id: string;
+  email: string;
+  fullName: string;
+  isVerified: boolean;
+  timezone: string;
+  locale: string;
+  avatarUrl: string | null;
+  createdAt: Date;
+  /** False for SSO-only accounts: no password to change or re-enter. */
+  hasPassword: boolean;
+  /** TOTP turned on (set up and confirmed with a code). */
+  mfaEnabled: boolean;
+}
+```
+
+**2. `backend/src/modules/users/user.service.ts`:** import the MFA repository, pass the
+state through `toUserProfileResponse`, and fill it in both methods that return a profile:
+
+```ts
+import { mfaRepository } from "../auth/mfa.repository";
+```
+
+```ts
+function toUserProfileResponse(user: UserRecord, mfaEnabled: boolean): UserProfileResponse {
+  return {
+    id: user.id,
+    email: user.email,
+    fullName: user.full_name,
+    isVerified: user.is_verified,
+    timezone: user.timezone,
+    locale: user.locale,
+    avatarUrl: user.avatar_url,
+    createdAt: user.created_at,
+    hasPassword: user.password_hash !== null,
+    mfaEnabled,
+  };
+}
+```
+
+```ts
+  async getProfile(userId: string): Promise<UserProfileResponse> {
+    const user = await userRepository.findById(userId);
+    if (!user) {
+      throw new NotFoundError("User not found", "USER_NOT_FOUND");
+    }
+    return toUserProfileResponse(user, await mfaRepository.isTotpEnabled(userId));
+  }
+
+  async updateProfile(userId: string, input: UpdateProfileInput): Promise<UserProfileResponse> {
+    const updated = await userRepository.updateProfile(userId, {
+      fullName: input.fullName,
+      timezone: input.timezone,
+      locale: input.locale,
+      avatarUrl: input.avatarUrl,
+    });
+    if (!updated) {
+      throw new NotFoundError("User not found", "USER_NOT_FOUND");
+    }
+    return toUserProfileResponse(updated, await mfaRepository.isTotpEnabled(userId));
+  }
+```
+
+**3. Tests.** In `backend/tests/integration/sprint1-identity.test.ts`, after
+`expect(meRes.body.data.user.isVerified).toBe(true);`:
+
+```ts
+      expect(meRes.body.data.user.hasPassword).toBe(true);
+      expect(meRes.body.data.user.mfaEnabled).toBe(false);
+      expect(meRes.body.data.user).not.toHaveProperty("passwordHash");
+      expect(meRes.body.data.user).not.toHaveProperty("password_hash");
+```
+
+In `backend/tests/integration/sprint2-mfa.test.ts`, after `expect(enableRes.status).toBe(200);`:
+
+```ts
+      const meAfterEnable = await request(app)
+        .get("/api/v1/users/me")
+        .set("Authorization", `Bearer ${accessToken}`);
+      expect(meAfterEnable.status).toBe(200);
+      expect(meAfterEnable.body.data.user.mfaEnabled).toBe(true);
+```
+
+Run: `npx vitest run tests/integration/sprint1-identity.test.ts
+tests/integration/sprint2-mfa.test.ts tests/integration/security-events.test.ts` (the last
+also reads the profile).
+
+**After it lands (frontend):** make `hasPassword` and `mfaEnabled` required in
+`userProfileSchema` (`src/lib/api/responses.ts`), delete this section and the gap entry,
+then build M15's MFA section.
+
+Fixes 2 and 3 get written out here the same way when their turn comes.
 
 ---
 

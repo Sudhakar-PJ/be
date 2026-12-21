@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 
-import type { Pat, Webhook, WebhookDelivery } from "@/lib/api/responses";
+import type { Pat, Webhook, WebhookDelivery, WorkspaceRole } from "@/lib/api/responses";
 import { makeJwt } from "@/test/fixtures/jwt";
 import { problem } from "@/test/fixtures/problem";
 import { memberRow } from "@/test/fixtures/project";
@@ -66,7 +66,12 @@ interface Backend {
   fail?: ((method: string, path: string) => Response | undefined) | undefined;
 }
 
-function backend({ pats = [], webhooks = [], deliveries = [] }: Partial<Backend> = {}): Backend {
+function backend({
+  pats = [],
+  webhooks = [],
+  deliveries = [],
+  role = "OWNER",
+}: Partial<Backend> & { role?: WorkspaceRole } = {}): Backend {
   const state: Backend = { pats, webhooks, deliveries, calls: [] };
   const record = async (request: Request, path: string) => {
     const body: unknown = await request
@@ -87,7 +92,7 @@ function backend({ pats = [], webhooks = [], deliveries = [] }: Partial<Backend>
   server.use(
     http.post("*/api/v1/auth/refresh", () => tokenResponse(makeJwt())),
     meHandler(),
-    http.get("*/api/v1/tenants", () => ok({ tenants: [WS] })),
+    http.get("*/api/v1/tenants", () => ok({ tenants: [{ ...WS, role }] })),
     http.get("*/api/v1/tenants/:id/members", () =>
       ok({
         members: [
@@ -201,7 +206,9 @@ describe("access tokens", () => {
     await choose(user, "Expires after", "30 days");
     await choose(user, "Tasks", "Read and write");
     await choose(user, "Projects", "No access");
-    await choose(user, "Members", "Read");
+    await choose(user, "Webhooks", "Read");
+    // Tokens can't reach the members routes (they need a signed-in session): not offered.
+    expect(form.queryByRole("combobox", { name: "Members" })).toBeNull();
     await user.click(form.getByRole("button", { name: "Create token" }));
 
     await acknowledge(user, RAW_TOKEN);
@@ -209,7 +216,7 @@ describe("access tokens", () => {
     expect(call?.idempotencyKey).toBeNull();
     expect(call?.body).toMatchObject({
       name: "CI deploy",
-      scopes: ["tasks:write", "members:read"],
+      scopes: ["tasks:write", "webhooks:read"],
     });
     const days =
       (Date.parse((call?.body as { expiresAt: string }).expiresAt) - Date.now()) / 86_400_000;
@@ -217,7 +224,7 @@ describe("access tokens", () => {
     expect(screen.getByRole("button", { name: "New token" })).toHaveFocus();
     const list = within(screen.getByRole("list", { name: "Access tokens" }));
     expect(list.getByText("pat_live_0123...")).toBeVisible();
-    expect(list.getByText(/Tasks: read and write · Members: read · made by you/)).toBeVisible();
+    expect(list.getByText(/Tasks: read and write · Webhooks: read · made by you/)).toBeVisible();
     expectNotCached(app, RAW_TOKEN);
   });
 
@@ -282,6 +289,49 @@ describe("access tokens", () => {
       expect(screen.queryByRole("button", { name: "Revoke Dana's sync" })).toBeNull();
     });
     expect(screen.getByRole("heading", { name: "Access tokens", level: 2 })).toHaveFocus();
+  });
+});
+
+describe("access tokens (members)", () => {
+  it("members open settings for their own tokens only", async () => {
+    const mine = pat({ name: "My script", scopes: ["tasks:write"] });
+    const state = backend({ role: "MEMBER", pats: [mine] });
+    const user = userEvent.setup();
+    const app = renderApp(`/w/${W}/settings`);
+
+    await waitFor(() => {
+      expect(app.location().pathname).toBe(tokensPath);
+    });
+    const nav = within(await screen.findByRole("navigation", { name: "Settings sections" }));
+    expect(nav.getAllByRole("link").map((link) => link.textContent)).toEqual(["Access tokens"]);
+    expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("href", tokensPath);
+    expect(screen.getByText(/A token can never do more than you can/)).toBeVisible();
+    const list = within(await screen.findByRole("list", { name: "Access tokens" }));
+    expect(list.getByText("Tasks: read and write")).toBeVisible();
+    expect(list.queryByText(/made by/)).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "New token" }));
+    const form = within(await screen.findByRole("dialog", { name: "New access token" }));
+    expect(form.getAllByRole("combobox").map((box) => box.id)).toEqual([
+      "token-expiry",
+      "token-tasks",
+      "token-projects",
+    ]);
+    await user.click(form.getByRole("button", { name: "Cancel" }));
+
+    await user.click(list.getByRole("button", { name: "Revoke My script" }));
+    const dialog = within(await screen.findByRole("alertdialog"));
+    expect(dialog.getByText(/^Anything using it stops working at once\./)).toBeVisible();
+    await user.click(dialog.getByRole("button", { name: "Revoke token" }));
+    expect(await screen.findByText("My script revoked")).toBeVisible();
+    expect(state.calls.map((call) => call.path)).toEqual([`pats/${mine.id}`]);
+  });
+
+  it("keeps members out of the owners' and admins' settings pages", async () => {
+    backend({ role: "MEMBER" });
+    renderApp(webhooksPath);
+    expect(await screen.findByText("Only owners and admins can open this page")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Access tokens" })).toBeVisible();
   });
 });
 

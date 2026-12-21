@@ -22,7 +22,7 @@ import { WorkspaceSwitcher } from "./workspace-switcher";
 export function AppSidebar() {
   const matchRoute = useMatchRoute();
   const { workspaceId }: { workspaceId?: string } = useParams({ strict: false });
-  const canAdmin = !!useCurrentWorkspace()?.can.admin;
+  const can = useCurrentWorkspace()?.can;
   return (
     <Sidebar collapsible="icon">
       <SidebarHeader>
@@ -64,7 +64,8 @@ export function AppSidebar() {
                       </Link>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
-                  {canAdmin && (
+                  {/* Members open settings for their own access tokens. */}
+                  {can?.edit && (
                     <SidebarMenuItem>
                       <SidebarMenuButton
                         isActive={
@@ -77,7 +78,14 @@ export function AppSidebar() {
                         tooltip="Settings"
                         asChild
                       >
-                        <Link to="/w/$workspaceId/settings/members" params={{ workspaceId }}>
+                        <Link
+                          to={
+                            can.admin
+                              ? "/w/$workspaceId/settings/members"
+                              : "/w/$workspaceId/settings/tokens"
+                          }
+                          params={{ workspaceId }}
+                        >
                           <SettingsIcon />
                           <span>Settings</span>
                         </Link>

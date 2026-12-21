@@ -37,7 +37,7 @@ import {
 import { Spinner } from "@/components/ui/spinner";
 import { applyServerErrors } from "@/lib/forms";
 
-import { ACCESS_LABEL, AREAS, toScopes, type Access } from "./scopes";
+import { ACCESS_LABEL, tokenAreas, toScopes, type Access } from "./scopes";
 import { useCreatePat } from "./tokens-api";
 
 const EXPIRY = { "30": "30 days", "90": "90 days", "365": "1 year", never: "Never" } as const;
@@ -63,10 +63,13 @@ type Values = z.infer<typeof schema>;
 
 export function CreateTokenDialog({
   workspaceId,
+  admin,
   reveal,
   children,
 }: {
   workspaceId: string;
+  /** Owners and admins; members get only the areas their role can use. */
+  admin: boolean;
   /** Receives the raw token: the caller shows it once. */
   reveal: (rawToken: string) => void;
   children: ReactNode;
@@ -86,6 +89,7 @@ export function CreateTokenDialog({
         {open && (
           <CreateTokenForm
             workspaceId={workspaceId}
+            admin={admin}
             reveal={reveal}
             onDone={() => {
               setOpen(false);
@@ -99,10 +103,12 @@ export function CreateTokenDialog({
 
 function CreateTokenForm({
   workspaceId,
+  admin,
   reveal,
   onDone,
 }: {
   workspaceId: string;
+  admin: boolean;
   reveal: (rawToken: string) => void;
   onDone: () => void;
 }) {
@@ -196,7 +202,7 @@ function CreateTokenForm({
             </Field>
           )}
         />
-        {!full && <AccessFields form={form} />}
+        {!full && <AccessFields form={form} admin={admin} />}
       </FieldGroup>
       <FormRootError error={form.formState.errors.root?.server} problem={create.error} />
       <DialogFooter>
@@ -214,13 +220,20 @@ function CreateTokenForm({
   );
 }
 
-function AccessFields({ form }: { form: ReturnType<typeof useForm<Values>> }) {
+function AccessFields({
+  form,
+  admin,
+}: {
+  form: ReturnType<typeof useForm<Values>>;
+  admin: boolean;
+}) {
   const error = form.formState.errors.access?.root ?? form.formState.errors.access;
+  const areas = tokenAreas(admin);
   return (
     <FieldSet data-invalid={error ? true : undefined}>
       <FieldLegend variant="label">Access</FieldLegend>
       <div className="flex flex-col divide-y rounded-lg border">
-        {AREAS.map(({ key, label }) => (
+        {areas.map(({ key, label }) => (
           <Controller
             key={key}
             name={`access.${key}`}

@@ -1,6 +1,6 @@
 # Handoff for the next AI session (frontend)
 
-Last updated 2026-12-18, end of day. Read this first, then `../../PROJECT-CONTEXT.md` (rules),
+Last updated 2026-12-21. Read this first, then `../../PROJECT-CONTEXT.md` (rules),
 `FRONTEND_PLAN.md` (modules and status) and `BACKEND_GAPS.md` (backend holes). Machine-local
 memory from earlier sessions may not exist on a new machine; everything it held is here.
 
@@ -8,28 +8,28 @@ memory from earlier sessions may not exist on a new machine; everything it held 
 
 1. Run `git status` and `git log -3` in the repo. Everything up to M13 was committed in
    `a8d9936`; anything changed since is someone's newer work, so ask PJ before touching it.
-2. **M13 is awaiting PJ's review.** Ask PJ to approve it, and to answer M13's open question:
-   should members get a page for their own access tokens (an "Access tokens" tab open to
-   members showing only their own, or part of M15 account)? The default until PJ answers is
-   no page (tokens stay in admin settings).
-3. When PJ approves, start **M14 (workspace admin: data: trash with restore, workspace
-   export)** as another tab in the settings layout
-   (`src/routes/_app/w/$workspaceId/settings.tsx`; the tab strip is `SettingsNav`). Read
-   M14's entry in `FRONTEND_PLAN.md`, then the backend's `trash` module and export route
-   (read only), as in earlier modules. Don't start it until PJ says so.
+2. M13 was approved on 2026-12-21. The same day: the members' "Access tokens" tab (PJ's
+   choice) and **M14 (trash, export)** were built, uncommitted, awaiting PJ's review. See
+   M13's and M14's status in `FRONTEND_PLAN.md`.
+3. **M15 part 1** (profile, delete account, change password, security log) was approved on
+   2026-12-21. Sessions and MFA wait for backend fixes 1–3 (list under "Backend holes").
+   Fix 1 is written out in `BACKEND_GAPS.md` but **not typed yet**. Ask PJ whether it has
+   landed: if so, build MFA and give fix 2; if not, ask whether to wait or move on (M16
+   hardening, or the platform admin backend). Give fixes 2 and 3 one at a time, written
+   into `BACKEND_GAPS.md` the same way.
 4. PJ also wants the **backend holes plugged when there's a chance** (see "Backend holes"
    below). If PJ asks for that instead of M14, follow that section.
 
 ## Where things stand
 
 - The frontend is **Docket**, a React SPA built module by module from `FRONTEND_PLAN.md`.
-- **M0–M12 approved by PJ. M13 (workspace admin: integrations: access tokens, webhooks) built
-  and awaiting review.** Each module's status paragraph in `FRONTEND_PLAN.md` says what it
+- **M0–M14 and M15 part 1 approved by PJ** (with the members' tokens tab). M15's sessions
+  and MFA wait for backend fixes 1–3. Each module's status paragraph in `FRONTEND_PLAN.md` says what it
   contains and how it was checked.
-- **Checks at end of day:** 522 unit tests pass (`npx vitest run`), typecheck, lint and
+- **Checks on 2026-12-21:** 563 unit tests pass (`npx vitest run`), typecheck, lint and
   `npm run build` pass.
 - **E2E not run since M9:** this machine has no Docker. M10 has a spec
-  (`e2e/tests/tasks/board.spec.ts`) that has never run; M11–M13 have no E2E specs yet (write
+  (`e2e/tests/tasks/board.spec.ts`) that has never run; M11–M15 have no E2E specs yet (write
   them, and run all with `npm run e2e:stack`, on a machine with Docker). Each module was
   checked in Chromium against a faked API instead (see the last gotcha).
 - The backend (`../backend`) is done and live on Railway staging. Production waits until the
@@ -40,6 +40,15 @@ memory from earlier sessions may not exist on a new machine; everything it held 
 - Committed: M0–M9 (`4a6e280`), then M10–M13 with the docs and `BACKEND_GAPS.md`
   (`a8d9936 upto M13 and found backend holes`, 2026-12-18). The tree was clean after it.
 - PJ commits to `main` himself; never commit for him.
+
+## What was done on 2026-12-21
+
+- PJ approved M13 and chose an "Access tokens" tab for members in workspace settings (not
+  M15: a token belongs to one workspace). Built it, then M14.
+- Found: the backend never checks `members:*` token scopes (members routes refuse tokens),
+  so the token form no longer offers Members; a project whose key was reused can't be
+  restored (keys can't change); trash items lack task keys and parent ids; no trash paging;
+  no end marker in the export. All in `BACKEND_GAPS.md`.
 
 ## What was done on 2026-12-18
 
@@ -59,10 +68,17 @@ PJ wants the gaps in `BACKEND_GAPS.md` fixed in the backend, at a time PJ picks.
 
 - Rule 1 still holds: **PJ types the backend code.** Read the backend files involved, explain
   the fix, and give snippets (code plus a test) in chat, one gap at a time.
-- Suggested order: (1) idempotency caching secrets in Redis, (2) the workspace summary
-  counting private projects, (3) task list sort and board column order, (4) the expired
-  invitation blocking re-invites, (5) the custom field key clash across scopes, then the
-  request-count items (board endpoint, embedded relations) and the error codes.
+- Suggested order. First the three that block the rest of M15:
+  - **Fix 1:** `GET /users/me` adds `hasPassword` and `mfaEnabled` (unblocks MFA). Fully
+    written out in `BACKEND_GAPS.md`, "Ready to type: fix 1"; PJ hasn't typed it yet.
+  - **Fix 2:** a session id claim in the access token; `GET /users/me/sessions` marks the
+    current one and "sign out others" keeps it (unblocks sessions).
+  - **Fix 3:** changing the password keeps this browser signed in (new session for it).
+
+  Then: (1) idempotency caching secrets in Redis, (2) the workspace summary counting private
+  projects, (3) task list sort and board column order, (4) the expired invitation blocking
+  re-invites, (5) the custom field key clash across scopes, then the request-count items
+  (board endpoint, embedded relations) and the error codes.
 - After each fix lands: remove the entry from `BACKEND_GAPS.md`, undo the frontend workaround
   its *Frontend:* line names (for example, send the Idempotency-Key again on token and
   webhook creates once (1) is fixed), and run the frontend tests.
@@ -125,7 +141,8 @@ The customer app still needs M14–M16: workspace admin (M14), account (M15) and
 
 ## Open items on PJ's side
 
-- Review and approve M13, and answer its question (members' own tokens).
+- Commit the 2026-12-21 work (members' tokens tab, M14, M15 part 1, docs).
+- Type backend fixes 1–3 (fix 1 is written out in `BACKEND_GAPS.md`).
 - Type batch 1 of `BACKEND_RESPONSE_SCHEMAS.md` into the backend. Until it lands, responses
   are checked with temporary zod schemas in `src/lib/api/responses.ts`.
 - Plug the holes in `BACKEND_GAPS.md` when there's a chance (see "Backend holes" above).
@@ -182,6 +199,12 @@ Resend: the launcher refuses to start unless email goes to the local mail catche
   after `setQueryData` and expects the new render (focus, say) must wait a tick.
 - **Running Vitest from Git Bash** can fail with "failed to find the runner" (paths load
   Vitest twice). Run it from PowerShell.
+- **Run Prettier on changed files only.** `prettier --write <folder>` rewrites every file
+  in it from CRLF to LF, and git then lists them all as modified. If that happens, `git
+  checkout --` the ones with no `git diff` output.
+- **MSW and broken streams:** a response body that errors becomes an empty body, so a
+  connection cut mid-stream can't be faked through fetch. Test the stream code directly
+  (`writeExport` in `data.test.tsx`).
 - **Line endings:** with `core.autocrlf=true`, `npm run format:check` flags every file checked
   out as CRLF. CI (LF) is the reference; check changed files with `npx prettier --check
   <paths>`.

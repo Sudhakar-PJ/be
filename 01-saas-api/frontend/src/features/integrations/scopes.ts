@@ -12,6 +12,15 @@ export const AREAS = [
   { key: "webhooks", label: "Webhooks" },
 ] as const;
 export type Area = (typeof AREAS)[number]["key"];
+
+/**
+ * The areas a new token is offered. Members isn't: the API has members scopes, but every members
+ * route needs a signed-in session and refuses tokens (BACKEND_GAPS.md). Webhooks only for owners
+ * and admins: a token can't do more than its maker, and members can't manage webhooks.
+ */
+export function tokenAreas(admin: boolean) {
+  return AREAS.filter(({ key }) => key !== "members" && (admin || key !== "webhooks"));
+}
 export type Access = "none" | "read" | "write";
 
 export const ACCESS_LABEL: Record<Access, string> = {

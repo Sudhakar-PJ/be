@@ -308,10 +308,19 @@ describe("workspace members (other roles)", () => {
     expect(screen.getByRole("link", { name: "Settings" })).toBeVisible();
   });
 
-  it("members and viewers can't open settings, and don't see it in the sidebar", async () => {
+  it("members can't open the members page", async () => {
     backend([priya("MEMBER"), dana("OWNER")]);
     renderApp(path);
-    expect(await screen.findByText("Only owners and admins can open settings")).toBeVisible();
+    expect(await screen.findByText("Only owners and admins can open this page")).toBeVisible();
+    expect(screen.queryByText("Dana Whitfield")).not.toBeInTheDocument();
+  });
+
+  it("viewers can't open settings, and don't see it in the sidebar", async () => {
+    backend([priya("VIEWER"), dana("OWNER")]);
+    renderApp(path);
+    expect(
+      await screen.findByText("Only owners, admins and members can open settings"),
+    ).toBeVisible();
     expect(screen.queryByRole("link", { name: "Settings" })).not.toBeInTheDocument();
   });
 });

@@ -14,12 +14,17 @@ import { Route as PublicRouteImport } from './routes/_public'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as VerifyEmailRouteImport } from './routes/verify-email'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
+import { Route as AppAccountRouteImport } from './routes/_app/account'
 import { Route as AppBlockedRouteImport } from './routes/_app/blocked'
 import { Route as PublicForgotPasswordRouteImport } from './routes/_public/forgot-password'
 import { Route as PublicLoginRouteImport } from './routes/_public/login'
 import { Route as PublicSignupRouteImport } from './routes/_public/signup'
 import { Route as DevUiRouteImport } from './routes/dev/ui'
 import { Route as InvitationsTokenRouteImport } from './routes/invitations/$token'
+import { Route as AppAccountIndexRouteImport } from './routes/_app/account/index'
+import { Route as AppAccountActivityRouteImport } from './routes/_app/account/activity'
+import { Route as AppAccountProfileRouteImport } from './routes/_app/account/profile'
+import { Route as AppAccountSecurityRouteImport } from './routes/_app/account/security'
 import { Route as AppWWorkspaceIdRouteImport } from './routes/_app/w/$workspaceId'
 import { Route as AppWorkspacesNewRouteImport } from './routes/_app/workspaces/new'
 import { Route as AppWWorkspaceIdIndexRouteImport } from './routes/_app/w/$workspaceId/index'
@@ -28,10 +33,12 @@ import { Route as AppProjectsProjectIdTasksTaskIdRouteImport } from './routes/_a
 import { Route as AppWWorkspaceIdProjectsIndexRouteImport } from './routes/_app/w/$workspaceId/projects/index'
 import { Route as AppWWorkspaceIdProjectsProjectIdRouteImport } from './routes/_app/w/$workspaceId/projects/$projectId'
 import { Route as AppWWorkspaceIdSettingsIndexRouteImport } from './routes/_app/w/$workspaceId/settings/index'
+import { Route as AppWWorkspaceIdSettingsExportRouteImport } from './routes/_app/w/$workspaceId/settings/export'
 import { Route as AppWWorkspaceIdSettingsFieldsRouteImport } from './routes/_app/w/$workspaceId/settings/fields'
 import { Route as AppWWorkspaceIdSettingsGeneralRouteImport } from './routes/_app/w/$workspaceId/settings/general'
 import { Route as AppWWorkspaceIdSettingsMembersRouteImport } from './routes/_app/w/$workspaceId/settings/members'
 import { Route as AppWWorkspaceIdSettingsTokensRouteImport } from './routes/_app/w/$workspaceId/settings/tokens'
+import { Route as AppWWorkspaceIdSettingsTrashRouteImport } from './routes/_app/w/$workspaceId/settings/trash'
 import { Route as AppWWorkspaceIdSettingsWebhooksRouteImport } from './routes/_app/w/$workspaceId/settings/webhooks'
 import { Route as AppWWorkspaceIdProjectsProjectIdIndexRouteImport } from './routes/_app/w/$workspaceId/projects/$projectId/index'
 import { Route as AppWWorkspaceIdProjectsProjectIdAboutRouteImport } from './routes/_app/w/$workspaceId/projects/$projectId/about'
@@ -59,6 +66,11 @@ const VerifyEmailRoute = VerifyEmailRouteImport.update({
 const AppIndexRoute = AppIndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppAccountRoute = AppAccountRouteImport.update({
+  id: '/account',
+  path: '/account',
   getParentRoute: () => AppRoute,
 } as any)
 const AppBlockedRoute = AppBlockedRouteImport.update({
@@ -90,6 +102,26 @@ const InvitationsTokenRoute = InvitationsTokenRouteImport.update({
   id: '/invitations/$token',
   path: '/invitations/$token',
   getParentRoute: () => rootRouteImport,
+} as any)
+const AppAccountIndexRoute = AppAccountIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AppAccountRoute,
+} as any)
+const AppAccountActivityRoute = AppAccountActivityRouteImport.update({
+  id: '/activity',
+  path: '/activity',
+  getParentRoute: () => AppAccountRoute,
+} as any)
+const AppAccountProfileRoute = AppAccountProfileRouteImport.update({
+  id: '/profile',
+  path: '/profile',
+  getParentRoute: () => AppAccountRoute,
+} as any)
+const AppAccountSecurityRoute = AppAccountSecurityRouteImport.update({
+  id: '/security',
+  path: '/security',
+  getParentRoute: () => AppAccountRoute,
 } as any)
 const AppWWorkspaceIdRoute = AppWWorkspaceIdRouteImport.update({
   id: '/w/$workspaceId',
@@ -135,6 +167,12 @@ const AppWWorkspaceIdSettingsIndexRoute =
     path: '/',
     getParentRoute: () => AppWWorkspaceIdSettingsRoute,
   } as any)
+const AppWWorkspaceIdSettingsExportRoute =
+  AppWWorkspaceIdSettingsExportRouteImport.update({
+    id: '/export',
+    path: '/export',
+    getParentRoute: () => AppWWorkspaceIdSettingsRoute,
+  } as any)
 const AppWWorkspaceIdSettingsFieldsRoute =
   AppWWorkspaceIdSettingsFieldsRouteImport.update({
     id: '/fields',
@@ -157,6 +195,12 @@ const AppWWorkspaceIdSettingsTokensRoute =
   AppWWorkspaceIdSettingsTokensRouteImport.update({
     id: '/tokens',
     path: '/tokens',
+    getParentRoute: () => AppWWorkspaceIdSettingsRoute,
+  } as any)
+const AppWWorkspaceIdSettingsTrashRoute =
+  AppWWorkspaceIdSettingsTrashRouteImport.update({
+    id: '/trash',
+    path: '/trash',
     getParentRoute: () => AppWWorkspaceIdSettingsRoute,
   } as any)
 const AppWWorkspaceIdSettingsWebhooksRoute =
@@ -194,22 +238,29 @@ export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
   '/reset-password': typeof ResetPasswordRoute
   '/verify-email': typeof VerifyEmailRoute
+  '/account': typeof AppAccountRouteWithChildren
   '/blocked': typeof AppBlockedRoute
   '/forgot-password': typeof PublicForgotPasswordRoute
   '/login': typeof PublicLoginRoute
   '/signup': typeof PublicSignupRoute
   '/dev/ui': typeof DevUiRoute
   '/invitations/$token': typeof InvitationsTokenRoute
+  '/account/activity': typeof AppAccountActivityRoute
+  '/account/profile': typeof AppAccountProfileRoute
+  '/account/security': typeof AppAccountSecurityRoute
   '/w/$workspaceId': typeof AppWWorkspaceIdRouteWithChildren
   '/workspaces/new': typeof AppWorkspacesNewRoute
+  '/account/': typeof AppAccountIndexRoute
   '/w/$workspaceId/settings': typeof AppWWorkspaceIdSettingsRouteWithChildren
   '/w/$workspaceId/': typeof AppWWorkspaceIdIndexRoute
   '/projects/$projectId/tasks/$taskId': typeof AppProjectsProjectIdTasksTaskIdRoute
   '/w/$workspaceId/projects/$projectId': typeof AppWWorkspaceIdProjectsProjectIdRouteWithChildren
+  '/w/$workspaceId/settings/export': typeof AppWWorkspaceIdSettingsExportRoute
   '/w/$workspaceId/settings/fields': typeof AppWWorkspaceIdSettingsFieldsRoute
   '/w/$workspaceId/settings/general': typeof AppWWorkspaceIdSettingsGeneralRoute
   '/w/$workspaceId/settings/members': typeof AppWWorkspaceIdSettingsMembersRoute
   '/w/$workspaceId/settings/tokens': typeof AppWWorkspaceIdSettingsTokensRoute
+  '/w/$workspaceId/settings/trash': typeof AppWWorkspaceIdSettingsTrashRoute
   '/w/$workspaceId/settings/webhooks': typeof AppWWorkspaceIdSettingsWebhooksRoute
   '/w/$workspaceId/projects/': typeof AppWWorkspaceIdProjectsIndexRoute
   '/w/$workspaceId/settings/': typeof AppWWorkspaceIdSettingsIndexRoute
@@ -228,13 +279,19 @@ export interface FileRoutesByTo {
   '/signup': typeof PublicSignupRoute
   '/dev/ui': typeof DevUiRoute
   '/invitations/$token': typeof InvitationsTokenRoute
+  '/account/activity': typeof AppAccountActivityRoute
+  '/account/profile': typeof AppAccountProfileRoute
+  '/account/security': typeof AppAccountSecurityRoute
   '/workspaces/new': typeof AppWorkspacesNewRoute
+  '/account': typeof AppAccountIndexRoute
   '/w/$workspaceId': typeof AppWWorkspaceIdIndexRoute
   '/projects/$projectId/tasks/$taskId': typeof AppProjectsProjectIdTasksTaskIdRoute
+  '/w/$workspaceId/settings/export': typeof AppWWorkspaceIdSettingsExportRoute
   '/w/$workspaceId/settings/fields': typeof AppWWorkspaceIdSettingsFieldsRoute
   '/w/$workspaceId/settings/general': typeof AppWWorkspaceIdSettingsGeneralRoute
   '/w/$workspaceId/settings/members': typeof AppWWorkspaceIdSettingsMembersRoute
   '/w/$workspaceId/settings/tokens': typeof AppWWorkspaceIdSettingsTokensRoute
+  '/w/$workspaceId/settings/trash': typeof AppWWorkspaceIdSettingsTrashRoute
   '/w/$workspaceId/settings/webhooks': typeof AppWWorkspaceIdSettingsWebhooksRoute
   '/w/$workspaceId/projects': typeof AppWWorkspaceIdProjectsIndexRoute
   '/w/$workspaceId/settings': typeof AppWWorkspaceIdSettingsIndexRoute
@@ -249,6 +306,7 @@ export interface FileRoutesById {
   '/_public': typeof PublicRouteWithChildren
   '/reset-password': typeof ResetPasswordRoute
   '/verify-email': typeof VerifyEmailRoute
+  '/_app/account': typeof AppAccountRouteWithChildren
   '/_app/blocked': typeof AppBlockedRoute
   '/_public/forgot-password': typeof PublicForgotPasswordRoute
   '/_public/login': typeof PublicLoginRoute
@@ -256,16 +314,22 @@ export interface FileRoutesById {
   '/dev/ui': typeof DevUiRoute
   '/invitations/$token': typeof InvitationsTokenRoute
   '/_app/': typeof AppIndexRoute
+  '/_app/account/activity': typeof AppAccountActivityRoute
+  '/_app/account/profile': typeof AppAccountProfileRoute
+  '/_app/account/security': typeof AppAccountSecurityRoute
   '/_app/w/$workspaceId': typeof AppWWorkspaceIdRouteWithChildren
   '/_app/workspaces/new': typeof AppWorkspacesNewRoute
+  '/_app/account/': typeof AppAccountIndexRoute
   '/_app/w/$workspaceId/settings': typeof AppWWorkspaceIdSettingsRouteWithChildren
   '/_app/w/$workspaceId/': typeof AppWWorkspaceIdIndexRoute
   '/_app/projects/$projectId/tasks/$taskId': typeof AppProjectsProjectIdTasksTaskIdRoute
   '/_app/w/$workspaceId/projects/$projectId': typeof AppWWorkspaceIdProjectsProjectIdRouteWithChildren
+  '/_app/w/$workspaceId/settings/export': typeof AppWWorkspaceIdSettingsExportRoute
   '/_app/w/$workspaceId/settings/fields': typeof AppWWorkspaceIdSettingsFieldsRoute
   '/_app/w/$workspaceId/settings/general': typeof AppWWorkspaceIdSettingsGeneralRoute
   '/_app/w/$workspaceId/settings/members': typeof AppWWorkspaceIdSettingsMembersRoute
   '/_app/w/$workspaceId/settings/tokens': typeof AppWWorkspaceIdSettingsTokensRoute
+  '/_app/w/$workspaceId/settings/trash': typeof AppWWorkspaceIdSettingsTrashRoute
   '/_app/w/$workspaceId/settings/webhooks': typeof AppWWorkspaceIdSettingsWebhooksRoute
   '/_app/w/$workspaceId/projects/': typeof AppWWorkspaceIdProjectsIndexRoute
   '/_app/w/$workspaceId/settings/': typeof AppWWorkspaceIdSettingsIndexRoute
@@ -280,22 +344,29 @@ export interface FileRouteTypes {
     | '/'
     | '/reset-password'
     | '/verify-email'
+    | '/account'
     | '/blocked'
     | '/forgot-password'
     | '/login'
     | '/signup'
     | '/dev/ui'
     | '/invitations/$token'
+    | '/account/activity'
+    | '/account/profile'
+    | '/account/security'
     | '/w/$workspaceId'
     | '/workspaces/new'
+    | '/account/'
     | '/w/$workspaceId/settings'
     | '/w/$workspaceId/'
     | '/projects/$projectId/tasks/$taskId'
     | '/w/$workspaceId/projects/$projectId'
+    | '/w/$workspaceId/settings/export'
     | '/w/$workspaceId/settings/fields'
     | '/w/$workspaceId/settings/general'
     | '/w/$workspaceId/settings/members'
     | '/w/$workspaceId/settings/tokens'
+    | '/w/$workspaceId/settings/trash'
     | '/w/$workspaceId/settings/webhooks'
     | '/w/$workspaceId/projects/'
     | '/w/$workspaceId/settings/'
@@ -314,13 +385,19 @@ export interface FileRouteTypes {
     | '/signup'
     | '/dev/ui'
     | '/invitations/$token'
+    | '/account/activity'
+    | '/account/profile'
+    | '/account/security'
     | '/workspaces/new'
+    | '/account'
     | '/w/$workspaceId'
     | '/projects/$projectId/tasks/$taskId'
+    | '/w/$workspaceId/settings/export'
     | '/w/$workspaceId/settings/fields'
     | '/w/$workspaceId/settings/general'
     | '/w/$workspaceId/settings/members'
     | '/w/$workspaceId/settings/tokens'
+    | '/w/$workspaceId/settings/trash'
     | '/w/$workspaceId/settings/webhooks'
     | '/w/$workspaceId/projects'
     | '/w/$workspaceId/settings'
@@ -334,6 +411,7 @@ export interface FileRouteTypes {
     | '/_public'
     | '/reset-password'
     | '/verify-email'
+    | '/_app/account'
     | '/_app/blocked'
     | '/_public/forgot-password'
     | '/_public/login'
@@ -341,16 +419,22 @@ export interface FileRouteTypes {
     | '/dev/ui'
     | '/invitations/$token'
     | '/_app/'
+    | '/_app/account/activity'
+    | '/_app/account/profile'
+    | '/_app/account/security'
     | '/_app/w/$workspaceId'
     | '/_app/workspaces/new'
+    | '/_app/account/'
     | '/_app/w/$workspaceId/settings'
     | '/_app/w/$workspaceId/'
     | '/_app/projects/$projectId/tasks/$taskId'
     | '/_app/w/$workspaceId/projects/$projectId'
+    | '/_app/w/$workspaceId/settings/export'
     | '/_app/w/$workspaceId/settings/fields'
     | '/_app/w/$workspaceId/settings/general'
     | '/_app/w/$workspaceId/settings/members'
     | '/_app/w/$workspaceId/settings/tokens'
+    | '/_app/w/$workspaceId/settings/trash'
     | '/_app/w/$workspaceId/settings/webhooks'
     | '/_app/w/$workspaceId/projects/'
     | '/_app/w/$workspaceId/settings/'
@@ -406,6 +490,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppIndexRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/account': {
+      id: '/_app/account'
+      path: '/account'
+      fullPath: '/account'
+      preLoaderRoute: typeof AppAccountRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/blocked': {
       id: '/_app/blocked'
       path: '/blocked'
@@ -447,6 +538,34 @@ declare module '@tanstack/react-router' {
       fullPath: '/invitations/$token'
       preLoaderRoute: typeof InvitationsTokenRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/_app/account/': {
+      id: '/_app/account/'
+      path: '/'
+      fullPath: '/account/'
+      preLoaderRoute: typeof AppAccountIndexRouteImport
+      parentRoute: typeof AppAccountRoute
+    }
+    '/_app/account/activity': {
+      id: '/_app/account/activity'
+      path: '/activity'
+      fullPath: '/account/activity'
+      preLoaderRoute: typeof AppAccountActivityRouteImport
+      parentRoute: typeof AppAccountRoute
+    }
+    '/_app/account/profile': {
+      id: '/_app/account/profile'
+      path: '/profile'
+      fullPath: '/account/profile'
+      preLoaderRoute: typeof AppAccountProfileRouteImport
+      parentRoute: typeof AppAccountRoute
+    }
+    '/_app/account/security': {
+      id: '/_app/account/security'
+      path: '/security'
+      fullPath: '/account/security'
+      preLoaderRoute: typeof AppAccountSecurityRouteImport
+      parentRoute: typeof AppAccountRoute
     }
     '/_app/w/$workspaceId': {
       id: '/_app/w/$workspaceId'
@@ -504,6 +623,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppWWorkspaceIdSettingsIndexRouteImport
       parentRoute: typeof AppWWorkspaceIdSettingsRoute
     }
+    '/_app/w/$workspaceId/settings/export': {
+      id: '/_app/w/$workspaceId/settings/export'
+      path: '/export'
+      fullPath: '/w/$workspaceId/settings/export'
+      preLoaderRoute: typeof AppWWorkspaceIdSettingsExportRouteImport
+      parentRoute: typeof AppWWorkspaceIdSettingsRoute
+    }
     '/_app/w/$workspaceId/settings/fields': {
       id: '/_app/w/$workspaceId/settings/fields'
       path: '/fields'
@@ -530,6 +656,13 @@ declare module '@tanstack/react-router' {
       path: '/tokens'
       fullPath: '/w/$workspaceId/settings/tokens'
       preLoaderRoute: typeof AppWWorkspaceIdSettingsTokensRouteImport
+      parentRoute: typeof AppWWorkspaceIdSettingsRoute
+    }
+    '/_app/w/$workspaceId/settings/trash': {
+      id: '/_app/w/$workspaceId/settings/trash'
+      path: '/trash'
+      fullPath: '/w/$workspaceId/settings/trash'
+      preLoaderRoute: typeof AppWWorkspaceIdSettingsTrashRouteImport
       parentRoute: typeof AppWWorkspaceIdSettingsRoute
     }
     '/_app/w/$workspaceId/settings/webhooks': {
@@ -570,21 +703,43 @@ declare module '@tanstack/react-router' {
   }
 }
 
+interface AppAccountRouteChildren {
+  AppAccountActivityRoute: typeof AppAccountActivityRoute
+  AppAccountProfileRoute: typeof AppAccountProfileRoute
+  AppAccountSecurityRoute: typeof AppAccountSecurityRoute
+  AppAccountIndexRoute: typeof AppAccountIndexRoute
+}
+
+const AppAccountRouteChildren: AppAccountRouteChildren = {
+  AppAccountActivityRoute: AppAccountActivityRoute,
+  AppAccountProfileRoute: AppAccountProfileRoute,
+  AppAccountSecurityRoute: AppAccountSecurityRoute,
+  AppAccountIndexRoute: AppAccountIndexRoute,
+}
+
+const AppAccountRouteWithChildren = AppAccountRoute._addFileChildren(
+  AppAccountRouteChildren,
+)
+
 interface AppWWorkspaceIdSettingsRouteChildren {
+  AppWWorkspaceIdSettingsExportRoute: typeof AppWWorkspaceIdSettingsExportRoute
   AppWWorkspaceIdSettingsFieldsRoute: typeof AppWWorkspaceIdSettingsFieldsRoute
   AppWWorkspaceIdSettingsGeneralRoute: typeof AppWWorkspaceIdSettingsGeneralRoute
   AppWWorkspaceIdSettingsMembersRoute: typeof AppWWorkspaceIdSettingsMembersRoute
   AppWWorkspaceIdSettingsTokensRoute: typeof AppWWorkspaceIdSettingsTokensRoute
+  AppWWorkspaceIdSettingsTrashRoute: typeof AppWWorkspaceIdSettingsTrashRoute
   AppWWorkspaceIdSettingsWebhooksRoute: typeof AppWWorkspaceIdSettingsWebhooksRoute
   AppWWorkspaceIdSettingsIndexRoute: typeof AppWWorkspaceIdSettingsIndexRoute
 }
 
 const AppWWorkspaceIdSettingsRouteChildren: AppWWorkspaceIdSettingsRouteChildren =
   {
+    AppWWorkspaceIdSettingsExportRoute: AppWWorkspaceIdSettingsExportRoute,
     AppWWorkspaceIdSettingsFieldsRoute: AppWWorkspaceIdSettingsFieldsRoute,
     AppWWorkspaceIdSettingsGeneralRoute: AppWWorkspaceIdSettingsGeneralRoute,
     AppWWorkspaceIdSettingsMembersRoute: AppWWorkspaceIdSettingsMembersRoute,
     AppWWorkspaceIdSettingsTokensRoute: AppWWorkspaceIdSettingsTokensRoute,
+    AppWWorkspaceIdSettingsTrashRoute: AppWWorkspaceIdSettingsTrashRoute,
     AppWWorkspaceIdSettingsWebhooksRoute: AppWWorkspaceIdSettingsWebhooksRoute,
     AppWWorkspaceIdSettingsIndexRoute: AppWWorkspaceIdSettingsIndexRoute,
   }
@@ -638,6 +793,7 @@ const AppWWorkspaceIdRouteWithChildren = AppWWorkspaceIdRoute._addFileChildren(
 )
 
 interface AppRouteChildren {
+  AppAccountRoute: typeof AppAccountRouteWithChildren
   AppBlockedRoute: typeof AppBlockedRoute
   AppIndexRoute: typeof AppIndexRoute
   AppWWorkspaceIdRoute: typeof AppWWorkspaceIdRouteWithChildren
@@ -646,6 +802,7 @@ interface AppRouteChildren {
 }
 
 const AppRouteChildren: AppRouteChildren = {
+  AppAccountRoute: AppAccountRouteWithChildren,
   AppBlockedRoute: AppBlockedRoute,
   AppIndexRoute: AppIndexRoute,
   AppWWorkspaceIdRoute: AppWWorkspaceIdRouteWithChildren,

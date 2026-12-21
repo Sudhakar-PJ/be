@@ -10,7 +10,7 @@ const email = z
   .pipe(z.email("Enter an email address like name@company.com"));
 
 /** A new password: sign-up and reset. Never trimmed: spaces are part of a password. */
-const newPassword = z
+export const newPassword = z
   .string()
   .min(8, "Use at least 8 characters")
   .max(128, "Use 128 characters or fewer");

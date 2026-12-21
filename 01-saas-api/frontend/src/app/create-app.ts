@@ -47,5 +47,7 @@ declare module "@tanstack/react-router" {
   interface StaticDataRouteOption {
     /** The page title in the top bar (the page's h1). */
     title?: string;
+    /** A settings page members may open too (the rest are for owners and admins). */
+    openToMembers?: boolean;
   }
 }

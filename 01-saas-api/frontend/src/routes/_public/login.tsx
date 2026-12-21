@@ -8,7 +8,7 @@ import { LoginForm } from "@/features/auth/login-form";
 import { MfaForm } from "@/features/auth/mfa-form";
 import { TextLink } from "@/features/auth/text-link";
 
-export type LoginReason = "session-ended" | "password-reset";
+export type LoginReason = "session-ended" | "password-reset" | "account-deleted";
 
 interface LoginSearch {
   returnTo?: string | undefined;
@@ -24,6 +24,10 @@ const REASONS: Record<LoginReason, { title: string; body: string }> = {
     title: "Password changed",
     body: "Sign in with your new password. Every other device was signed out.",
   },
+  "account-deleted": {
+    title: "Your account was deleted",
+    body: "Your name, email and sign-in details are erased. You can sign up again any time.",
+  },
 };
 
 export const Route = createFileRoute("/_public/login")({
@@ -32,8 +36,8 @@ export const Route = createFileRoute("/_public/login")({
     // returnTo is kept as given; safeReturnTo() checks it before anything navigates there.
     returnTo: typeof search.returnTo === "string" ? search.returnTo : undefined,
     reason:
-      search.reason === "session-ended" || search.reason === "password-reset"
-        ? search.reason
+      typeof search.reason === "string" && search.reason in REASONS
+        ? (search.reason as LoginReason)
         : undefined,
   }),
   component: Login,

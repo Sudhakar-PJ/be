@@ -21,6 +21,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { useMe } from "@/features/account/me";
 import { useWorkspaceMembers } from "@/features/projects/api";
+import { useCurrentWorkspace } from "@/features/workspaces/use-current-workspace";
 import type { Pat } from "@/lib/api/responses";
 
 import { CreateTokenDialog } from "./create-token-dialog";
@@ -35,6 +36,8 @@ export function AccessTokens({ workspaceId }: { workspaceId: string }) {
   const pats = usePats(workspaceId);
   const members = useWorkspaceMembers(workspaceId);
   const meId = useMe().data?.id;
+  // Owners and admins see everyone's tokens; members only their own (the API filters).
+  const admin = !!useCurrentWorkspace()?.can.admin;
   // The raw token of the one just created: component state only, dropped on "Done".
   const [secret, setSecret] = useState<string | null>(null);
   const [revoking, setRevoking] = useState<Pat | null>(null);
@@ -60,10 +63,12 @@ export function AccessTokens({ workspaceId }: { workspaceId: string }) {
             Access tokens
           </h2>
           <p className="text-sm text-muted-foreground">
-            For scripts and other apps calling the API. Each acts as the person who made it.
+            {admin
+              ? "For scripts and other apps calling the API. Each acts as the person who made it."
+              : "Your tokens, for scripts and other apps calling the API. A token can never do more than you can in this workspace."}
           </p>
         </div>
-        <CreateTokenDialog workspaceId={workspaceId} reveal={setSecret}>
+        <CreateTokenDialog workspaceId={workspaceId} admin={admin} reveal={setSecret}>
           <Button ref={newButton}>
             <PlusIcon data-icon="inline-start" />
             New token
@@ -78,7 +83,7 @@ export function AccessTokens({ workspaceId }: { workspaceId: string }) {
       ) : rows.length === 0 ? (
         <Empty className="border border-dashed">
           <EmptyHeader>
-            <EmptyTitle>No access tokens</EmptyTitle>
+            <EmptyTitle>{admin ? "No access tokens" : "You have no access tokens"}</EmptyTitle>
             <EmptyDescription>
               Make one when a script or another app needs to reach this workspace.
             </EmptyDescription>
@@ -90,7 +95,7 @@ export function AccessTokens({ workspaceId }: { workspaceId: string }) {
             <TokenRow
               key={pat.id}
               pat={pat}
-              owner={ownerName(pat.userId)}
+              owner={admin ? ownerName(pat.userId) : null}
               onRevoke={() => {
                 setRevoking(pat);
               }}
@@ -123,7 +128,7 @@ export function AccessTokens({ workspaceId }: { workspaceId: string }) {
       <RevokeDialog
         workspaceId={workspaceId}
         pat={revoking}
-        owner={revoking ? ownerName(revoking.userId) : ""}
+        owner={revoking && admin ? ownerName(revoking.userId) : null}
         onClose={() => {
           setRevoking(null);
         }}
@@ -133,7 +138,16 @@ export function AccessTokens({ workspaceId }: { workspaceId: string }) {
   );
 }
 
-function TokenRow({ pat, owner, onRevoke }: { pat: Pat; owner: string; onRevoke: () => void }) {
+function TokenRow({
+  pat,
+  owner,
+  onRevoke,
+}: {
+  pat: Pat;
+  /** Who made it; null on a member's own list. */
+  owner: string | null;
+  onRevoke: () => void;
+}) {
   const revoked = pat.revokedAt !== null;
   const expired = !revoked && isPast(pat.expiresAt);
   const live = !revoked && !expired;
@@ -153,7 +167,8 @@ function TokenRow({ pat, owner, onRevoke }: { pat: Pat; owner: string; onRevoke:
           {expired && <Badge variant="outline">Expired</Badge>}
         </div>
         <p className="text-sm break-words text-muted-foreground">
-          {describeScopes(pat.scopes)} · made by {owner}
+          {describeScopes(pat.scopes)}
+          {owner !== null && ` · made by ${owner}`}
         </p>
         <p className="text-xs text-muted-foreground tabular-nums">
           Created {date(pat.createdAt)} ·{" "}
@@ -183,7 +198,7 @@ function RevokeDialog({
 }: {
   workspaceId: string;
   pat: Pat | null;
-  owner: string;
+  owner: string | null;
   onClose: () => void;
   focusAfter: () => void;
 }) {
@@ -218,8 +233,10 @@ function RevokeDialog({
             <AlertDialogHeader>
               <AlertDialogTitle className="break-words">Revoke “{pat.name}”?</AlertDialogTitle>
               <AlertDialogDescription>
-                Anything using it, made by {owner}, stops working at once. This can't be undone;
-                make a new token if it's needed again.
+                {owner === null
+                  ? "Anything using it stops working at once."
+                  : `Anything using it, made by ${owner}, stops working at once.`}{" "}
+                This can't be undone; make a new token if it's needed again.
               </AlertDialogDescription>
             </AlertDialogHeader>
             <FormRootError

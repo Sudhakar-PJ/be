@@ -4,6 +4,7 @@ import type { QueryClient } from "@tanstack/react-query";
 // its data in one call. Filters, sort and cursor come from the URL and go into the key.
 export const qk = {
   me: () => ["me"] as const,
+  securityEvents: () => ["me", "security-events"] as const,
   workspaces: () => ["workspaces"] as const,
   w: (tenantId: string) => ["w", tenantId] as const,
   projects: (tenantId: string, filters?: object) =>
@@ -21,6 +22,7 @@ export const qk = {
   webhooks: (tenantId: string) => ["w", tenantId, "webhooks"] as const,
   webhookDeliveries: (tenantId: string, webhookId: string) =>
     ["w", tenantId, "webhooks", webhookId, "deliveries"] as const,
+  trash: (tenantId: string) => ["w", tenantId, "trash"] as const,
   tasks: (tenantId: string, filters?: object) => ["w", tenantId, "tasks", filters ?? {}] as const,
   task: (tenantId: string, taskId: string) => ["w", tenantId, "task", taskId] as const,
   // Under the task's key: invalidating a task refreshes its subtasks, relations and history.

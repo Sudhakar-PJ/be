@@ -1,5 +1,5 @@
-import { useRouteContext } from "@tanstack/react-router";
-import { ChevronsUpDownIcon, LogOutIcon, SunMoonIcon } from "lucide-react";
+import { Link, useRouteContext } from "@tanstack/react-router";
+import { ChevronsUpDownIcon, LogOutIcon, SunMoonIcon, UserRoundIcon } from "lucide-react";
 import { useState } from "react";
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -77,6 +77,12 @@ export function UserMenu() {
                 <DropdownMenuSeparator />
               </>
             )}
+            <DropdownMenuItem asChild>
+              <Link to="/account/profile">
+                <UserRoundIcon />
+                Your account
+              </Link>
+            </DropdownMenuItem>
             <DropdownMenuSub>
               <DropdownMenuSubTrigger>
                 <SunMoonIcon />

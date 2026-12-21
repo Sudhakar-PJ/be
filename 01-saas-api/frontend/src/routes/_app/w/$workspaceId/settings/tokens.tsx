@@ -3,7 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { AccessTokens } from "@/features/integrations/tokens";
 
 export const Route = createFileRoute("/_app/w/$workspaceId/settings/tokens")({
-  staticData: { title: "Access tokens" },
+  staticData: { title: "Access tokens", openToMembers: true },
   component: Page,
 });
 
