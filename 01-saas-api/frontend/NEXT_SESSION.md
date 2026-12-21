@@ -9,15 +9,53 @@ memory from earlier sessions may not exist on a new machine; everything it held 
 1. Run `git status` and `git log -3`. PJ committed everything up to and including phase 2
    (all backend gaps fixed, 2026-12-22). Anything changed since is someone's newer work, so
    ask PJ before touching it.
-2. **First job: the checks below that PJ ran by hand.** The session ran out of tokens before
-   the frontend's last checks. If PJ reports failures, fix those first:
-   - frontend: `npm run lint`, `npx vitest run` (one known failure:
-     `integrations.test.tsx` › webhooks › "rotates the secret…", focus lands on body; it
-     failed before phase 2 too), `npm run e2e:stack -- --reporter=line` (Docker running).
-   - backend: already green (330/330, `npx vitest run` in `backend/`).
-3. **Then: the frontend follow-ups of phase 2** (list under "Phase 2: backend gaps"). They
+2. **First job: fix one flaky backend test.** PJ pushed phase 2 (2026-12-22) and reported:
+   frontend lint OK, and one failure in the backend integration suite (29 files, 209 of 210
+   passed):
+   `backend/tests/integration/sprint1-identity.test.ts` › "verifies email via
+   outbox-dispatched token and blocks replay attacks", line 97: `expected 200 to be 400`.
+   - **Cause (a test bug, not the app):** signup and the resend each send a verification
+     email. The test takes `sent[0]` as the signup's (old) token, but the worker can deliver
+     the two emails in either order. When the resend's email arrives first, `sent[0]` holds
+     the *new*, valid token, so the "stale token" check gets 200. It also failed this way
+     once on 2026-12-21, and passed on reruns.
+   - **Fix:** don't rely on arrival order. For example, tell the two tokens apart by trying
+     each: exactly one must verify (200) and the other must then fail (400). Or wait until
+     the signup email has arrived *before* calling resend, so the order is fixed. Rerun the
+     file several times (`npx vitest run tests/integration/sprint1-identity.test.ts` in
+     `backend/`, test DB on :5433) and then the full backend suite.
+3. **Then fix the frontend failures PJ reported (2026-12-22, after the push).**
+   `npx vitest run`: 581 of 583 passed. `npm run e2e:stack -- --reporter=line`: 70 of 72
+   passed. Frontend lint OK. So 4 failing frontend tests, from 3 causes (the e2e pair is one
+   screen in light and dark). Diagnosed but not fixed (the session ran out of tokens):
+   - **Unit, `src/features/members/members.test.tsx` › invitations › "sends an invitation,
+     lists it, and offers the link once"** (line 378: "Invitation sent to sam@example.com"
+     never appears). Cause: phase 2 made the backend's create-invitation answer the same
+     shape as list items (`id, email, role, status, invitedBy, expiresAt, createdAt`, no
+     `tenantId`), and `invitationCreatedResponse` in `src/lib/api/responses.ts` now
+     requires that shape. The test's MSW handler for
+     `POST */api/v1/tenants/:id/invitations` (around line 116) still answers the old shape
+     (`tenantId`, no `invitedBy`/`createdAt`), so parsing fails. Fix the **test data**:
+     drop `tenantId`, add `invitedBy: ME` and `createdAt`. Check `e2e/a11y/fake-api.ts`
+     and any other mock of that POST for the same.
+   - **E2E, `e2e/a11y/screens.spec.ts` › `/w/…/settings/members` (light and dark)**: axe
+     "serious" `label-content-name-mismatch`. Cause: the **Resend** button added in phase 2
+     (`src/features/members/invitations.tsx` ~line 319) has visible text "Resend" but
+     `aria-label="Send the invitation to {email} again"`, which doesn't contain "Resend"
+     (WCAG 2.5.3, label in name). Fix the **app**: e.g.
+     ``aria-label={`Resend the invitation to ${invitation.email}`}``, and update the two
+     lookups in `members.test.tsx` (~lines 479 and 488) to the new name.
+   - **Unit, `src/features/integrations/integrations.test.tsx` › webhooks › "rotates the
+     secret after confirming, and deletes"** (line 532: focus is on `<body>`, not the
+     "Webhooks" h2). Known: it failed before phase 2 too, only on the Linux machine, so
+     probably timing (focus moved before the list re-renders, or the dialog's focus
+     return wins). Investigate; fix the app's focus handling if a real user would lose
+     focus, otherwise the test's wait.
+   - Then rerun all three: `npx vitest run`, `npm run e2e:stack -- --reporter=line`, and
+     the backend `sprint1-identity` file; report to PJ before starting the follow-ups.
+4. **Then: the frontend follow-ups of phase 2** (list under "Phase 2: backend gaps"). They
    finish M15 (sessions, MFA, email change) and use the new endpoints. Ask PJ which first.
-4. M16 part 7 (security headers) still waits for PJ's frontend host choice.
+5. M16 part 7 (security headers) still waits for PJ's frontend host choice.
 
 ## Where things stand
 
