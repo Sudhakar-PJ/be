@@ -311,4 +311,40 @@ describe("Sprint 6: DAG Blocker Cycle Detection & JSONB Custom Fields", { timeou
     expect(filterRegion.body.data.items).toHaveLength(1);
     expect(filterRegion.body.data.items[0].id).toBe(dealTaskId);
   });
+  it("4. Refuses a custom field key already used in the other scope (or the same one)", async () => {
+    const create = (body: Record<string, unknown>) =>
+      request(app)
+        .post("/api/v1/custom-fields")
+        .set("Authorization", `Bearer ${adminToken}`)
+        .set("X-Tenant-ID", tenantId)
+        .send({ fieldType: "TEXT", ...body });
+
+    // Workspace-wide `customer_tier` exists (test 3): a project field can't take it.
+    const projectClash = await create({ projectId, name: "Tier", fieldKey: "customer_tier" });
+    expect(projectClash.status).toBe(409);
+    expect(projectClash.body.code).toBe("CUSTOM_FIELD_KEY_TAKEN");
+
+    // Project-scoped `story_points_est` exists (test 3): it can't become workspace-wide.
+    const workspaceClash = await create({ name: "Points", fieldKey: "story_points_est" });
+    expect(workspaceClash.status).toBe(409);
+    expect(workspaceClash.body.code).toBe("CUSTOM_FIELD_KEY_TAKEN");
+
+    // Same scope, same key: the same specific code, not a generic conflict.
+    const sameScope = await create({ projectId, name: "Regions", fieldKey: "affected_regions" });
+    expect(sameScope.status).toBe(409);
+    expect(sameScope.body.code).toBe("CUSTOM_FIELD_KEY_TAKEN");
+
+    // A fresh key is fine in either scope.
+    expect((await create({ projectId, name: "Owner team", fieldKey: "owner_team" })).status).toBe(
+      201,
+    );
+    expect((await create({ name: "Cost centre", fieldKey: "cost_centre" })).status).toBe(201);
+
+    // Two creates of the same new key in different scopes at the same moment: one wins.
+    const [a, b] = await Promise.all([
+      create({ name: "Region", fieldKey: "race_key" }),
+      create({ projectId, name: "Region", fieldKey: "race_key" }),
+    ]);
+    expect([a.status, b.status].sort()).toEqual([201, 409]);
+  });
 });

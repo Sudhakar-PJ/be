@@ -21,6 +21,8 @@ export interface AuthContext {
   mfaVerified?: boolean;
   /** JWT only: epoch ms of the user's last active authentication. */
   authTimeMs?: number;
+  /** JWT only: the session family (`sid` claim) the token was minted for. */
+  sessionFamilyId?: string;
 }
 
 declare global {

@@ -1,8 +1,8 @@
-import type { paths } from "./schema";
+import type { components } from "./schema";
 
 // Named aliases for enums the generated schema only has inline.
-type TaskListQuery = NonNullable<paths["/api/v1/tasks"]["get"]["parameters"]["query"]>;
+type Task = components["schemas"]["Task"];
 
-export type TaskStatus = NonNullable<TaskListQuery["status"]>;
-export type TaskPriority = NonNullable<TaskListQuery["priority"]>;
-export type IssueType = NonNullable<TaskListQuery["issueType"]>;
+export type TaskStatus = Task["status"];
+export type TaskPriority = Task["priority"];
+export type IssueType = Task["issueType"];

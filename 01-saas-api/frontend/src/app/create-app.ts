@@ -1,6 +1,8 @@
 import { createRouter, type RouterHistory } from "@tanstack/react-router";
 
 import { createApiClient } from "@/lib/api/client";
+import { qk } from "@/lib/api/query-keys";
+import { userProfileSchema } from "@/lib/api/responses";
 import type { Session } from "@/lib/api/session";
 import { createQueryClient } from "@/lib/query-client";
 import { routeTree } from "@/routeTree.gen";
@@ -24,6 +26,13 @@ export function createApp({ session, history }: { session: Session; history?: Ro
     ...(history ? { history } : {}),
     defaultPreload: "intent",
     scrollRestoration: true,
+  });
+
+  // A refresh carries the user's profile: on a page load that's the profile the signed-in
+  // pages wait for, so they need no second request.
+  session.onRefreshed((data) => {
+    const user = userProfileSchema.safeParse((data as { user?: unknown } | null)?.user);
+    if (user.success) queryClient.setQueryData(qk.me(), user.data);
   });
 
   // A session change re-runs the route guards: a forced sign-out lands on /login, a sign-in

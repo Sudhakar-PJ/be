@@ -4,6 +4,7 @@ import {
   type ListTaskActivityQuery,
   type ListTasksQuery,
   type UpdateTaskInput,
+  type BoardQuery,
 } from "./task.schema";
 import { taskService, TaskService } from "./task.service";
 import { BadRequestError } from "../../lib/apiError";
@@ -79,6 +80,18 @@ export class TaskController {
       status: "success",
       data: result,
     });
+  }
+
+  /**
+   * GET /api/v1/tasks/board
+   */
+  async getBoard(req: Request, res: Response): Promise<void> {
+    const board = await this.service.getBoard(
+      req.tenant!.id,
+      req.user!.id,
+      req.query as unknown as BoardQuery,
+    );
+    res.status(200).json({ status: "success", data: board });
   }
 
   /**

@@ -1,49 +1,81 @@
 # Handoff for the next AI session (frontend)
 
-Last updated 2026-12-21. Read this first, then `../../PROJECT-CONTEXT.md` (rules),
+Last updated 2026-12-22. Read this first, then `../../PROJECT-CONTEXT.md` (rules),
 `FRONTEND_PLAN.md` (modules and status) and `BACKEND_GAPS.md` (backend holes). Machine-local
 memory from earlier sessions may not exist on a new machine; everything it held is here.
 
 ## Start here (the first thing to do in a new session)
 
-1. Run `git status` and `git log -3` in the repo. Everything up to M15 part 1 was committed
-   in `dad529c` (docs in `9b67886`). **M16 part 1 (accessibility) is uncommitted, awaiting
-   PJ's review** (see M16's status in `FRONTEND_PLAN.md`); anything else changed is someone's
-   newer work, so ask PJ before touching it.
-2. M13 was approved on 2026-12-21. The same day: the members' "Access tokens" tab (PJ's
-   choice) and **M14 (trash, export)** were built, uncommitted, awaiting PJ's review. See
-   M13's and M14's status in `FRONTEND_PLAN.md`.
-3. **M15 part 1** (profile, delete account, change password, security log) was approved on
-   2026-12-21. Sessions and MFA need backend fixes 1–3 (list under "Backend holes"), which
-   now belong to phase 2 (rule 1): write them first in phase 2, then finish M15's sessions
-   and MFA. Phase 1 continues with **M16 (hardening)**, without the parts that need a host
-   decision or Docker. M16 is split into parts (its status paragraph); part 1 is built. Ask
-   PJ before starting part 2 (motion audit).
-4. The **backend holes** are phase 2 (see rule 1 and "Backend holes" below). Don't start
-   them while phase 1 has work left, unless PJ says so.
+1. Run `git status` and `git log -3`. PJ committed everything up to and including phase 2
+   (all backend gaps fixed, 2026-12-22). Anything changed since is someone's newer work, so
+   ask PJ before touching it.
+2. **First job: the checks below that PJ ran by hand.** The session ran out of tokens before
+   the frontend's last checks. If PJ reports failures, fix those first:
+   - frontend: `npm run lint`, `npx vitest run` (one known failure:
+     `integrations.test.tsx` › webhooks › "rotates the secret…", focus lands on body; it
+     failed before phase 2 too), `npm run e2e:stack -- --reporter=line` (Docker running).
+   - backend: already green (330/330, `npx vitest run` in `backend/`).
+3. **Then: the frontend follow-ups of phase 2** (list under "Phase 2: backend gaps"). They
+   finish M15 (sessions, MFA, email change) and use the new endpoints. Ask PJ which first.
+4. M16 part 7 (security headers) still waits for PJ's frontend host choice.
 
 ## Where things stand
 
 - The frontend is **Docket**, a React SPA built module by module from `FRONTEND_PLAN.md`.
-- **M0–M14 and M15 part 1 approved by PJ** (with the members' tokens tab). M15's sessions
-  and MFA wait for backend fixes 1–3. Each module's status paragraph in `FRONTEND_PLAN.md` says what it
-  contains and how it was checked.
-- **Checks on 2026-12-21 (after M16 part 1):** 569 unit tests pass (`npx vitest run`),
-  typecheck, lint and `npm run build` pass; the axe scan finds nothing on 46 of 46 screens.
-- **E2E not run since M9:** this machine has no Docker. M10 has a spec
-  (`e2e/tests/tasks/board.spec.ts`) that has never run; M11–M15 have no E2E specs yet (write
-  them, and run all with `npm run e2e:stack`, on a machine with Docker). Each module was
-  checked in Chromium against a faked API instead (see the last gotcha).
-- The backend (`../backend`) is done and live on Railway staging. Production waits until the
-  frontend is finished (`DEPLOYMENT.md` at the repo root).
+- **M0–M14, M15 part 1 and M16 parts 1–6 approved by PJ.** M15's sessions and MFA screens
+  are now unblocked (backend fixes 1–3 landed) but not built.
+- **Phase 2 (backend gaps) is done:** `BACKEND_GAPS.md` has no open entries.
+- **Last checks (2026-12-22):** backend 330/330 tests, typecheck, eslint clean. Frontend
+  typecheck clean after regenerating `schema.d.ts`; frontend lint, unit and E2E were handed
+  to PJ to run (see "Start here").
+- The backend (`../backend`) is live on Railway staging. A push runs `npm run migrate:up`
+  first, which applies the new migrations 031–033. Production waits until the frontend is
+  finished (`DEPLOYMENT.md` at the repo root).
 
 ## Commit state
 
-- Committed: M0–M9 (`4a6e280`), then M10–M13 with the docs and `BACKEND_GAPS.md`
-  (`a8d9936 upto M13 and found backend holes`, 2026-12-18), then the members' tokens tab,
-  M14 and M15 part 1 (`dad529c upto m15 part 1`, 2026-12-21, pushed). The tree was clean
-  after it.
-- PJ commits to `main` himself; never commit for him.
+- Everything through phase 2 committed by PJ (2026-12-22). PJ commits to `main` himself;
+  never commit for him.
+
+## What was done on 2026-12-22 (phase 2: backend gaps)
+
+PJ: "fix all the gaps", no review stops. Done, each with integration tests:
+
+- Account: `/users/me` has `hasPassword`, `mfaEnabled`; access tokens carry `sid`, sessions
+  list marks `current`, "sign out others" keeps this one; a password change keeps this
+  browser signed in (returns a new access token + cookie); refresh returns `user`.
+- Email change: `POST /users/me/email` (re-auth, 202 `{pendingEmail}`) emails a link to
+  `/confirm-email-change?token=`; `POST /auth/email-change/confirm`. Migration 033.
+- Workspace: owner-only `PATCH /tenants/{id}/security` (enforce2fa, ssoRequired,
+  allowedSsoDomains, membersCanCreateTokens; 409 `POLICY_WOULD_LOCK_YOU_OUT`), member token
+  policy (403 `MEMBER_TOKENS_DISABLED`, migration 031), members can leave
+  (DELETE own membership), invitation resend, 409s for already-member / already-pending,
+  `GET /tenants/{id}/audit-logs`, camelCase everywhere (no `token_hash`).
+- Projects: `GET /projects?status=&q=`; archived projects refuse new tasks
+  (`PROJECT_ARCHIVED`).
+- Tasks: `sort` (newest, oldest, priority, dueDate, updated, board), multi-value filters
+  (comma list or repeated), `includeTotal=true` → `pageInfo.total`, board order
+  (`boardPlacement {above, below}`, 409 `BOARD_ORDER_CHANGED`, migration 032),
+  `GET /tasks/board?projectId=` (all columns in one request), relations embed `otherTask`.
+- Custom fields: `PATCH /custom-fields/{id}` (409 `CUSTOM_FIELD_OPTION_IN_USE`), key clash
+  across scopes `CUSTOM_FIELD_KEY_TAKEN`.
+- Trash: items carry project key/name, task number, parent; keyset paging; restore under a
+  new key. Export ends with `{"type":"end","counts":{…}}`.
+- Tokens and webhooks: idempotent creates don't cache secrets (replay → 409
+  `IDEMPOTENT_REPLAY_SECRET_WITHHELD`); viewers can revoke their own tokens; webhook URL
+  errors `WEBHOOK_URL_NOT_PUBLIC` / `INVALID_WEBHOOK_URL`.
+- Rate limits: reads and writes have separate per-plan budgets (FREE 300 reads/min).
+- Readiness 503 is RFC 9457 (`NOT_READY`). SSO: with `OIDC_CALLBACK_REDIRECT=true` the
+  callback 303s to `${APP_BASE_URL}/sso/callback#status=signed-in|mfaToken=…|error=CODE`
+  (new env setting, default false; set it on staging when the frontend page exists).
+- API contract: every route's success body is in the OpenAPI document
+  (`backend/src/docs/wire-schemas.ts`, strict), and `tests/integration/contract.test.ts`
+  calls every route and parses the real answer with it (fails if a route is missed).
+  Frontend `schema.d.ts` regenerated; `lib/api/types.ts` aliases now come from
+  `components["schemas"]["Task"]`; snake_case fallbacks removed from `responses.ts` and the
+  test fixtures (`test/fixtures/*`, `e2e/a11y/fake-api.ts`, members/settings tests).
+- Note: `BACKEND_RESPONSE_SCHEMAS.md` said Claude writes no backend code (rule 1); PJ's
+  explicit "fix all the gaps" overrode that for phase 2.
 
 ## What was done on 2026-12-21
 
@@ -66,28 +98,24 @@ memory from earlier sessions may not exist on a new machine; everything it held 
 - Backend gaps moved from `FRONTEND_PLAN.md` to their own file, `BACKEND_GAPS.md`, grouped by
   severity.
 
-## Backend holes (to plug when PJ has a chance)
+## Phase 2: backend gaps (done) and the frontend follow-ups
 
-PJ wants the gaps in `BACKEND_GAPS.md` fixed in the backend, at a time PJ picks. When PJ asks:
+All fixed (previous section). The frontend doesn't use most of the new endpoints yet. To do,
+in phase 1 style (module status in `FRONTEND_PLAN.md`, tests, PJ reviews):
 
-- This is **phase 2** (rule 1): you write the fixes yourself once phase 1 (the customer
-  frontend) is done. One gap at a time, each with a test, reviewed by PJ before the next.
-- Suggested order. First the three that block the rest of M15:
-  - **Fix 1:** `GET /users/me` adds `hasPassword` and `mfaEnabled` (unblocks MFA). Fully
-    written out in `BACKEND_GAPS.md`, "Ready to type: fix 1"; not applied yet.
-  - **Fix 2:** a session id claim in the access token; `GET /users/me/sessions` marks the
-    current one and "sign out others" keeps it (unblocks sessions).
-  - **Fix 3:** changing the password keeps this browser signed in (new session for it).
-
-  Then: (1) idempotency caching secrets in Redis, (2) the workspace summary counting private
-  projects, (3) task list sort and board column order, (4) the expired invitation blocking
-  re-invites, (5) the custom field key clash across scopes, then the request-count items
-  (board endpoint, embedded relations) and the error codes.
-- After each fix lands: remove the entry from `BACKEND_GAPS.md`, undo the frontend workaround
-  its *Frontend:* line names (for example, send the Idempotency-Key again on token and
-  webhook creates once (1) is fixed), and run the frontend tests.
-- `BACKEND_RESPONSE_SCHEMAS.md` (batches 1–3, snake_case rows to camelCase) is the same kind
-  of work, also phase 2.
+- **M15 rest:** sessions list (mark current, sign out one/others), MFA (setup, enable,
+  backup codes, disable, `/auth/mfa/verify` at sign-in), email change + the public
+  `/confirm-email-change` page.
+- **SSO:** `/sso/callback` page reading the fragment; then set `OIDC_CALLBACK_REDIRECT=true`.
+  Update `BACKEND_INTEGRATION_NOTES.md` §7 (still says SSO waits on the backend).
+- **Workspace settings:** editable security policies, member token switch, audit-log page,
+  invitation resend (done) and leave workspace (done), custom field edit.
+- **Tasks:** use `GET /tasks/board` and `boardPlacement` on drops; sort menu, multi-select
+  filters, total count; relations show `otherTask` without extra requests.
+- **Projects:** status filter and search (project picker in "New field" too).
+- **Trash:** paging, show task keys/parents. **Export:** check the end marker.
+- **Remaining frontend workarounds** named by the old gap entries: send `Idempotency-Key`
+  again on token and webhook creates (handle `IDEMPOTENT_REPLAY_SECRET_WITHHELD`).
 
 ## What's left, and the two kinds of "admin"
 
@@ -173,6 +201,29 @@ they must be copied to a new machine by hand (see below). It never talks to Neon
 Resend: the launcher refuses to start unless email goes to the local mail catcher.
 
 ## Gotchas learned so far (details in the skills)
+
+- **Linux machine (`/mnt/recovery/be`, 2026-12-21):** `node_modules` was stale (no
+  `@dnd-kit/core`, no `@axe-core/playwright`), which looked like typecheck, lint and test
+  failures. Run `npm ci --ignore-scripts` first. Playwright's Chromium 1259 is installed here,
+  so no `PW_CHROMIUM` is needed. Docker is installed; if its service is stopped, `sudo systemctl start docker` (PJ's call).
+- **Measuring the bundle without an analyzer:** `npx vite build --sourcemap --outDir <scratch>`,
+  then attribute each chunk's bytes to its sources through the map. Rolldown names a shared
+  chunk after one of its modules (the "task-filters" chunk held the create-task form), so
+  check what a chunk contains before trusting its name.
+- **A lazily loaded form inside a Radix dialog** mounts after the dialog's open-focus has
+  run: give its first field `autoFocus`, and have tests wait for the form
+  (`findByLabelText`) before typing.
+- **Lighthouse on signed-in pages:** Lighthouse can't attach to a browser Playwright
+  launched (it hangs). Start Chromium yourself with `--remote-debugging-port`, sign in
+  through Playwright's `connectOverCDP`, disconnect, then run Lighthouse with `--port` and
+  `--disable-storage-reset`. Give each run its own `X-Forwarded-For` (`--extra-headers`)
+  and its own user, or the rate limits show up as console errors. Mobile blocking time
+  varies a lot between identical runs: compare medians of three.
+- **Open test failure (2026-12-21, Linux):** `integrations.test.tsx` › webhooks › "rotates
+  the secret after confirming, and deletes" fails every time here: after the delete, focus
+  is on `<body>`, not the "Webhooks" heading. It fails on `bafe361` too (not caused by M16
+  part 2) and passed on the Windows machine, so it is timing- or environment-dependent.
+  Not investigated yet.
 
 - **Router search params:** validators must return every key, set to undefined when invalid.
   The router lays the validated params over the raw ones.

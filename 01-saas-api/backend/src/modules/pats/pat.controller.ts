@@ -15,7 +15,7 @@ export class PatController {
     const userId = req.user!.id;
     const body = req.body as CreatePatInput;
 
-    const pat = await this.service.createPat(tenantId, userId, body);
+    const pat = await this.service.createPat(tenantId, userId, body, req.tenant!.role);
 
     res.status(201).json({
       status: "success",

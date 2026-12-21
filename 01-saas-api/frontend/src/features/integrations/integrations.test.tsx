@@ -207,16 +207,20 @@ describe("access tokens", () => {
     await choose(user, "Tasks", "Read and write");
     await choose(user, "Projects", "No access");
     await choose(user, "Webhooks", "Read");
-    // Tokens can't reach the members routes (they need a signed-in session): not offered.
-    expect(form.queryByRole("combobox", { name: "Members" })).toBeNull();
+    // Members is read-only for tokens: no "Read and write" to choose.
+    await user.click(form.getByRole("combobox", { name: "Members" }));
+    expect(await screen.findByRole("option", { name: "Read" })).toBeVisible();
+    expect(screen.queryByRole("option", { name: "Read and write" })).toBeNull();
+    await user.click(screen.getByRole("option", { name: "Read" }));
     await user.click(form.getByRole("button", { name: "Create token" }));
 
     await acknowledge(user, RAW_TOKEN);
     const call = state.calls[0];
-    expect(call?.idempotencyKey).toBeNull();
+    // A key, so a retry can't make a second token (the API never stores the token itself).
+    expect(call?.idempotencyKey).toMatch(/^[0-9a-f-]{36}$/);
     expect(call?.body).toMatchObject({
       name: "CI deploy",
-      scopes: ["tasks:write", "webhooks:read"],
+      scopes: ["tasks:write", "members:read", "webhooks:read"],
     });
     const days =
       (Date.parse((call?.body as { expiresAt: string }).expiresAt) - Date.now()) / 86_400_000;
@@ -224,7 +228,7 @@ describe("access tokens", () => {
     expect(screen.getByRole("button", { name: "New token" })).toHaveFocus();
     const list = within(screen.getByRole("list", { name: "Access tokens" }));
     expect(list.getByText("pat_live_0123...")).toBeVisible();
-    expect(list.getByText(/Tasks: read and write · Webhooks: read · made by you/)).toBeVisible();
+    expect(list.getByText(/Tasks: read and write · Members: read · Webhooks: read · made by you/)).toBeVisible();
     expectNotCached(app, RAW_TOKEN);
   });
 
@@ -316,6 +320,7 @@ describe("access tokens (members)", () => {
       "token-expiry",
       "token-tasks",
       "token-projects",
+      "token-members",
     ]);
     await user.click(form.getByRole("button", { name: "Cancel" }));
 
@@ -325,6 +330,27 @@ describe("access tokens (members)", () => {
     await user.click(dialog.getByRole("button", { name: "Revoke token" }));
     expect(await screen.findByText("My script revoked")).toBeVisible();
     expect(state.calls.map((call) => call.path)).toEqual([`pats/${mine.id}`]);
+  });
+
+  it("viewers see and revoke the tokens they made before, but can't make new ones", async () => {
+    const old = pat({ name: "Old script", scopes: ["tasks:read"] });
+    const state = backend({ role: "VIEWER", pats: [old] });
+    const user = userEvent.setup();
+    const app = renderApp(`/w/${W}/settings`);
+
+    await waitFor(() => {
+      expect(app.location().pathname).toBe(tokensPath);
+    });
+    const list = within(await screen.findByRole("list", { name: "Access tokens" }));
+    expect(list.getByText("Tasks: read")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "New token" })).toBeNull();
+
+    await user.click(list.getByRole("button", { name: "Revoke Old script" }));
+    await user.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Revoke token" }),
+    );
+    expect(await screen.findByText("Old script revoked")).toBeVisible();
+    expect(state.calls.map((call) => call.path)).toEqual([`pats/${old.id}`]);
   });
 
   it("keeps members out of the owners' and admins' settings pages", async () => {
@@ -376,16 +402,31 @@ describe("webhooks", () => {
         url: "https://hooks.example.com/docket",
         events: ["task.created", "project.deleted"],
       },
-      idempotencyKey: null,
+      idempotencyKey: expect.stringMatching(/^[0-9a-f-]{36}$/) as string,
     });
     expect(screen.getByRole("button", { name: "New webhook" })).toHaveFocus();
     expect(await screen.findByText("Task created, Project deleted")).toBeVisible();
     expectNotCached(app, SECRET);
   });
 
+  it("explains a retried create whose secret the API won't send again", async () => {
+    const state = backend();
+    state.fail = (method) =>
+      method === "POST" ? problem(409, "IDEMPOTENT_REPLAY_SECRET_WITHHELD") : undefined;
+    const user = userEvent.setup();
+    renderApp(webhooksPath);
+
+    await user.click(await screen.findByRole("button", { name: "New webhook" }));
+    const form = within(await screen.findByRole("dialog"));
+    await user.type(form.getByLabelText("URL"), "https://hooks.example.com/docket");
+    await user.click(form.getByRole("button", { name: "Create webhook" }));
+    expect(await form.findByText(/rotate its secret from the list/)).toBeVisible();
+    expect(state.calls).toHaveLength(1);
+  });
+
   it("puts the server's private-address refusal on the URL", async () => {
     const state = backend();
-    state.fail = () => problem(400, "BAD_REQUEST");
+    state.fail = () => problem(400, "WEBHOOK_URL_NOT_PUBLIC");
     const user = userEvent.setup();
     renderApp(webhooksPath);
 

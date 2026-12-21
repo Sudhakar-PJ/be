@@ -87,7 +87,7 @@ type Values = z.infer<typeof schema>;
 const TAKEN = "Another field on these tasks already uses this key.";
 
 const MESSAGES: CodeMessages<Values> = {
-  RESOURCE_CONFLICT: { field: "fieldKey", message: TAKEN },
+  CUSTOM_FIELD_KEY_TAKEN: { field: "fieldKey", message: TAKEN },
   PROJECT_NOT_FOUND: { field: "scope", message: "That project was deleted. Choose another." },
 };
 

@@ -107,8 +107,15 @@ describe("SSRF guard: bypass forms found in the audit", () => {
       "https://db.internal/hook",
     ]) {
       expect(() => validateWebhookUrl(url), url).toThrow(BadRequestError);
+      // Its own code, so a client can put it on the URL field without parsing the text.
+      expect(() => validateWebhookUrl(url), url).toThrow(
+        expect.objectContaining({ code: "WEBHOOK_URL_NOT_PUBLIC" }) as Error,
+      );
     }
     expect(() => validateWebhookUrl("https://hooks.example.com/in")).not.toThrow();
+    expect(() => validateWebhookUrl("not a url")).toThrow(
+      expect.objectContaining({ code: "INVALID_WEBHOOK_URL" }) as Error,
+    );
   });
 });
 

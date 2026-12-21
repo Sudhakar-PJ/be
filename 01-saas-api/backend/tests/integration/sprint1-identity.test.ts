@@ -113,6 +113,10 @@ describe(
         .set("Authorization", `Bearer ${accessToken}`);
       expect(meRes.status).toBe(200);
       expect(meRes.body.data.user.isVerified).toBe(true);
+      expect(meRes.body.data.user.hasPassword).toBe(true);
+      expect(meRes.body.data.user.mfaEnabled).toBe(false);
+      expect(meRes.body.data.user).not.toHaveProperty("passwordHash");
+      expect(meRes.body.data.user).not.toHaveProperty("password_hash");
     });
 
     it("resets password, atomically revokes all sessions & active JWTs, and blocks token replay", async () => {

@@ -33,12 +33,13 @@ const workspace = {
   id: W,
   name: "Harbor Labs",
   slug: "harbor-labs",
-  avatar_url: null,
-  enforce_2fa: false,
-  sso_required: false,
-  deleted_at: null,
-  created_at: AT,
-  updated_at: AT,
+  avatarUrl: null,
+  enforce2fa: false,
+  ssoRequired: false,
+  allowedSsoDomains: [],
+  membersCanCreateTokens: true,
+  createdAt: AT,
+  updatedAt: AT,
 };
 const project = {
   id: P,
@@ -82,11 +83,11 @@ const tasks = STATUSES.map((status, i) => ({
   updatedAt: AT,
 }));
 const member = (userId: string, fullName: string, role: string) => ({
-  user_id: userId,
+  userId,
   email: `${fullName.toLowerCase().replace(/\s+/g, ".")}@harborlabs.dev`,
-  full_name: fullName,
+  fullName,
   role,
-  created_at: AT,
+  createdAt: AT,
 });
 
 /** Answers every API call the app makes with plausible data. */
@@ -146,7 +147,7 @@ export async function fakeApi(page: Page, { signedIn }: { signedIn: boolean }) {
     }
     if (path === "/tenants") return ok({ tenants: [{ ...workspace, role: "OWNER" }] });
     if (path === `/tenants/${W}`)
-      return ok({ tenant: { ...workspace, member_count: 2, project_count: 1 } });
+      return ok({ tenant: { ...workspace, memberCount: 2, projectCount: 1 } });
     if (path === `/tenants/${W}/members`) {
       return ok({
         members: [member(ME, "Priya Raman", "OWNER"), member(DANA, "Dana Whitfield", "MEMBER")],
@@ -159,9 +160,10 @@ export async function fakeApi(page: Page, { signedIn }: { signedIn: boolean }) {
             id: "i1",
             email: "sam@example.com",
             role: "VIEWER",
-            invited_by: ME,
-            expires_at: "2027-01-01T00:00:00.000Z",
-            created_at: AT,
+            invitedBy: ME,
+            status: "PENDING",
+            expiresAt: "2027-01-01T00:00:00.000Z",
+            createdAt: AT,
           },
         ],
       });

@@ -32,6 +32,31 @@ export const updateTenantSchema = z.object({
   }),
 });
 
+// A bare domain name: labels of letters, digits and hyphens, at least one dot.
+const DOMAIN_REGEX = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+
+/** PATCH /tenants/:id/security (owners). Any subset; the result must not lock out the caller. */
+export const updateSecurityPolicySchema = z.object({
+  params: z.object({
+    id: z.string().uuid("Invalid workspace ID"),
+  }),
+  body: z
+    .object({
+      enforce2fa: z.boolean().optional(),
+      ssoRequired: z.boolean().optional(),
+      allowedSsoDomains: z
+        .array(
+          z.string().trim().toLowerCase().regex(DOMAIN_REGEX, "Enter a domain like example.com"),
+        )
+        .max(50)
+        .transform((list) => [...new Set(list)])
+        .optional(),
+      membersCanCreateTokens: z.boolean().optional(),
+    })
+    .strict()
+    .refine((body) => Object.keys(body).length > 0, "Send at least one policy to change"),
+});
+
 export const tenantIdParamsSchema = z.object({
   params: z.object({
     id: z.string().uuid("Invalid workspace ID"),
@@ -83,4 +108,5 @@ export const transferOwnershipSchema = z.object({
 
 export type CreateTenantInput = z.infer<typeof createTenantSchema>["body"];
 export type UpdateTenantInput = z.infer<typeof updateTenantSchema>["body"];
+export type UpdateSecurityPolicyInput = z.infer<typeof updateSecurityPolicySchema>["body"];
 export type CreateInvitationInput = z.infer<typeof createInvitationSchema>["body"];

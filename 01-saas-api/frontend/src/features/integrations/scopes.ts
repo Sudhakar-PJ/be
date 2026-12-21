@@ -1,27 +1,34 @@
-import type { PatScope } from "@/lib/api/responses";
+import type { NewPatScope } from "@/lib/api/responses";
 
 /*
  * Token scopes as people choose them: per area, no access, read, or read and write ("write"
  * implies "read" in the API). "*" is full access. The API also accepts the aliases task:* and
  * issues:* for tasks:*; tokens made elsewhere may carry them, so summaries read them as tasks.
  */
+export type Access = "none" | "read" | "write";
+
+const ALL: readonly Access[] = ["none", "read", "write"];
+
+/**
+ * `levels`: what a new token can be given. Members is read-only: a token can list the
+ * workspace's members, but changing them needs a signed-in person (the API has no
+ * members:write).
+ */
 export const AREAS = [
-  { key: "tasks", label: "Tasks" },
-  { key: "projects", label: "Projects" },
-  { key: "members", label: "Members" },
-  { key: "webhooks", label: "Webhooks" },
+  { key: "tasks", label: "Tasks", levels: ALL },
+  { key: "projects", label: "Projects", levels: ALL },
+  { key: "members", label: "Members", levels: ["none", "read"] as readonly Access[] },
+  { key: "webhooks", label: "Webhooks", levels: ALL },
 ] as const;
 export type Area = (typeof AREAS)[number]["key"];
 
 /**
- * The areas a new token is offered. Members isn't: the API has members scopes, but every members
- * route needs a signed-in session and refuses tokens (BACKEND_GAPS.md). Webhooks only for owners
- * and admins: a token can't do more than its maker, and members can't manage webhooks.
+ * The areas a new token is offered. Webhooks only for owners and admins: a token can't do
+ * more than its maker, and members can't manage webhooks.
  */
 export function tokenAreas(admin: boolean) {
-  return AREAS.filter(({ key }) => key !== "members" && (admin || key !== "webhooks"));
+  return AREAS.filter(({ key }) => admin || key !== "webhooks");
 }
-export type Access = "none" | "read" | "write";
 
 export const ACCESS_LABEL: Record<Access, string> = {
   none: "No access",
@@ -29,9 +36,9 @@ export const ACCESS_LABEL: Record<Access, string> = {
   write: "Read and write",
 };
 
-export function toScopes(access: Record<Area, Access>): PatScope[] {
+export function toScopes(access: Record<Area, Access>): NewPatScope[] {
   return AREAS.flatMap(({ key }) =>
-    access[key] === "none" ? [] : [`${key}:${access[key]}` as PatScope],
+    access[key] === "none" ? [] : [`${key}:${access[key]}` as NewPatScope],
   );
 }
 

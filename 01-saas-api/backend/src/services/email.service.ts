@@ -1,9 +1,11 @@
 import { env } from "../config/env";
 import {
+  EMAIL_CHANGE_TOKEN_HOURS,
   EMAIL_VERIFICATION_TOKEN_HOURS,
   PASSWORD_RESET_TOKEN_MINUTES,
 } from "../modules/auth/token-lifetimes";
 import {
+  type EmailChangeNoticePayload,
   TaskAssignedPayload,
   WelcomeEmailPayload,
   AuthTokenEmailPayload,
@@ -15,6 +17,8 @@ import {
   type BrandConfig,
   type EmailTemplateName,
   type RenderedEmail,
+  renderEmailChangeConfirmEmail,
+  renderEmailChangeNoticeEmail,
   renderPasswordResetEmail,
   renderTaskAssignedEmail,
   renderVerificationEmail,
@@ -49,6 +53,11 @@ export interface IEmailService {
   sendWelcomeEmail(payload: WelcomeEmailPayload, options?: SendOptions): Promise<void>;
   sendVerificationEmail(payload: AuthTokenEmailPayload, options?: SendOptions): Promise<void>;
   sendPasswordResetEmail(payload: AuthTokenEmailPayload, options?: SendOptions): Promise<void>;
+  sendEmailChangeConfirmEmail(payload: AuthTokenEmailPayload, options?: SendOptions): Promise<void>;
+  sendEmailChangeNoticeEmail(
+    payload: EmailChangeNoticePayload,
+    options?: SendOptions,
+  ): Promise<void>;
   sendWorkspaceInvitationEmail(
     payload: WorkspaceInvitationPayload,
     invitation: WorkspaceInvitationEmailInput,
@@ -116,6 +125,44 @@ export class EmailService implements IEmailService {
       payload.email,
       rendered,
       { userId: payload.userId, name: payload.name, token },
+      options,
+    );
+  }
+
+  /** To the NEW address: following the link proves the user owns it. */
+  async sendEmailChangeConfirmEmail(
+    payload: AuthTokenEmailPayload,
+    options?: SendOptions,
+  ): Promise<void> {
+    const token = decryptSecret(payload.tokenEnvelope, authTokenAad(payload.userId));
+    const rendered = renderEmailChangeConfirmEmail(this.brand, {
+      name: payload.name,
+      token,
+      expiresInHours: EMAIL_CHANGE_TOKEN_HOURS,
+    });
+    await this.deliver(
+      "email-change-confirm",
+      payload.email,
+      rendered,
+      { userId: payload.userId, name: payload.name, token },
+      options,
+    );
+  }
+
+  /** To the CURRENT address: a change was requested, or has happened. */
+  async sendEmailChangeNoticeEmail(
+    payload: EmailChangeNoticePayload,
+    options?: SendOptions,
+  ): Promise<void> {
+    const rendered = renderEmailChangeNoticeEmail(this.brand, {
+      name: payload.name,
+      stage: payload.stage,
+    });
+    await this.deliver(
+      "email-change-notice",
+      payload.email,
+      rendered,
+      { userId: payload.userId, name: payload.name, stage: payload.stage },
       options,
     );
   }

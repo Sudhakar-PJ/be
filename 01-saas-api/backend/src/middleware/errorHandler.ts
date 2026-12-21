@@ -13,6 +13,49 @@ interface PgErrorMapping {
   retryAfterSeconds?: number;
 }
 
+/**
+ * Unique indexes whose violation has a specific meaning for the client, so a race that
+ * slips past a service's own check still answers with the same code as the check.
+ */
+const UNIQUE_CONSTRAINT_MAP = new Map<string, PgErrorMapping>([
+  [
+    "idx_tenants_slug",
+    {
+      status: 409,
+      title: "Conflict",
+      code: "WORKSPACE_SLUG_TAKEN",
+      detail: "Another workspace already uses this URL",
+    },
+  ],
+  [
+    "idx_tenant_invitations_pending_email",
+    {
+      status: 409,
+      title: "Conflict",
+      code: "INVITATION_ALREADY_PENDING",
+      detail: "This address already has a pending invitation",
+    },
+  ],
+  [
+    "uq_custom_fields_tenant_key",
+    {
+      status: 409,
+      title: "Conflict",
+      code: "CUSTOM_FIELD_KEY_TAKEN",
+      detail: "Another field already uses this key",
+    },
+  ],
+  [
+    "uq_custom_fields_project_key",
+    {
+      status: 409,
+      title: "Conflict",
+      code: "CUSTOM_FIELD_KEY_TAKEN",
+      detail: "Another field already uses this key",
+    },
+  ],
+]);
+
 const PG_ERROR_MAP = new Map<string, PgErrorMapping>([
   [
     "22P02",
@@ -161,7 +204,10 @@ export function errorHandler(err: Error, req: Request, res: Response, _next: Nex
 
   // 4. Known PostgreSQL SQLSTATE Errors -> Safe RFC 9457 Responses
   const pgErr = err as { code?: unknown; constraint?: string };
-  const pgMapping = typeof pgErr.code === "string" ? PG_ERROR_MAP.get(pgErr.code) : undefined;
+  const pgMapping =
+    (pgErr.code === "23505" && pgErr.constraint
+      ? UNIQUE_CONSTRAINT_MAP.get(pgErr.constraint)
+      : undefined) ?? (typeof pgErr.code === "string" ? PG_ERROR_MAP.get(pgErr.code) : undefined);
   if (pgMapping) {
     logger.warn(
       { pgCode: pgErr.code, constraint: pgErr.constraint, correlationId },

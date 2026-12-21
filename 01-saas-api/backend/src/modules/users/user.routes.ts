@@ -6,6 +6,7 @@ import { validate } from "../../middleware/validate";
 import { userController } from "./user.controller";
 import {
   anonymizeAccountSchema,
+  changeEmailSchema,
   changePasswordSchema,
   revokeOtherSessionsSchema,
   revokeSessionParamsSchema,
@@ -19,6 +20,12 @@ userRouter.use(authenticate, requireUserSession);
 userRouter.get(
   "/me",
   asyncHandler((req, res) => userController.getMe(req, res)),
+);
+
+userRouter.post(
+  "/me/email",
+  validate(changeEmailSchema),
+  asyncHandler((req, res) => userController.changeEmail(req, res)),
 );
 
 userRouter.patch(

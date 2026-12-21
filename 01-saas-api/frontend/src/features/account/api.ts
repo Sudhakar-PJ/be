@@ -5,6 +5,7 @@ import { unwrap } from "@/lib/api/client";
 import type { ApiProblem } from "@/lib/api/problem";
 import { qk } from "@/lib/api/query-keys";
 import {
+  changePasswordResponse,
   readBody,
   securityEventsPageResponse,
   userProfileResponse,
@@ -37,17 +38,22 @@ export function useUpdateProfile(options: Options<UserProfile, { fullName: strin
 }
 
 /**
- * The API signs out every session on success, this one included (BACKEND_GAPS.md): the
- * caller sends the user to sign in again.
+ * The API signs out every other session and gives this browser a new one: the new refresh
+ * cookie arrives with the response, and the new access token goes to the session (and to
+ * the other tabs) before anything else runs.
  */
 export function useChangePassword(
   options: Options<void, { currentPassword: string; newPassword: string }>,
 ) {
-  const { api } = useRoot();
+  const { api, session } = useRoot();
   return useMutation({
     ...options,
     mutationFn: async (body) => {
-      await unwrap(api.POST("/api/v1/users/me/change-password", { body }));
+      const { data } = readBody(
+        changePasswordResponse,
+        await unwrap<unknown>(api.POST("/api/v1/users/me/change-password", { body })),
+      );
+      session.setToken(data.accessToken);
     },
   });
 }

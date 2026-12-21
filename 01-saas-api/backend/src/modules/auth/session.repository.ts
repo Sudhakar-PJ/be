@@ -195,12 +195,27 @@ export class SessionRepository {
     return (result.rowCount ?? 0) > 0;
   }
 
+  /**
+   * Revokes every active session except the caller's. The caller is identified by its
+   * session family (the access token's `sid`), which survives refresh rotations; the
+   * refresh token hash is the fallback for tokens minted before `sid` existed.
+   */
   async revokeOtherForUser(
     userId: string,
-    currentTokenHash?: string,
+    keep: { familyId?: string; tokenHash?: string },
     client?: PoolClient,
   ): Promise<number> {
     const db = client ?? pool;
+    if (keep.familyId) {
+      const result = await db.query(
+        `UPDATE sessions
+         SET is_revoked = TRUE, updated_at = CURRENT_TIMESTAMP
+         WHERE user_id = $1 AND is_revoked = FALSE AND family_id <> $2;`,
+        [userId, keep.familyId],
+      );
+      return result.rowCount ?? 0;
+    }
+    const currentTokenHash = keep.tokenHash;
     if (currentTokenHash) {
       const result = await db.query(
         `UPDATE sessions

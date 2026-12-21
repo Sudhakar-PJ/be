@@ -103,6 +103,12 @@ describe(
         .send({ code: currentCode, currentPassword: password });
       expect(enableRes.status).toBe(200);
 
+      const meAfterEnable = await request(app)
+        .get("/api/v1/users/me")
+        .set("Authorization", `Bearer ${accessToken}`);
+      expect(meAfterEnable.status).toBe(200);
+      expect(meAfterEnable.body.data.user.mfaEnabled).toBe(true);
+
       // Login now returns two-step mfaToken (no accessToken yet!)
       const loginRes = await request(app).post("/api/v1/auth/login").send({ email, password });
       expect(loginRes.status).toBe(200);

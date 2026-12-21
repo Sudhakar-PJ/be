@@ -18,7 +18,8 @@ patRouter.use(authenticate, requireTenant, requireUserSession);
 patRouter.post(
   "/",
   requireRole("MEMBER"),
-  idempotency({ required: false }),
+  // The response carries the raw token: keep the outcome, never the body.
+  idempotency({ required: false, storeBody: false }),
   validate(createPatRequestSchema),
   asyncHandler((req, res) => patController.createPat(req, res)),
 );
@@ -39,10 +40,11 @@ patRouter.get(
   asyncHandler((req, res) => patController.getPatById(req, res)),
 );
 
-// DELETE /api/v1/pats/:id (Minimum role: MEMBER)
+// DELETE /api/v1/pats/:id (Any role: the service lets the token's owner revoke it, and
+// owners and admins revoke anyone's. Someone lowered to VIEWER can still revoke their own.)
 patRouter.delete(
   "/:id",
-  requireRole("MEMBER"),
+  requireRole("VIEWER"),
   validate(patIdParamRequestSchema),
   asyncHandler((req, res) => patController.revokePat(req, res)),
 );

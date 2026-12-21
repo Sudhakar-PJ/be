@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
-import { CheckIcon, ChevronsUpDownIcon, PlusIcon } from "lucide-react";
+import { CheckIcon, ChevronsUpDownIcon, LogOutIcon, PlusIcon } from "lucide-react";
+import { useState } from "react";
 
 import {
   DropdownMenu,
@@ -10,6 +11,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
+import { LeaveWorkspaceDialog } from "@/features/members/leave-workspace-dialog";
 import { useWorkspaces } from "@/features/workspaces/api";
 import { ROLE_LABEL } from "@/features/workspaces/permissions";
 import { useCurrentWorkspace } from "@/features/workspaces/use-current-workspace";
@@ -35,6 +37,7 @@ export function WorkspaceSwitcher() {
   const current = useCurrentWorkspace();
   const { data: workspaces = [] } = useWorkspaces();
   const name = current?.name ?? "Docket";
+  const [leaving, setLeaving] = useState(false);
 
   return (
     <SidebarMenu>
@@ -91,8 +94,28 @@ export function WorkspaceSwitcher() {
                 Create workspace
               </Link>
             </DropdownMenuItem>
+            {/* Owners leave from the members page, which knows whether they're the last one. */}
+            {current && current.role !== "OWNER" && (
+              <DropdownMenuItem
+                variant="destructive"
+                onSelect={() => {
+                  setLeaving(true);
+                }}
+              >
+                <LogOutIcon />
+                Leave {current.name}
+              </DropdownMenuItem>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
+        {current && (
+          <LeaveWorkspaceDialog
+            workspaceId={current.id}
+            workspaceName={current.name}
+            open={leaving}
+            onOpenChange={setLeaving}
+          />
+        )}
       </SidebarMenuItem>
     </SidebarMenu>
   );

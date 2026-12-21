@@ -37,7 +37,13 @@ if (!envSource.includes("RESEND_BASE_URL")) {
   );
 }
 
-const fromEnvTest = parseEnv(readFileSync(join(backend, ".env.test"), "utf8"));
+// Both env files are git-ignored. CI has neither: it passes the JWT keys (the only settings
+// without a default) in the environment instead.
+const readEnvFile = (name) => {
+  const file = join(backend, name);
+  return existsSync(file) ? parseEnv(readFileSync(file, "utf8")) : {};
+};
+const fromEnvTest = readEnvFile(".env.test");
 const env = {
   ...process.env,
   ...fromEnvTest,
@@ -64,7 +70,7 @@ const env = {
 
 // The backend also loads backend/.env for any key not set here. Every key in it must be set
 // above, so nothing from the dev setup (Neon, Upstash, Resend) can leak into this stack.
-const devKeys = Object.keys(parseEnv(readFileSync(join(backend, ".env"), "utf8")));
+const devKeys = Object.keys(readEnvFile(".env"));
 const leaking = devKeys.filter((key) => !(key in env) && /^[A-Z][A-Z0-9_]*$/.test(key));
 if (leaking.length) fail(`Set these for the E2E stack in run.mjs: ${leaking.join(", ")}`);
 

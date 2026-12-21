@@ -1,3 +1,4 @@
+import { type PoolClient } from "pg";
 import crypto from "crypto";
 import { uuidv7 } from "uuidv7";
 import { withTransaction } from "../../config/database";
@@ -7,6 +8,13 @@ import { invalidateCache, patCacheKey, tenantMembershipCacheKey } from "../../li
 import { generateOpaqueToken, hashToken } from "../../lib/crypto";
 import { type TenantRole } from "../../types/express";
 import { tenantRepository } from "./tenant.repository";
+import {
+  toInvitationResponse,
+  toMemberResponse,
+  toWorkspaceResponse,
+  toWorkspaceSummaryResponse,
+  toWorkspaceWithRoleResponse,
+} from "./tenant.mappers";
 import { userRepository } from "../users/user.repository";
 import { auditService } from "../audit/audit.service";
 import { outboxRelayService } from "../../services/outbox-relay.service";
@@ -16,6 +24,7 @@ import { getCorrelationId } from "../../lib/context";
 import {
   type CreateInvitationInput,
   type CreateTenantInput,
+  type UpdateSecurityPolicyInput,
   type UpdateTenantInput,
 } from "./tenant.schema";
 
@@ -28,6 +37,34 @@ const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
  */
 function emailFingerprint(email: string): string {
   return crypto.createHash("sha256").update(email.trim().toLowerCase()).digest("hex");
+}
+
+/**
+ * The invitation email, committed atomically with the change that needs it. The payload holds
+ * only ids and the encrypted token; the worker reads the address and names at send time.
+ */
+async function enqueueInvitationEmail(
+  client: PoolClient,
+  tenantId: string,
+  actorId: string,
+  invitationId: string,
+  rawToken: string,
+): Promise<void> {
+  await outboxRepository.insert(
+    {
+      eventType: "job.workspace_invitation",
+      tenantId,
+      payload: {
+        correlationId: getCorrelationId() ?? invitationId,
+        tenantId,
+        actorId,
+        enqueuedAt: new Date().toISOString(),
+        invitationId,
+        tokenEnvelope: encryptSecret(rawToken, inviteTokenAad(invitationId)),
+      },
+    },
+    client,
+  );
 }
 
 export class TenantService {
@@ -71,11 +108,12 @@ export class TenantService {
     });
     outboxRelayService.kick();
     logger.info({ tenantId: tenant.id, userId, slug: tenant.slug }, "Workspace created");
-    return tenant;
+    return toWorkspaceResponse(tenant);
   }
 
   async listWorkspaces(userId: string) {
-    return tenantRepository.listForUser(userId);
+    const records = await tenantRepository.listForUser(userId);
+    return records.map(toWorkspaceWithRoleResponse);
   }
 
   async getWorkspace(tenantId: string) {
@@ -83,7 +121,7 @@ export class TenantService {
     if (!summary) {
       throw new NotFoundError("Workspace not found", "TENANT_NOT_FOUND");
     }
-    return summary;
+    return toWorkspaceSummaryResponse(summary);
   }
 
   async updateWorkspace(tenantId: string, input: UpdateTenantInput, actorId: string | null) {
@@ -101,7 +139,78 @@ export class TenantService {
     if (!updated) {
       throw new NotFoundError("Workspace not found", "TENANT_NOT_FOUND");
     }
-    return updated;
+    return toWorkspaceResponse(updated);
+  }
+
+  /**
+   * Owners change the workspace's sign-in policy. Refused when the result would shut out the
+   * owner making the change from this very session (2FA not passed, not signed in with SSO,
+   * or an email domain the list leaves out): they could then never undo it.
+   */
+  async updateSecurityPolicy(
+    tenantId: string,
+    input: UpdateSecurityPolicyInput,
+    actor: { id: string; email: string; mfaVerified: boolean; authMethod: string | undefined },
+  ) {
+    const updated = await tenantRepository.updateSecurityPolicy(
+      tenantId,
+      input,
+      async (client, before, after) => {
+        if (after.enforce_2fa && !actor.mfaVerified) {
+          throw new ConflictError(
+            "Turn on two-step verification for your account and sign in with it before requiring it for everyone.",
+            "POLICY_WOULD_LOCK_YOU_OUT",
+          );
+        }
+        if (after.sso_required) {
+          if (actor.authMethod !== "oidc") {
+            throw new ConflictError(
+              "Sign in with single sign-on before requiring it for everyone.",
+              "POLICY_WOULD_LOCK_YOU_OUT",
+            );
+          }
+          const domain = actor.email.split("@")[1]?.toLowerCase();
+          if (
+            after.allowed_sso_domains.length > 0 &&
+            !after.allowed_sso_domains.includes(domain ?? "")
+          ) {
+            throw new ConflictError(
+              `The allowed domains must include your own (${domain ?? "unknown"}).`,
+              "POLICY_WOULD_LOCK_YOU_OUT",
+            );
+          }
+        }
+        await auditService.recordInTransaction(client, {
+          tenantId,
+          actorId: actor.id,
+          action: "workspace.security_policy_updated",
+          resourceType: "workspace",
+          resourceId: tenantId,
+          payload: {
+            before: {
+              enforce2fa: before.enforce_2fa,
+              ssoRequired: before.sso_required,
+              allowedSsoDomains: before.allowed_sso_domains,
+              membersCanCreateTokens: before.members_can_create_tokens,
+            },
+            after: {
+              enforce2fa: after.enforce_2fa,
+              ssoRequired: after.sso_required,
+              allowedSsoDomains: after.allowed_sso_domains,
+              membersCanCreateTokens: after.members_can_create_tokens,
+            },
+          },
+        });
+      },
+    );
+    outboxRelayService.kick();
+    if (!updated) {
+      throw new NotFoundError("Workspace not found", "TENANT_NOT_FOUND");
+    }
+    // Every member's cached access carries the old policy: drop it so the new one applies now.
+    const memberIds = await tenantRepository.listMemberIds(tenantId);
+    await Promise.all(memberIds.map((userId) => this.invalidateMemberAccess(tenantId, userId)));
+    return toWorkspaceResponse(updated);
   }
 
   async createInvitation(tenantId: string, invitedBy: string, input: CreateInvitationInput) {
@@ -125,25 +234,21 @@ export class TenantService {
           resourceId: row.id,
           payload: { emailSha256: emailFingerprint(row.email), role: row.role },
         });
-        // Invitation email, committed atomically with the invitation. The payload holds only
-        // ids and the encrypted token; the worker reads the address and names at send time.
-        await outboxRepository.insert(
-          {
-            eventType: "job.workspace_invitation",
-            tenantId,
-            payload: {
-              correlationId: getCorrelationId() ?? row.id,
-              tenantId,
-              actorId: invitedBy,
-              enqueuedAt: new Date().toISOString(),
-              invitationId: row.id,
-              tokenEnvelope: encryptSecret(rawToken, inviteTokenAad(row.id)),
-            },
-          },
-          client,
-        );
+        await enqueueInvitationEmail(client, tenantId, invitedBy, row.id, rawToken);
       },
     );
+    if (invite === "ALREADY_MEMBER") {
+      throw new ConflictError(
+        "This person is already a member of the workspace",
+        "INVITEE_ALREADY_MEMBER",
+      );
+    }
+    if (invite === "ALREADY_PENDING") {
+      throw new ConflictError(
+        "This address already has a pending invitation",
+        "INVITATION_ALREADY_PENDING",
+      );
+    }
     outboxRelayService.kick();
 
     logger.info(
@@ -151,21 +256,40 @@ export class TenantService {
       "Workspace invitation created",
     );
 
-    return {
-      invitation: {
-        id: invite.id,
-        tenantId: invite.tenant_id,
-        email: invite.email,
-        role: invite.role,
-        status: invite.status,
-        expiresAt: invite.expires_at,
+    return { invitation: toInvitationResponse(invite), inviteToken: rawToken };
+  }
+
+  async resendInvitation(tenantId: string, inviteId: string, actorId: string) {
+    const { rawToken, tokenHash } = generateOpaqueToken();
+    const invite = await tenantRepository.resendInvitation(
+      tenantId,
+      inviteId,
+      { tokenHash, expiresAt: new Date(Date.now() + INVITATION_TTL_MS) },
+      async (client, row) => {
+        await auditService.recordInTransaction(client, {
+          tenantId,
+          actorId,
+          action: "invitation.resent",
+          resourceType: "invitation",
+          resourceId: row.id,
+          payload: { emailSha256: emailFingerprint(row.email), role: row.role },
+        });
+        await enqueueInvitationEmail(client, tenantId, actorId, row.id, rawToken);
       },
-      inviteToken: rawToken,
-    };
+    );
+    outboxRelayService.kick();
+    if (!invite) {
+      throw new NotFoundError(
+        "This invitation was already accepted or withdrawn",
+        "INVITATION_NOT_FOUND",
+      );
+    }
+    return { invitation: toInvitationResponse(invite), inviteToken: rawToken };
   }
 
   async listPendingInvitations(tenantId: string) {
-    return tenantRepository.listPendingInvitations(tenantId);
+    const records = await tenantRepository.listPendingInvitations(tenantId);
+    return records.map(toInvitationResponse);
   }
 
   async revokeInvitation(
@@ -268,7 +392,8 @@ export class TenantService {
   }
 
   async listMembers(tenantId: string) {
-    return tenantRepository.listMembers(tenantId);
+    const records = await tenantRepository.listMembers(tenantId);
+    return records.map(toMemberResponse);
   }
 
   async updateMemberRole(
@@ -316,7 +441,7 @@ export class TenantService {
         auditService.recordInTransaction(client, {
           tenantId,
           actorId,
-          action: "member.removed",
+          action: actorId === targetUserId ? "member.left" : "member.removed",
           resourceType: "member",
           resourceId: targetUserId,
           payload: { previousRole, revokedPats },

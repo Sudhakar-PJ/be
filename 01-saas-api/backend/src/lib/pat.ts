@@ -17,8 +17,10 @@ export const VALID_PAT_SCOPES = [
   "issues:write",
   "projects:read",
   "projects:write",
+  // Lets a token list the workspace's members. There's no members:write: changing who is
+  // in a workspace needs a signed-in person. Tokens made before it was dropped keep it, and
+  // write still implies read.
   "members:read",
-  "members:write",
   "webhooks:read",
   "webhooks:write",
   "webhooks:admin",

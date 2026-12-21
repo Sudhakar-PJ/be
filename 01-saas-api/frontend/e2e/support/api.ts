@@ -225,3 +225,45 @@ export function getTask(
     return body.data.task;
   });
 }
+
+/**
+ * Makes `member` (signed up and verified) a member of `owner`'s workspace with `role`: the
+ * owner invites, and the member accepts with the emailed link (local stack only).
+ */
+export async function addMember(
+  owner: Account,
+  workspaceId: string,
+  member: Account,
+  role: "ADMIN" | "MEMBER" | "VIEWER",
+): Promise<void> {
+  await withApi(owner, async (api) => {
+    const headers = await signIn(api, owner);
+    const invite = await api.post(`/api/v1/tenants/${workspaceId}/invitations`, {
+      headers,
+      data: { email: member.email, role },
+    });
+    expect(invite.status(), await invite.text()).toBe(201);
+    await api.post("/api/v1/auth/logout", { headers });
+  });
+  const link = await emailedLink(member.email, "/invitations/");
+  const token = link.split("/invitations/")[1]?.split("?")[0] ?? "";
+  await withApi(member, async (api) => {
+    const headers = await signIn(api, member);
+    const res = await api.post(`/api/v1/invitations/${token}/accept`, { headers });
+    expect(res.ok(), await res.text()).toBeTruthy();
+    await api.post("/api/v1/auth/logout", { headers });
+  });
+}
+
+/** The status the API answers to listing projects with an access token (no session). */
+export async function projectsStatusWithToken(token: string, workspaceId: string) {
+  const api = await request.newContext({ baseURL: BASE_URL });
+  try {
+    const res = await api.get("/api/v1/projects", {
+      headers: { Authorization: `Bearer ${token}`, "X-Tenant-ID": workspaceId },
+    });
+    return res.status();
+  } finally {
+    await api.dispose();
+  }
+}

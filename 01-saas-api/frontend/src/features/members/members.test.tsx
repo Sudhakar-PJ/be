@@ -99,13 +99,10 @@ function backend(members: Member[], invitations: Invite[] = []): Backend {
         data: {
           invitations: state.invitations.map((i) => ({
             ...i,
-            tenant_id: W,
-            token_hash: "a-hash-the-app-must-not-keep",
-            invited_by: ME,
+            invitedBy: ME,
             status: "PENDING",
-            expires_at: new Date(Date.now() + 6.2 * 86_400_000).toISOString(),
-            created_at: "2026-12-17T10:00:00.000Z",
-            updated_at: "2026-12-17T10:00:00.000Z",
+            expiresAt: new Date(Date.now() + 6.2 * 86_400_000).toISOString(),
+            createdAt: "2026-12-17T10:00:00.000Z",
           })),
         },
       }),
@@ -133,6 +130,15 @@ function backend(members: Member[], invitations: Invite[] = []): Backend {
         },
         { status: 201 },
       );
+    }),
+    http.post("*/api/v1/tenants/:id/invitations/:inviteId/resend", async ({ request, params }) => {
+      const failed = await record(request, `invitations/${String(params.inviteId)}/resend`);
+      if (failed) return failed;
+      const invitation = state.invitations.find((i) => i.id === params.inviteId);
+      return HttpResponse.json({
+        status: "success",
+        data: { invitation: { ...invitation, status: "PENDING" }, inviteToken: "a-new-token" },
+      });
     }),
     http.delete("*/api/v1/tenants/:id/invitations/:inviteId", async ({ request, params }) => {
       const failed = await record(request, `invitations/${String(params.inviteId)}`);
@@ -315,13 +321,45 @@ describe("workspace members (other roles)", () => {
     expect(screen.queryByText("Dana Whitfield")).not.toBeInTheDocument();
   });
 
-  it("viewers can't open settings, and don't see it in the sidebar", async () => {
+  it("viewers can't open the members page; settings shows them only their tokens", async () => {
     backend([priya("VIEWER"), dana("OWNER")]);
     renderApp(path);
-    expect(
-      await screen.findByText("Only owners, admins and members can open settings"),
-    ).toBeVisible();
-    expect(screen.queryByRole("link", { name: "Settings" })).not.toBeInTheDocument();
+    expect(await screen.findByText("Only owners and admins can open this page")).toBeVisible();
+    expect(screen.queryByText("Dana Whitfield")).not.toBeInTheDocument();
+    const nav = within(await screen.findByRole("navigation", { name: "Settings sections" }));
+    expect(nav.getAllByRole("link").map((link) => link.textContent)).toEqual(["Access tokens"]);
+  });
+});
+
+describe("leaving from the workspace menu", () => {
+  it("a member leaves after confirming, and goes home", async () => {
+    const user = userEvent.setup();
+    const state = backend([priya("MEMBER"), dana("OWNER")]);
+    const app = renderApp(`/w/${W}`);
+
+    await user.click(await screen.findByRole("button", { name: /Workspace: Harbor Labs/ }));
+    await user.click(await screen.findByRole("menuitem", { name: "Leave Harbor Labs" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Leave Harbor Labs?" });
+    await user.click(within(dialog).getByRole("button", { name: "Leave workspace" }));
+
+    expect(await screen.findByText("You left Harbor Labs")).toBeVisible();
+    expect(state.calls).toContainEqual({
+      method: "DELETE",
+      path: `members/${ME}`,
+      body: undefined,
+    });
+    await waitFor(() => {
+      expect(app.location().pathname).not.toContain(W);
+    });
+  });
+
+  it("owners don't get it there: they leave from the members page", async () => {
+    const user = userEvent.setup();
+    backend([priya("OWNER"), dana("OWNER")]);
+    renderApp(`/w/${W}`);
+    await user.click(await screen.findByRole("button", { name: /Workspace: Harbor Labs/ }));
+    expect(await screen.findByRole("menuitem", { name: /Create workspace/ })).toBeVisible();
+    expect(screen.queryByRole("menuitem", { name: /Leave/ })).not.toBeInTheDocument();
   });
 });
 
@@ -383,12 +421,19 @@ describe("invitations", () => {
     expect(await screen.findByText("Already a member of this workspace.")).toBeVisible();
     expect(state.calls).toEqual([]);
 
-    state.fail = () => problem(409, "RESOURCE_CONFLICT");
+    state.fail = () => problem(409, "INVITATION_ALREADY_PENDING");
     await user.clear(email);
     await user.type(email, "old@example.com");
     await user.click(screen.getByRole("button", { name: "Send invitation" }));
     expect(await screen.findByText(/already has an invitation/)).toBeVisible();
     expect(email).toHaveFocus();
+
+    // A member the loaded list didn't know about: the server's refusal lands on the field.
+    state.fail = () => problem(409, "INVITEE_ALREADY_MEMBER");
+    await user.clear(email);
+    await user.type(email, "joined.meanwhile@example.com");
+    await user.click(screen.getByRole("button", { name: "Send invitation" }));
+    expect(await screen.findByText("Already a member of this workspace.")).toBeVisible();
   });
 
   it("withdraws a pending invitation; one already used just leaves the list", async () => {
@@ -419,6 +464,30 @@ describe("invitations", () => {
     expect(
       await screen.findByText("That invitation was already used or has expired"),
     ).toBeVisible();
+    expect(await screen.findByText("No pending invitations.")).toBeVisible();
+  });
+
+  it("sends a pending invitation again; one already used just leaves the list", async () => {
+    const user = userEvent.setup();
+    const state = backend(
+      [priya("ADMIN"), dana("OWNER")],
+      [{ id: "0190c7e0-0000-7000-b000-000000000001", email: "kim@example.com", role: "MEMBER" }],
+    );
+    renderApp(path);
+
+    await user.click(
+      await screen.findByRole("button", { name: "Send the invitation to kim@example.com again" }),
+    );
+    expect(await screen.findByText("Invitation sent again to kim@example.com")).toBeVisible();
+    expect(screen.getByText("The earlier link no longer works.")).toBeVisible();
+    expect(screen.getByText("kim@example.com")).toBeVisible();
+
+    state.invitations = [];
+    state.fail = () => problem(404, "INVITATION_NOT_FOUND");
+    await user.click(
+      screen.getByRole("button", { name: "Send the invitation to kim@example.com again" }),
+    );
+    expect(await screen.findByText("That invitation was already used or withdrawn")).toBeVisible();
     expect(await screen.findByText("No pending invitations.")).toBeVisible();
   });
 });

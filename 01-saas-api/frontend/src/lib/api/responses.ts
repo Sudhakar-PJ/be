@@ -38,6 +38,8 @@ export const mfaChallengeSchema = z.object({
 export const signupResponse = envelope(authSessionSchema);
 export const loginResponse = envelope(z.union([mfaChallengeSchema, authSessionSchema]));
 export const mfaVerifyResponse = envelope(authSessionSchema);
+/** Password change: this browser's new session (the refresh cookie comes with it). */
+export const changePasswordResponse = envelope(z.object({ accessToken: z.string().min(1) }));
 
 /** GET /users/me */
 export const userProfileSchema = z.object({
@@ -49,9 +51,9 @@ export const userProfileSchema = z.object({
   locale: z.string(),
   avatarUrl: z.string().nullable(),
   createdAt: z.string(),
-  // Coming in backend fix 1 (BACKEND_GAPS.md); absent until it lands.
-  hasPassword: z.boolean().optional(),
-  mfaEnabled: z.boolean().optional(),
+  /** False for SSO-only accounts: no password to change or re-enter. */
+  hasPassword: z.boolean(),
+  mfaEnabled: z.boolean(),
 });
 export type UserProfile = z.infer<typeof userProfileSchema>;
 export const userProfileResponse = envelope(z.object({ user: userProfileSchema }));
@@ -73,12 +75,7 @@ export function readBody<S extends z.ZodType>(schema: S, body: unknown): z.outpu
   });
 }
 
-/*
- * Workspaces. Today the backend sends database rows (snake_case); batch 1 of
- * BACKEND_RESPONSE_SCHEMAS.md switches GET /tenants to camelCase, later batches the rest.
- * Both shapes are accepted and come out as one camelCase type, so the switch needs no change
- * anywhere else.
- */
+/* Workspaces. */
 export const WORKSPACE_ROLES = ["OWNER", "ADMIN", "MEMBER", "VIEWER"] as const;
 export type WorkspaceRole = (typeof WORKSPACE_ROLES)[number];
 const role = z.enum(WORKSPACE_ROLES);
@@ -93,51 +90,17 @@ const workspaceFields = {
   createdAt: z.string(),
   updatedAt: z.string(),
 };
-const workspaceRow = z.object({
-  id: z.string(),
-  name: z.string(),
-  slug: z.string(),
-  avatar_url: z.string().nullable(),
-  enforce_2fa: z.boolean(),
-  sso_required: z.boolean(),
-  created_at: z.string(),
-  updated_at: z.string(),
-});
-type WorkspaceRow = z.infer<typeof workspaceRow>;
-
-function fromRow(row: WorkspaceRow) {
-  return {
-    id: row.id,
-    name: row.name,
-    slug: row.slug,
-    avatarUrl: row.avatar_url,
-    enforce2fa: row.enforce_2fa,
-    ssoRequired: row.sso_required,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  };
-}
-
-export const workspaceSchema = z.union([
-  z.object(workspaceFields),
-  workspaceRow.transform(fromRow),
-]);
+export const workspaceSchema = z.object(workspaceFields);
 export type Workspace = z.output<typeof workspaceSchema>;
 
-export const workspaceWithRoleSchema = z.union([
-  z.object({ ...workspaceFields, role }),
-  workspaceRow.extend({ role }).transform((row) => ({ ...fromRow(row), role: row.role })),
-]);
+export const workspaceWithRoleSchema = z.object({ ...workspaceFields, role });
 export type WorkspaceWithRole = z.output<typeof workspaceWithRoleSchema>;
 
-export const workspaceSummarySchema = z.union([
-  z.object({ ...workspaceFields, memberCount: z.number(), projectCount: z.number() }),
-  workspaceRow.extend({ member_count: z.number(), project_count: z.number() }).transform((row) => ({
-    ...fromRow(row),
-    memberCount: row.member_count,
-    projectCount: row.project_count,
-  })),
-]);
+export const workspaceSummarySchema = z.object({
+  ...workspaceFields,
+  memberCount: z.number(),
+  projectCount: z.number(),
+});
 export type WorkspaceSummary = z.output<typeof workspaceSummarySchema>;
 
 export const workspacesResponse = envelope(z.object({ tenants: z.array(workspaceWithRoleSchema) }));
@@ -191,29 +154,9 @@ export const projectsPageResponse = envelope(
 );
 export const projectResponse = envelope(z.object({ project: projectSchema }));
 
-/*
- * Members. Workspace and project member lists are database rows today (snake_case); both
- * shapes come out camelCase, as for workspaces.
- */
+/* Members: workspace and project member lists. */
 const memberFields = { userId: z.string(), email: z.string(), fullName: z.string() };
-const memberWire = z.union([
-  z.object({ ...memberFields, role: z.string(), createdAt: z.string() }),
-  z
-    .object({
-      user_id: z.string(),
-      email: z.string(),
-      full_name: z.string(),
-      role: z.string(),
-      created_at: z.string(),
-    })
-    .transform((r) => ({
-      userId: r.user_id,
-      email: r.email,
-      fullName: r.full_name,
-      role: r.role,
-      createdAt: r.created_at,
-    })),
-]);
+const memberWire = z.object({ ...memberFields, role: z.string(), createdAt: z.string() });
 
 export const workspaceMembersResponse = envelope(
   z.object({
@@ -226,41 +169,21 @@ export const workspaceMembersResponse = envelope(
 );
 export type WorkspaceMember = z.output<typeof workspaceMembersResponse>["data"]["members"][number];
 
-/*
- * Pending invitations (admins). The list is database rows today (snake_case) and carries the
- * token's hash, which the app never needs: only the fields below are kept.
- */
+/* Pending invitations (admins). */
 const invitedRole = z.enum(["ADMIN", "MEMBER", "VIEWER"]);
 const invitationFields = { id: z.string(), email: z.string(), role: invitedRole };
-const invitationSchema = z.union([
-  z.object({
-    ...invitationFields,
-    invitedBy: z.string().nullable(),
-    expiresAt: z.string(),
-    createdAt: z.string(),
-  }),
-  z
-    .object({
-      ...invitationFields,
-      invited_by: z.string().nullable(),
-      expires_at: z.string(),
-      created_at: z.string(),
-    })
-    .transform((r) => ({
-      id: r.id,
-      email: r.email,
-      role: r.role,
-      invitedBy: r.invited_by,
-      expiresAt: r.expires_at,
-      createdAt: r.created_at,
-    })),
-]);
+const invitationSchema = z.object({
+  ...invitationFields,
+  invitedBy: z.string().nullable(),
+  expiresAt: z.string(),
+  createdAt: z.string(),
+});
 export type Invitation = z.output<typeof invitationSchema>;
 export const invitationsResponse = envelope(z.object({ invitations: z.array(invitationSchema) }));
 /** POST /tenants/{id}/invitations: the invitation and its raw token (also emailed). */
 export const invitationCreatedResponse = envelope(
   z.object({
-    invitation: z.object({ ...invitationFields, expiresAt: z.string() }),
+    invitation: invitationSchema,
     inviteToken: z.string(),
   }),
 );
@@ -409,6 +332,8 @@ export const PAT_SCOPES = [
   "task:write",
 ] as const;
 export type PatScope = (typeof PAT_SCOPES)[number];
+/** What a new token can ask for: members:write only survives on tokens made before it went. */
+export type NewPatScope = Exclude<PatScope, "members:write">;
 export const patSchema = z.object({
   id: z.string(),
   userId: z.string(),

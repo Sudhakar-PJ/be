@@ -11,6 +11,7 @@ import {
   resendVerificationSchema,
   resetPasswordSchema,
   signupSchema,
+  confirmEmailChangeSchema,
   verifyEmailSchema,
   verifyMfaSchema,
 } from "./auth.schemas";
@@ -65,6 +66,12 @@ authRouter.post(
   "/verify-email",
   validate(verifyEmailSchema),
   asyncHandler((req, res) => authController.verifyEmail(req, res)),
+);
+
+authRouter.post(
+  "/email-change/confirm",
+  validate(confirmEmailChangeSchema),
+  asyncHandler((req, res) => authController.confirmEmailChange(req, res)),
 );
 
 authRouter.post(

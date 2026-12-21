@@ -102,14 +102,23 @@ describe(
       expect(listWh.status).toBe(200);
     });
 
-    it("2. Applies subscription-tiered rate limits (FREE=60, PRO=600, ENTERPRISE=3000) and blocks at limit", async () => {
+    it("2. Applies subscription-tiered rate limits (FREE=300 reads/60 writes, PRO=600, ENTERPRISE=3000) and blocks at limit", async () => {
       const freeRes = await request(app)
         .get("/api/v1/projects")
         .set("Authorization", `Bearer ${adminToken}`)
         .set("X-Tenant-ID", freeTenantId);
       expect(freeRes.status).toBe(200);
-      expect(freeRes.headers["ratelimit-limit"]).toBe("60");
-      expect(freeRes.headers["ratelimit-remaining"]).toBe("59");
+      expect(freeRes.headers["ratelimit-limit"]).toBe("300");
+      expect(freeRes.headers["ratelimit-remaining"]).toBe("299");
+
+      const freeWrite = await request(app)
+        .post("/api/v1/projects")
+        .set("Authorization", `Bearer ${adminToken}`)
+        .set("X-Tenant-ID", freeTenantId)
+        .send({ name: "Tier write", key: `TW${String(Date.now()).slice(-4)}` });
+      expect(freeWrite.status).toBe(201);
+      expect(freeWrite.headers["ratelimit-limit"]).toBe("60");
+      expect(freeWrite.headers["ratelimit-remaining"]).toBe("59");
 
       const proRes = await request(app)
         .get("/api/v1/projects")
@@ -127,7 +136,7 @@ describe(
       expect(entRes.headers["ratelimit-limit"]).toBe("3000");
       expect(entRes.headers["ratelimit-remaining"]).toBe("2999");
 
-      // Saturate FREE tier bucket to 60 and verify 429 on next request.
+      // Saturate the FREE write bucket: writes are refused, reads still served.
       // FREE workspaces share one bucket per tenant (not per identity).
       const tierKey = `rl:tier:${freeTenantId}:tenant`;
       const now = Date.now();
@@ -137,12 +146,31 @@ describe(
       }
       await pipeline.exec();
 
-      const blockedRes = await request(app)
+      const blockedWrite = await request(app)
+        .post("/api/v1/projects")
+        .set("Authorization", `Bearer ${adminToken}`)
+        .set("X-Tenant-ID", freeTenantId)
+        .send({ name: "Tier blocked", key: "TWBLK" });
+      expect(blockedWrite.status).toBe(429);
+      expect(blockedWrite.headers["retry-after"]).toBeDefined();
+      const stillReads = await request(app)
         .get("/api/v1/projects")
         .set("Authorization", `Bearer ${adminToken}`)
         .set("X-Tenant-ID", freeTenantId);
-      expect(blockedRes.status).toBe(429);
-      expect(blockedRes.headers["retry-after"]).toBeDefined();
+      expect(stillReads.status).toBe(200);
+
+      // Then the read bucket.
+      const readKey = `rl:tier:read:${freeTenantId}:tenant`;
+      const readPipeline = redis.pipeline();
+      for (let i = 0; i < 300; i++) {
+        readPipeline.zadd(readKey, now, `${now}:read:${i}`);
+      }
+      await readPipeline.exec();
+      const blockedRead = await request(app)
+        .get("/api/v1/projects")
+        .set("Authorization", `Bearer ${adminToken}`)
+        .set("X-Tenant-ID", freeTenantId);
+      expect(blockedRead.status).toBe(429);
     });
 
     it("3. Serves automated OpenAPI 3.1 JSON spec at /openapi.json and Swagger UI at /docs/", async () => {

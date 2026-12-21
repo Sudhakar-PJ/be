@@ -28,7 +28,7 @@ interface Backend {
 }
 
 function backend({
-  me = userProfile({ hasPassword: true, mfaEnabled: false }),
+  me = userProfile(),
   events = [] as SecurityEvent[][],
   workspaces = [workspaceRow()],
 } = {}): Backend {
@@ -58,7 +58,7 @@ function backend({
     }),
     http.post("*/api/v1/users/me/change-password", async ({ request }) => {
       const refused = await record(request, "change-password");
-      return refused ?? ok({});
+      return refused ?? ok({ accessToken: "token-after-password-change" });
     }),
     http.post("*/api/v1/users/me/anonymize", async ({ request }) => {
       const refused = await record(request, "anonymize");
@@ -106,6 +106,25 @@ describe("describeDevice", () => {
 });
 
 describe("account", () => {
+  it("takes the profile from the page load's refresh, with no request of its own", async () => {
+    backend();
+    let meRequests = 0;
+    const profile = userProfile({ fullName: "From The Refresh" });
+    server.use(
+      http.post("*/api/v1/auth/refresh", () =>
+        HttpResponse.json({ status: "success", data: { accessToken: makeJwt(), user: profile } }),
+      ),
+      http.get("*/api/v1/users/me", () => {
+        meRequests += 1;
+        return HttpResponse.json({ status: "success", data: { user: profile } });
+      }),
+    );
+    renderApp("/account");
+
+    expect(await screen.findByLabelText("Name")).toHaveValue("From The Refresh");
+    expect(meRequests).toBe(0);
+  });
+
   it("opens from the user menu and saves the name", async () => {
     const state = backend();
     const user = userEvent.setup();
@@ -146,7 +165,7 @@ describe("account", () => {
     expect(state.calls.map((c) => c.path)).toEqual(["change-password"]);
   });
 
-  it("changes the password, then asks to sign in again", async () => {
+  it("changes the password and stays signed in with the new session", async () => {
     const state = backend();
     const user = userEvent.setup();
     const app = renderApp("/account/security");
@@ -162,14 +181,17 @@ describe("account", () => {
     await user.type(screen.getByLabelText("New password"), "a-new-password");
     await user.click(screen.getByRole("button", { name: "Change password" }));
 
-    expect(await screen.findByText("Password changed")).toBeVisible();
-    expect(app.location().pathname).toBe("/login");
+    expect(
+      await screen.findByText("Password changed. Your other devices were signed out."),
+    ).toBeVisible();
+    expect(app.location().pathname).toBe("/account/security");
+    expect(app.session.getAccessToken()).toBe("token-after-password-change");
+    expect(screen.getByLabelText("Current password")).toHaveValue("");
     expect(state.calls).toEqual([
       {
         path: "change-password",
         body: { currentPassword: "old-password", newPassword: "a-new-password" },
       },
-      { path: "logout", body: undefined },
     ]);
   });
 

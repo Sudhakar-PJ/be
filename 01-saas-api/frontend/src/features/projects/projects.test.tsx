@@ -67,7 +67,7 @@ function backend(role: WorkspaceRole, projects: Project[] = []): Backend {
       HttpResponse.json({
         status: "success",
         data: {
-          tenant: { ...tenantRow(WS), member_count: 3, project_count: state.projects.length },
+          tenant: { ...tenantRow(WS), memberCount: 3, projectCount: state.projects.length },
         },
       }),
     ),
@@ -166,7 +166,7 @@ function backend(role: WorkspaceRole, projects: Project[] = []): Backend {
     }),
     http.delete("*/api/v1/projects/:id/members/:userId", ({ params }) => {
       const id = params.id as string;
-      state.members[id] = (state.members[id] ?? []).filter((m) => m.user_id !== params.userId);
+      state.members[id] = (state.members[id] ?? []).filter((m) => m.userId !== params.userId);
       return new HttpResponse(null, { status: 204 });
     }),
   );

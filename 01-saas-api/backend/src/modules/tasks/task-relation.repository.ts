@@ -10,10 +10,30 @@ export interface TaskRelationRecord {
   relation_type: RelationType;
   created_by: string | null;
   created_at: Date;
+  other_id?: string;
+  other_number?: number;
+  other_title?: string;
+  other_status?: string;
+  other_project_id?: string;
+  other_project_key?: string;
 }
 
 export function toTaskRelationResponse(row: TaskRelationRecord): TaskRelationResponse {
+  const other =
+    row.other_id !== undefined
+      ? {
+          otherTask: {
+            id: row.other_id,
+            number: row.other_number!,
+            title: row.other_title!,
+            status: row.other_status!,
+            projectId: row.other_project_id!,
+            projectKey: row.other_project_key!,
+          },
+        }
+      : {};
   return {
+    ...other,
     id: row.id,
     tenantId: row.tenant_id,
     sourceTaskId: row.source_task_id,
@@ -126,12 +146,17 @@ export class TaskRelationRepository {
         -- two-tier RLS policy, so the joins drop links to tasks in PRIVATE projects the
         -- caller cannot see (which would otherwise leak their ids) and trashed tasks.
         SELECT r.id, r.tenant_id, r.source_task_id, r.target_task_id, r.relation_type,
-               r.created_by, r.created_at
+               r.created_by, r.created_at,
+               o.id AS other_id, o.number AS other_number, o.title AS other_title,
+               o.status AS other_status, o.project_id AS other_project_id,
+               op.key AS other_project_key
         FROM task_relations r
         INNER JOIN tasks s ON s.tenant_id = r.tenant_id AND s.id = r.source_task_id
                           AND s.deleted_at IS NULL
         INNER JOIN tasks t ON t.tenant_id = r.tenant_id AND t.id = r.target_task_id
                           AND t.deleted_at IS NULL
+        INNER JOIN tasks o ON o.id = CASE WHEN r.source_task_id = $2 THEN t.id ELSE s.id END
+        INNER JOIN projects op ON op.tenant_id = o.tenant_id AND op.id = o.project_id
         WHERE r.tenant_id = $1 AND (r.source_task_id = $2 OR r.target_task_id = $2)
         ORDER BY r.created_at ASC, r.id ASC;
       `;

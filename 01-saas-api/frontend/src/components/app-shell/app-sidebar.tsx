@@ -64,8 +64,8 @@ export function AppSidebar() {
                       </Link>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
-                  {/* Members open settings for their own access tokens. */}
-                  {can?.edit && (
+                  {/* Everyone opens settings: members and viewers for their own access tokens. */}
+                  {can && (
                     <SidebarMenuItem>
                       <SidebarMenuButton
                         isActive={

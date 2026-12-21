@@ -52,19 +52,25 @@ export function validateWebhookUrl(rawUrl: string): void {
         blockedHostnames.includes(hostname) ||
         blockedSuffixes.some((suffix) => hostname.endsWith(suffix))
       ) {
-        throw new BadRequestError("Webhook URL cannot target localhost or internal hostnames");
+        throw new BadRequestError(
+          "Webhook URL cannot target localhost or internal hostnames",
+          "WEBHOOK_URL_NOT_PUBLIC",
+        );
       }
 
       // Literal IPs: classify every private/reserved/metadata range (IPv4 and IPv6,
       // including IPv4-mapped forms). Hostnames are re-checked against their resolved
       // IPs at delivery time by the SSRF-safe agent.
       if (net.isIP(hostname) && isPrivateOrReservedIp(hostname)) {
-        throw new BadRequestError("Webhook URL cannot target private or reserved IP addresses");
+        throw new BadRequestError(
+          "Webhook URL cannot target private or reserved IP addresses",
+          "WEBHOOK_URL_NOT_PUBLIC",
+        );
       }
     }
   } catch (err) {
     if (err instanceof BadRequestError) throw err;
-    throw new BadRequestError("Invalid webhook destination URL format");
+    throw new BadRequestError("Invalid webhook destination URL format", "INVALID_WEBHOOK_URL");
   }
 }
 

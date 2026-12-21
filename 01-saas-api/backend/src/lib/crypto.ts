@@ -22,6 +22,11 @@ export interface AccessTokenPayload {
   mfa?: boolean;
   /** Epoch ms of the user's last active authentication (OIDC `auth_time`); refresh keeps it. */
   authTime?: number;
+  /**
+   * The session family this token belongs to (OIDC `sid`). Stable across refresh
+   * rotations, so it identifies "this browser's sign-in" in the sessions list.
+   */
+  sid?: string;
 }
 
 export interface DecodedAccessToken extends AccessTokenPayload {

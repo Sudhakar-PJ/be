@@ -24,6 +24,8 @@ import {
   type SubtasksResponse,
   type TaskResponse,
   type UpdateTaskInput,
+  type BoardQuery,
+  TASK_STATUSES,
 } from "./task.schema";
 import {
   computeTaskFieldDiffs,
@@ -128,15 +130,23 @@ export class TaskService {
 
     const { response } = await withTenantTransaction(tenantId, async (client) => {
       // 1. Lock the project row for update: serializes task numbering within this project
-      const projectRes = await client.query(
-        `SELECT id FROM projects WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL FOR UPDATE;`,
+      const projectRes = await client.query<{ status: string }>(
+        `SELECT status FROM projects WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL FOR UPDATE;`,
         [input.projectId, tenantId],
       );
 
-      if (projectRes.rows.length === 0) {
+      const project = projectRes.rows[0];
+      if (!project) {
         throw new NotFoundError(
           `Project with ID '${input.projectId}' was not found in this workspace`,
           "PROJECT_NOT_FOUND",
+        );
+      }
+      // An archived project is read-only for new work until it's unarchived.
+      if (project.status === "ARCHIVED") {
+        throw new ConflictError(
+          "This project is archived. Unarchive it to add tasks.",
+          "PROJECT_ARCHIVED",
         );
       }
 
@@ -310,7 +320,6 @@ export class TaskService {
     userId: string,
     query: ListTasksQuery,
   ): Promise<PaginatedTasksResponse> {
-    const cursorPayload = query.cursor ? decodeCursor(query.cursor) : undefined;
     const limit = query.limit ? Number(query.limit) : 20;
 
     let assigneeFilter: AssigneeFilter | undefined;
@@ -338,9 +347,39 @@ export class TaskService {
       dueBefore: query.dueBefore,
       dueAfter: query.dueAfter,
       search: query.search,
-      cursorPayload,
+      sort: query.sort,
+      includeTotal: query.includeTotal,
+      cursor: query.cursor,
       limit: isNaN(limit) ? 20 : limit,
     });
+  }
+
+  /** Every status column's first page, in board order, in one round trip. */
+  async getBoard(tenantId: string, userId: string, query: BoardQuery) {
+    const project = await withTenantTransaction(tenantId, (client) =>
+      client.query(
+        `SELECT 1 FROM projects WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL;`,
+        [tenantId, query.projectId],
+      ),
+    );
+    if (project.rows.length === 0) {
+      throw new NotFoundError(
+        `Project with ID '${query.projectId}' was not found in this workspace`,
+        "PROJECT_NOT_FOUND",
+      );
+    }
+    const columns = [];
+    for (const status of TASK_STATUSES) {
+      const page = await this.listTasks(tenantId, userId, {
+        ...query,
+        status: [status],
+        sort: "board",
+        includeTotal: true,
+        cursor: undefined,
+      });
+      columns.push({ status, items: page.items, pageInfo: page.pageInfo });
+    }
+    return { columns };
   }
 
   /**
@@ -505,6 +544,35 @@ export class TaskService {
         );
       }
 
+      // 4b. Board order: a placement, or a move to another column (lands on top).
+      let boardPosition: string | undefined;
+      if (input.boardPlacement !== undefined || input.status !== undefined) {
+        const current = await this.taskRepo.findById(tenantId, taskId, client);
+        if (!current) {
+          throw new NotFoundError(
+            `Task with ID '${taskId}' was not found in this workspace`,
+            "TASK_NOT_FOUND",
+          );
+        }
+        const targetStatus = input.status ?? current.status;
+        if (input.boardPlacement !== undefined || targetStatus !== current.status) {
+          const position = await this.taskRepo.boardPositionFor(
+            tenantId,
+            { id: taskId, projectId: current.project_id },
+            targetStatus,
+            input.boardPlacement ?? {},
+            client,
+          );
+          if (position === null) {
+            throw new ConflictError(
+              "The cards around this one have moved. Refresh the board and try again.",
+              "BOARD_ORDER_CHANGED",
+            );
+          }
+          boardPosition = position;
+        }
+      }
+
       // 5. Execute OCC update and capture pre-update assignee + snapshot atomically
       const {
         record: updated,
@@ -528,6 +596,7 @@ export class TaskService {
           dueDate: input.dueDate,
           estimatedHours: input.estimatedHours,
           loggedHours: input.loggedHours,
+          boardPosition,
         },
         client,
       );

@@ -1,3 +1,4 @@
+import * as W from "./wire-schemas";
 import {
   OpenAPIRegistry,
   OpenApiGeneratorV31,
@@ -15,22 +16,27 @@ import {
   resendVerificationSchema,
   resetPasswordSchema,
   signupSchema,
+  confirmEmailChangeSchema,
   verifyEmailSchema,
   verifyMfaSchema,
 } from "../modules/auth/auth.schemas";
 import {
   createCustomFieldSchema,
   customFieldIdParamSchema,
+  updateCustomFieldSchema,
   listCustomFieldsQuerySchema,
 } from "../modules/custom-fields/custom-field.schema";
 import { createPatRequestSchema, patIdParamRequestSchema } from "../modules/pats/pat.schema";
 import {
   addProjectMemberSchema,
   createProjectSchema,
+  listProjectsSchema,
   projectIdParamSchema,
   projectMemberParamsSchema,
   updateProjectSchema,
 } from "../modules/projects/project.schema";
+import { listTrashSchema, restoreTrashSchema } from "../modules/trash/trash.schema";
+import { listAuditLogsSchema } from "../modules/audit/audit-log.listing";
 import {
   createTaskRelationSchema,
   deleteTaskRelationSchema,
@@ -40,6 +46,7 @@ import {
   listTaskActivityQuerySchema,
   listTasksQuerySchema,
   taskIdParamSchema,
+  boardQuerySchema,
   updateTaskSchema,
 } from "../modules/tasks/task.schema";
 import {
@@ -50,10 +57,12 @@ import {
   tenantIdParamsSchema,
   transferOwnershipSchema,
   updateMemberRoleSchema,
+  updateSecurityPolicySchema,
   updateTenantSchema,
 } from "../modules/tenants/tenant.schema";
 import {
   anonymizeAccountSchema,
+  changeEmailSchema,
   changePasswordSchema,
   revokeOtherSessionsSchema,
   revokeSessionParamsSchema,
@@ -124,7 +133,13 @@ interface Op {
   role?: Role;
   scope?: string;
   idempotent?: boolean;
-  success: [code: 200 | 201 | 204 | 302, description: string];
+  success: [code: 200 | 201 | 202 | 204 | 302, description: string];
+  /**
+   * The success body. `data`: the payload inside { status: "success", data, message? }.
+   * `message`: { status, message } with no data. `raw`: the whole body, no envelope
+   * (health probes). Leave out for 204 and the export stream.
+   */
+  response?: { data: ZodTypeAny } | { message: true } | { raw: ZodTypeAny };
   errors?: Record<number, string>;
 }
 
@@ -154,6 +169,23 @@ function describeAccess(o: Op): string | undefined {
   return parts.length ? parts.join(" ") : undefined;
 }
 
+/**
+ * What each documented route answers on success, keyed "METHOD /path/{param}" (no /api/v1). The
+ * contract tests parse real responses with these, so the document can't drift.
+ */
+export const documentedResponses = new Map<string, { status: number; body: ZodTypeAny | null }>();
+
+/** Every JSON success body: { status: "success", data?, message? }. */
+export function successBody(response: NonNullable<Op["response"]>): ZodTypeAny {
+  if ("raw" in response) return response.raw;
+  if ("message" in response) {
+    return z.object({ status: z.literal("success"), message: z.string() }).strict();
+  }
+  return z
+    .object({ status: z.literal("success"), message: z.string().optional(), data: response.data })
+    .strict();
+}
+
 function problem(description: string) {
   return { description, content: { "application/problem+json": { schema: problemDetails } } };
 }
@@ -173,7 +205,12 @@ function op(o: Op): void {
   );
 
   const responses: RouteConfig["responses"] = {
-    [o.success[0]]: { description: o.success[1] },
+    [o.success[0]]: o.response
+      ? {
+          description: o.success[1],
+          content: { "application/json": { schema: successBody(o.response) } },
+        }
+      : { description: o.success[1] },
   };
   if (body || query || params)
     responses[422] = problem("Request validation failed (VALIDATION_ERROR)");
@@ -190,6 +227,10 @@ function op(o: Op): void {
 
   const access = describeAccess(o);
   const description = [o.description, access].filter(Boolean).join("\n\n");
+  documentedResponses.set(`${o.method.toUpperCase()} ${o.path.replace(V1, "")}`, {
+    status: o.success[0],
+    body: o.response ? successBody(o.response) : null,
+  });
   registry.registerPath({
     method: o.method,
     path: o.path,
@@ -219,6 +260,7 @@ op({
   summary: "Shallow liveness check (no dependency calls)",
   auth: "public",
   success: [200, "Process is up"],
+  response: { raw: W.shallowHealthBody },
 });
 op({
   method: "get",
@@ -227,6 +269,7 @@ op({
   summary: "Liveness probe",
   auth: "public",
   success: [200, "Process is alive"],
+  response: { raw: W.livenessBody },
 });
 op({
   method: "get",
@@ -235,6 +278,7 @@ op({
   summary: "Readiness probe with PostgreSQL and Redis status",
   auth: "public",
   success: [200, "Ready to serve traffic"],
+  response: { raw: W.readinessBody },
   errors: { 503: "Not ready (shutting down, event loop saturated, or a required dependency down)" },
 });
 op({
@@ -244,6 +288,7 @@ op({
   summary: "Readiness probe (alias of /api/v1/health/ready)",
   auth: "public",
   success: [200, "Ready to serve traffic"],
+  response: { raw: W.readinessBody },
   errors: { 503: "Not ready" },
 });
 op({
@@ -253,6 +298,7 @@ op({
   summary: "Public JSON Web Key Set for verifying access tokens (RS256)",
   auth: "public",
   success: [200, "JWKS with the current (and, during rotation, previous) public key"],
+  response: { raw: W.jwksBody },
 });
 op({
   method: "get",
@@ -276,6 +322,7 @@ op({
   auth: "public",
   schema: signupSchema,
   success: [201, "Account created; access token issued"],
+  response: { data: W.authSessionData },
   errors: { 409: "Email already registered" },
 });
 op({
@@ -288,6 +335,7 @@ op({
   auth: "public",
   schema: loginSchema,
   success: [200, "Logged in, or MFA challenge issued"],
+  response: { data: W.loginData },
   errors: { 401: "Invalid email or password" },
 });
 op({
@@ -299,6 +347,7 @@ op({
     "Reads the HttpOnly refresh cookie. Reusing an already-rotated refresh token revokes the whole session family.",
   auth: "public",
   success: [200, "New access token; refresh cookie rotated"],
+  response: { data: W.refreshData },
   errors: { 401: "Missing, invalid, expired or reused refresh token" },
 });
 op({
@@ -308,6 +357,7 @@ op({
   summary: "Revoke the current session and clear the refresh cookie",
   auth: "public",
   success: [200, "Logged out"],
+  response: { message: true },
 });
 op({
   method: "post",
@@ -318,6 +368,7 @@ op({
   auth: "public",
   schema: resendVerificationSchema,
   success: [200, "If the account exists and is unverified, an email was sent"],
+  response: { message: true },
 });
 op({
   method: "post",
@@ -327,7 +378,21 @@ op({
   auth: "public",
   schema: verifyEmailSchema,
   success: [200, "Email verified"],
+  response: { message: true },
   errors: { 400: "Token invalid or expired" },
+});
+op({
+  method: "post",
+  path: `${V1}/auth/email-change/confirm`,
+  tag: "Auth",
+  summary: "Finish an email change with the token from the link sent to the new address",
+  description:
+    "Public: the token is the proof. Marks the new address verified and retires the user's access tokens (sessions refresh into new ones).",
+  auth: "public",
+  schema: confirmEmailChangeSchema,
+  success: [200, "Email changed"],
+  response: { message: true },
+  errors: { 400: "INVALID_EMAIL_CHANGE_TOKEN", 409: "EMAIL_ALREADY_IN_USE" },
 });
 op({
   method: "post",
@@ -338,6 +403,7 @@ op({
   auth: "public",
   schema: forgotPasswordSchema,
   success: [200, "If the account exists, a reset email was sent"],
+  response: { message: true },
 });
 op({
   method: "post",
@@ -348,6 +414,7 @@ op({
   auth: "public",
   schema: resetPasswordSchema,
   success: [200, "Password reset"],
+  response: { message: true },
   errors: { 400: "Token invalid or expired" },
 });
 
@@ -360,6 +427,7 @@ op({
   auth: "public",
   schema: verifyMfaSchema,
   success: [200, "Logged in; access token issued and refresh cookie set"],
+  response: { data: W.authSessionData },
   errors: { 401: "Invalid or expired challenge, or wrong code" },
 });
 op({
@@ -371,6 +439,7 @@ op({
   auth: "user",
   schema: reauthOnlySchema,
   success: [200, "TOTP secret generated; not active until enabled"],
+  response: { data: W.totpSetupData },
   errors: { 403: "REAUTH_REQUIRED" },
 });
 op({
@@ -381,6 +450,7 @@ op({
   auth: "user",
   schema: enableTotpSchema,
   success: [200, "TOTP enabled; one-time backup codes returned"],
+  response: { message: true },
   errors: {
     400: "MFA_NOT_SETUP or MFA_ALREADY_ENABLED",
     401: "INVALID_MFA_CODE",
@@ -395,6 +465,7 @@ op({
   auth: "user",
   schema: disableTotpSchema,
   success: [200, "TOTP disabled"],
+  response: { message: true },
   errors: { 403: "REAUTH_REQUIRED" },
 });
 op({
@@ -406,6 +477,7 @@ op({
   auth: "user",
   schema: reauthOnlySchema,
   success: [200, "New one-time backup codes returned"],
+  response: { data: W.backupCodesData },
   errors: { 403: "REAUTH_REQUIRED" },
 });
 
@@ -420,6 +492,7 @@ op({
   auth: "public",
   params: oidcProviderParams,
   success: [200, "Authorization URL to send the browser to"],
+  response: { data: W.oidcStartData },
   errors: { 400: "OIDC_PROVIDER_NOT_CONFIGURED" },
 });
 op({
@@ -427,9 +500,12 @@ op({
   path: `${V1}/auth/oidc/{provider}/callback`,
   tag: "SSO",
   summary: "OpenID Connect callback: links or creates the account and signs in",
+  description:
+    "With OIDC_CALLBACK_REDIRECT=true the callback sets the refresh cookie and answers 303 to APP_BASE_URL/sso/callback, with the outcome in the fragment: #status=signed-in, #mfaToken=<token> (finish with POST /auth/mfa/verify), or #error=<code>. Otherwise it answers with the JSON below.",
   auth: "public",
   params: oidcProviderParams,
   success: [200, "Signed in; access token issued and refresh cookie set"],
+  response: { data: W.loginData },
   errors: {
     400: "OIDC_PROVIDER_NOT_CONFIGURED",
     401: "Invalid or expired state, failed code exchange, or invalid ID token",
@@ -447,6 +523,7 @@ op({
   summary: "Get the signed-in user's profile",
   auth: "user",
   success: [200, "Profile"],
+  response: { data: W.profileData },
 });
 op({
   method: "patch",
@@ -456,6 +533,25 @@ op({
   auth: "user",
   schema: updateProfileSchema,
   success: [200, "Profile updated"],
+  response: { data: W.profileData },
+});
+op({
+  method: "post",
+  path: `${V1}/users/me/email`,
+  tag: "Users",
+  summary: "Start changing the sign-in email: a confirmation link goes to the new address",
+  description:
+    "Needs the current password (or, for SSO-only accounts, a sign-in in the last 10 minutes). The current address gets a notice; nothing changes until the link is used (POST /auth/email-change/confirm). A new request cancels the previous link.",
+  auth: "user",
+  schema: changeEmailSchema,
+  success: [202, "Link sent; data.pendingEmail"],
+  response: { data: W.pendingEmailData },
+  errors: {
+    400: "EMAIL_UNCHANGED",
+    401: "Current password is incorrect",
+    403: "REAUTH_REQUIRED",
+    409: "EMAIL_ALREADY_IN_USE",
+  },
 });
 op({
   method: "post",
@@ -466,6 +562,7 @@ op({
   auth: "user",
   schema: changePasswordSchema,
   success: [200, "Password changed"],
+  response: { data: W.changePasswordData },
   errors: { 401: "Current password is incorrect" },
 });
 op({
@@ -475,6 +572,7 @@ op({
   summary: "List the user's active sessions (devices)",
   auth: "user",
   success: [200, "Active sessions; the current one is flagged"],
+  response: { data: W.sessionsData },
 });
 op({
   method: "get",
@@ -486,6 +584,7 @@ op({
   auth: "user",
   schema: paginationQuerySchema,
   success: [200, "Security events and pageInfo"],
+  response: { data: W.securityEventsData },
 });
 op({
   method: "delete",
@@ -495,6 +594,7 @@ op({
   auth: "user",
   schema: revokeOtherSessionsSchema,
   success: [200, "Other sessions revoked"],
+  response: { data: W.revokedCountData },
   errors: { 403: "REAUTH_REQUIRED" },
 });
 op({
@@ -517,6 +617,7 @@ op({
   auth: "user",
   schema: anonymizeAccountSchema,
   success: [200, "Account anonymized"],
+  response: { message: true },
   errors: { 409: "SOLE_OWNER_CANNOT_ANONYMIZE", 403: "REAUTH_REQUIRED" },
 });
 
@@ -530,8 +631,10 @@ op({
   summary: "Create a workspace (the creator becomes OWNER)",
   auth: "user",
   schema: createTenantSchema,
+  idempotent: true,
   success: [201, "Workspace created"],
-  errors: { 409: "Slug already taken" },
+  response: { data: W.tenantData },
+  errors: { 409: "WORKSPACE_SLUG_TAKEN" },
 });
 op({
   method: "get",
@@ -540,6 +643,7 @@ op({
   summary: "List the workspaces the user belongs to",
   auth: "user",
   success: [200, "Workspaces with the user's role in each"],
+  response: { data: W.tenantsData },
 });
 op({
   method: "get",
@@ -549,6 +653,7 @@ op({
   auth: "workspace",
   schema: tenantIdParamsSchema,
   success: [200, "Workspace"],
+  response: { data: W.tenantSummaryData },
 });
 op({
   method: "patch",
@@ -559,6 +664,7 @@ op({
   role: "ADMIN",
   schema: updateTenantSchema,
   success: [200, "Workspace updated"],
+  response: { data: W.tenantData },
 });
 op({
   method: "post",
@@ -581,6 +687,7 @@ op({
   role: "ADMIN",
   schema: createInvitationSchema,
   success: [201, "Invitation created"],
+  response: { data: W.invitationCreatedData },
   errors: { 409: "A pending invitation for this email already exists" },
 });
 op({
@@ -592,6 +699,19 @@ op({
   role: "ADMIN",
   schema: tenantIdParamsSchema,
   success: [200, "Pending invitations"],
+  response: { data: W.invitationsData },
+});
+op({
+  method: "post",
+  path: `${V1}/tenants/{id}/invitations/{inviteId}/resend`,
+  tag: "Workspaces",
+  summary: "Send a pending invitation again (new link, fresh expiry; the old link stops working)",
+  auth: "workspace",
+  role: "ADMIN",
+  schema: revokeInvitationParamsSchema,
+  success: [200, "Invitation sent again"],
+  response: { data: W.invitationCreatedData },
+  errors: { 404: "INVITATION_NOT_FOUND" },
 });
 op({
   method: "delete",
@@ -609,8 +729,38 @@ op({
   tag: "Workspaces",
   summary: "List workspace members and their roles",
   auth: "workspace",
+  scope: "members:read",
   schema: tenantIdParamsSchema,
   success: [200, "Members"],
+  response: { data: W.membersData },
+});
+op({
+  method: "get",
+  path: `${V1}/tenants/{id}/audit-logs`,
+  tag: "Workspaces",
+  summary: "The workspace's audit trail, newest first (keyset pages)",
+  description:
+    "Filter by action (exact, or a prefix ending in a dot such as `task.`), actorId, resourceType and resourceId.",
+  auth: "workspace",
+  role: "ADMIN",
+  schema: listAuditLogsSchema,
+  success: [200, "items and pageInfo"],
+  response: { data: W.auditLogsData },
+});
+op({
+  method: "patch",
+  path: `${V1}/tenants/{id}/security`,
+  tag: "Workspaces",
+  summary:
+    "Change the workspace's security policy (required 2FA, required SSO, allowed SSO domains, whether members can create access tokens)",
+  description:
+    "Refused with POLICY_WOULD_LOCK_YOU_OUT when the result would shut out the owner making the change from this session.",
+  auth: "workspace",
+  role: "OWNER",
+  schema: updateSecurityPolicySchema,
+  success: [200, "Workspace with its new policy"],
+  response: { data: W.tenantData },
+  errors: { 409: "POLICY_WOULD_LOCK_YOU_OUT" },
 });
 op({
   method: "patch",
@@ -621,15 +771,17 @@ op({
   role: "OWNER",
   schema: updateMemberRoleSchema,
   success: [200, "Role changed"],
+  response: { message: true },
   errors: { 409: "LAST_OWNER (would leave the workspace without an owner)" },
 });
 op({
   method: "delete",
   path: `${V1}/tenants/{id}/members/{userId}`,
   tag: "Workspaces",
-  summary: "Remove a member",
+  summary: "Remove a member, or leave the workspace (yourself, any role)",
   auth: "workspace",
-  role: "OWNER",
+  role: "VIEWER",
+  description: "Owners remove anyone; everyone else can only remove themselves.",
   schema: memberParamsSchema,
   success: [204, "Member removed"],
   errors: { 409: "LAST_OWNER (cannot remove the last owner)" },
@@ -643,6 +795,7 @@ op({
   role: "OWNER",
   schema: transferOwnershipSchema,
   success: [200, "Ownership transferred"],
+  response: { message: true },
   errors: { 400: "INVALID_TRANSFER (cannot transfer to yourself)" },
 });
 
@@ -655,6 +808,7 @@ op({
   auth: "public",
   params: inviteTokenParams,
   success: [200, "Invitation preview"],
+  response: { data: W.invitationPreviewData },
   errors: { 404: "INVALID_INVITATION (unknown, revoked or expired)" },
 });
 op({
@@ -666,6 +820,7 @@ op({
   auth: "user",
   params: inviteTokenParams,
   success: [200, "Joined the workspace"],
+  response: { data: W.invitationAcceptedData },
   errors: {
     400: "INVALID_INVITATION (revoked or expired)",
     403: "EMAIL_NOT_VERIFIED or INVITATION_EMAIL_MISMATCH",
@@ -687,18 +842,20 @@ op({
   idempotent: true,
   schema: createProjectSchema,
   success: [201, "Project created"],
+  response: { data: W.projectData },
   errors: { 409: "Project key already used in this workspace" },
 });
 op({
   method: "get",
   path: `${V1}/projects`,
   tag: "Projects",
-  summary: "List projects (keyset pagination)",
+  summary: "List projects (keyset pagination), optionally by status or a name/key search",
   auth: "tenant",
   role: "VIEWER",
   scope: "projects:read",
-  schema: paginationQuerySchema,
+  schema: listProjectsSchema,
   success: [200, "Projects and pageInfo"],
+  response: { data: W.projectsData },
 });
 op({
   method: "get",
@@ -710,6 +867,7 @@ op({
   scope: "projects:read",
   schema: projectIdParamSchema,
   success: [200, "Project"],
+  response: { data: W.projectData },
 });
 op({
   method: "patch",
@@ -721,6 +879,7 @@ op({
   scope: "projects:write",
   schema: updateProjectSchema,
   success: [200, "Project updated"],
+  response: { data: W.projectData },
 });
 op({
   method: "delete",
@@ -743,6 +902,7 @@ op({
   scope: "projects:write",
   schema: projectIdParamSchema,
   success: [200, "Project archived"],
+  response: { data: W.projectData },
 });
 op({
   method: "post",
@@ -754,6 +914,7 @@ op({
   scope: "projects:write",
   schema: projectIdParamSchema,
   success: [200, "Project unarchived"],
+  response: { data: W.projectData },
 });
 op({
   method: "get",
@@ -765,6 +926,7 @@ op({
   scope: "projects:read",
   schema: projectIdParamSchema,
   success: [200, "Project members"],
+  response: { data: W.membersData },
 });
 op({
   method: "post",
@@ -776,6 +938,7 @@ op({
   scope: "projects:write",
   schema: addProjectMemberSchema,
   success: [201, "Member added (no-op if already a member)"],
+  response: { message: true },
   errors: { 400: "INVALID_PROJECT_MEMBER (user is not in this workspace)" },
 });
 op({
@@ -804,6 +967,7 @@ op({
   idempotent: true,
   schema: createTaskSchema,
   success: [201, "Task created"],
+  response: { data: W.taskData },
   errors: { 400: "Custom-field value invalid or parent in another project" },
 });
 op({
@@ -811,11 +975,29 @@ op({
   path: `${V1}/tasks`,
   tag: "Tasks",
   summary: "List tasks with keyset pagination, FTS, and custom-field GIN filtering",
+  description:
+    "status, priority and issueType take one value or a comma-separated list. sort orders the pages (newest, oldest, priority, dueDate with undated last, updated); a cursor only continues its own sort. includeTotal=true adds pageInfo.total, the size of the whole filtered list.",
   auth: "tenant",
   role: "VIEWER",
   scope: "tasks:read",
   schema: listTasksQuerySchema,
   success: [200, "Paginated tasks"],
+  response: { data: W.tasksPageData },
+});
+op({
+  method: "get",
+  path: `${V1}/tasks/board`,
+  tag: "Tasks",
+  summary: "A project's board: the first page of every status column, in board order, with totals",
+  description:
+    "Takes the task list's filters except status, sort and cursor. Continue a column with GET /tasks?projectId=&status=<column>&sort=board&cursor=<its endCursor>.",
+  auth: "tenant",
+  role: "VIEWER",
+  scope: "tasks:read",
+  schema: boardQuerySchema,
+  success: [200, "columns: [{ status, items, pageInfo }]"],
+  response: { data: W.boardData },
+  errors: { 404: "PROJECT_NOT_FOUND" },
 });
 op({
   method: "get",
@@ -827,19 +1009,23 @@ op({
   scope: "tasks:read",
   schema: taskIdParamSchema,
   success: [200, "Task"],
+  response: { data: W.taskData },
 });
 op({
   method: "patch",
   path: `${V1}/tasks/{id}`,
   tag: "Tasks",
   summary: "Update a task with Optimistic Concurrency Control (version or If-Match ETag)",
+  description:
+    "boardPlacement puts the card right after `above` and/or right before `below` in its board column, in the same write as a status change. A status change without it puts the card at the top of its new column.",
   auth: "tenant",
   role: "MEMBER",
   scope: "tasks:write",
   schema: updateTaskSchema,
   success: [200, "Task updated"],
+  response: { data: W.taskData },
   errors: {
-    409: "Version conflict, circular hierarchy, or open subtasks exist",
+    409: "Version conflict, circular hierarchy, open subtasks exist, or BOARD_ORDER_CHANGED (the neighbours moved)",
     412: "If-Match ETag precondition failed",
   },
 });
@@ -864,6 +1050,7 @@ op({
   scope: "tasks:read",
   schema: taskIdParamSchema,
   success: [200, "Subtasks and progress summary"],
+  response: { data: W.subtasksData },
 });
 op({
   method: "get",
@@ -875,6 +1062,7 @@ op({
   scope: "tasks:read",
   schema: listTaskActivityQuerySchema,
   success: [200, "Paginated task activity"],
+  response: { data: W.taskActivityData },
 });
 op({
   method: "post",
@@ -886,6 +1074,7 @@ op({
   scope: "tasks:write",
   schema: createTaskRelationSchema,
   success: [201, "Relation created"],
+  response: { data: W.relationData },
   errors: { 400: "CIRCULAR_DEPENDENCY_DETECTED", 409: "Relation already exists" },
 });
 op({
@@ -898,6 +1087,7 @@ op({
   scope: "tasks:read",
   schema: taskIdParamSchema,
   success: [200, "Relations"],
+  response: { data: W.relationsData },
 });
 op({
   method: "delete",
@@ -924,6 +1114,7 @@ op({
   scope: "projects:write",
   schema: createCustomFieldSchema,
   success: [201, "Custom field definition created"],
+  response: { data: W.customFieldData },
   errors: { 409: "A field with this key already exists in that scope" },
 });
 op({
@@ -936,6 +1127,22 @@ op({
   scope: "projects:read",
   schema: listCustomFieldsQuerySchema,
   success: [200, "Custom field definitions"],
+  response: { data: W.customFieldsData },
+});
+op({
+  method: "patch",
+  path: `${V1}/custom-fields/{id}`,
+  tag: "Custom Fields",
+  summary: "Edit a custom field's name, options or required flag",
+  description:
+    "The key, type and scope can't change: tasks' stored values depend on them. Removing a dropdown option that live tasks still use is refused.",
+  auth: "tenant",
+  role: "ADMIN",
+  scope: "projects:write",
+  schema: updateCustomFieldSchema,
+  success: [200, "Custom field updated"],
+  response: { data: W.customFieldData },
+  errors: { 404: "CUSTOM_FIELD_NOT_FOUND", 409: "CUSTOM_FIELD_OPTION_IN_USE" },
 });
 op({
   method: "delete",
@@ -964,6 +1171,7 @@ op({
   idempotent: true,
   schema: createPatRequestSchema,
   success: [201, "Token created; plaintext returned once"],
+  response: { data: W.patCreatedData },
 });
 op({
   method: "get",
@@ -975,6 +1183,7 @@ op({
   role: "VIEWER",
   schema: paginationQuerySchema,
   success: [200, "Token metadata and pageInfo"],
+  response: { data: W.patsData },
 });
 op({
   method: "get",
@@ -986,15 +1195,17 @@ op({
   role: "VIEWER",
   schema: patIdParamRequestSchema,
   success: [200, "Token metadata"],
+  response: { data: W.patData },
 });
 op({
   method: "delete",
   path: `${V1}/pats/{id}`,
   tag: "Personal Access Tokens",
   summary: "Revoke a token (takes effect immediately)",
-  description: "Managing PATs requires a user session (JWT), not a PAT.",
+  description:
+    "Managing PATs requires a user session (JWT), not a PAT. The token's owner can revoke it whatever their role; owners and admins can revoke anyone's.",
   auth: "tenant",
-  role: "MEMBER",
+  role: "VIEWER",
   schema: patIdParamRequestSchema,
   success: [204, "Token revoked"],
 });
@@ -1016,6 +1227,7 @@ op({
   idempotent: true,
   schema: createWebhookRequestSchema,
   success: [201, "Subscription created; secret returned once"],
+  response: { data: W.webhookWithSecretData },
   errors: { 400: "URL not allowed (private or internal destination)" },
 });
 op({
@@ -1028,6 +1240,7 @@ op({
   scope: "webhooks:read",
   schema: paginationQuerySchema,
   success: [200, "Subscriptions and pageInfo"],
+  response: { data: W.webhooksData },
 });
 op({
   method: "get",
@@ -1039,6 +1252,7 @@ op({
   scope: "webhooks:read",
   schema: webhookIdParamRequestSchema,
   success: [200, "Subscription (without the secret)"],
+  response: { data: W.webhookData },
 });
 op({
   method: "patch",
@@ -1050,6 +1264,7 @@ op({
   scope: "webhooks:write",
   schema: updateWebhookRequestSchema,
   success: [200, "Subscription updated"],
+  response: { data: W.webhookData },
   errors: { 400: "URL not allowed (private or internal destination)" },
 });
 op({
@@ -1062,6 +1277,7 @@ op({
   scope: "webhooks:write",
   schema: webhookIdParamRequestSchema,
   success: [200, "New secret returned once"],
+  response: { data: W.webhookWithSecretData },
 });
 op({
   method: "delete",
@@ -1084,6 +1300,7 @@ op({
   scope: "webhooks:read",
   schema: listWebhookDeliveriesRequestSchema,
   success: [200, "Delivery attempts with status codes and pageInfo"],
+  response: { data: W.deliveriesData },
 });
 
 // ---------------------------------------------------------------------------------------
@@ -1094,10 +1311,14 @@ op({
   path: `${V1}/trash`,
   tag: "Compliance & Retention",
   summary: "List soft-deleted projects and tasks within the 30-day restore window",
+  description:
+    "Newest deletion first, in keyset pages (cursor, limit). Each item names its project (key and name) and, for a task, its number and parent.",
   auth: "tenant",
   role: "ADMIN",
   scope: "projects:read",
-  success: [200, "Trash items"],
+  schema: listTrashSchema,
+  success: [200, "items and pageInfo"],
+  response: { data: W.trashData },
 });
 op({
   method: "post",
@@ -1107,8 +1328,11 @@ op({
   auth: "tenant",
   role: "ADMIN",
   scope: "projects:write",
-  params: z.object({ id: z.string().uuid() }),
+  description:
+    "A project whose key another project took since can be restored under a new key: send `{ key }`.",
+  schema: restoreTrashSchema,
   success: [200, "Item restored"],
+  response: { data: W.restoredData },
   errors: {
     409: "PROJECT_KEY_ALREADY_EXISTS, PARENT_PROJECT_DELETED or PARENT_TASK_DELETED",
   },

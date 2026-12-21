@@ -14,6 +14,15 @@ export const envSchema = z
     CORS_ORIGIN: z.string().default("http://localhost:3000"),
     /** Public base URL the OIDC providers redirect back to (must match provider config). */
     OIDC_REDIRECT_BASE_URL: z.string().url().optional(),
+    /**
+     * true: the OIDC callback sets the session cookie and redirects the browser to
+     * APP_BASE_URL/sso/callback, with the outcome in the URL fragment. false (default): it
+     * answers with JSON, for API clients that drive the flow themselves.
+     */
+    OIDC_CALLBACK_REDIRECT: z
+      .enum(["true", "false"])
+      .default("false")
+      .transform((v) => v === "true"),
 
     // PostgreSQL Configuration
     DATABASE_URL: z.string().url("DATABASE_URL must be a valid PostgreSQL connection URL"),

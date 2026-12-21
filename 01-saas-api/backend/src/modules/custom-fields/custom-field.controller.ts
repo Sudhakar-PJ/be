@@ -1,5 +1,5 @@
 import { type Request, type Response } from "express";
-import { type CreateCustomFieldInput } from "./custom-field.schema";
+import { type CreateCustomFieldInput, type UpdateCustomFieldInput } from "./custom-field.schema";
 import { customFieldService, CustomFieldService } from "./custom-field.service";
 
 export class CustomFieldController {
@@ -25,6 +25,16 @@ export class CustomFieldController {
       status: "success",
       data: { customFields },
     });
+  }
+
+  async update(req: Request, res: Response): Promise<void> {
+    const customField = await this.service.updateDefinition(
+      req.tenant!.id,
+      req.params.id as string,
+      req.body as UpdateCustomFieldInput,
+      req.user!.id,
+    );
+    res.status(200).json({ status: "success", data: { customField } });
   }
 
   async remove(req: Request, res: Response): Promise<void> {

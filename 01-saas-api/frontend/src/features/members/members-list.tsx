@@ -1,4 +1,3 @@
-import { useNavigate, useRouteContext } from "@tanstack/react-router";
 import { EllipsisIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
@@ -22,14 +21,13 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { useMe } from "@/features/account/me";
 import { useWorkspaceMembers } from "@/features/projects/api";
-import { forgetLastWorkspace } from "@/features/workspaces/last-workspace";
 import { ROLE_LABEL } from "@/features/workspaces/permissions";
 import type { CurrentWorkspace } from "@/features/workspaces/use-current-workspace";
 import type { ApiProblem } from "@/lib/api/problem";
-import { forgetWorkspace, qk } from "@/lib/api/query-keys";
 import { WORKSPACE_ROLES, type WorkspaceMember, type WorkspaceRole } from "@/lib/api/responses";
 
 import { useChangeRole, useRemoveMember, useTransferOwnership } from "./api";
+import { useAfterLeaving } from "./use-after-leaving";
 import { LAST_OWNER_MESSAGE, MemberDialog, type PendingAction } from "./member-dialog";
 
 const joined = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
@@ -40,8 +38,6 @@ const joined = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
  */
 export function MembersList({ workspace }: { workspace: CurrentWorkspace }) {
   const workspaceId = workspace.id;
-  const navigate = useNavigate();
-  const { queryClient } = useRouteContext({ from: "__root__" });
   const members = useWorkspaceMembers(workspaceId);
   const meId = useMe().data?.id;
   const canManage = workspace.can.own;
@@ -76,15 +72,12 @@ export function MembersList({ workspace }: { workspace: CurrentWorkspace }) {
     },
     onError: failed,
   });
+  const afterLeaving = useAfterLeaving();
   const remove = useRemoveMember(workspaceId, {
     onSuccess: async (_, { userId, self }) => {
       done();
       if (self) {
-        forgetWorkspace(queryClient, workspaceId);
-        forgetLastWorkspace(workspaceId);
-        await queryClient.invalidateQueries({ queryKey: qk.workspaces() });
-        showToast((toast) => toast.success(`You left ${workspace.name}`));
-        await navigate({ to: "/", replace: true });
+        await afterLeaving(workspaceId, workspace.name);
         return;
       }
       headingRef.current?.focus();

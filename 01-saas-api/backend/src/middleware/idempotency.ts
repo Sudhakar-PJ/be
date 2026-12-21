@@ -19,11 +19,28 @@ function hashRequestBody(body: unknown): string {
   const canonical = canonicalizeJson(body ?? {});
   return crypto.createHash("sha256").update(canonical).digest("hex");
 }
+export interface IdempotencyOptions {
+  required?: boolean;
+  /**
+   * False for creates whose response carries a show-once secret (a token, a signing
+   * secret). The key still guarantees exactly-once execution, but only the outcome is
+   * stored, never the body: a replay answers 409 IDEMPOTENT_REPLAY_SECRET_WITHHELD
+   * instead of keeping the secret in Redis for a day and handing it out again.
+   */
+  storeBody?: boolean;
+  /**
+   * "user" for creates outside any workspace (POST /tenants): the key is scoped to the
+   * signed-in user instead of a workspace. Default "tenant": no workspace, no idempotency.
+   */
+  scope?: "tenant" | "user";
+}
+
 /**
  * Ensures mutations (POST, PUT, PATCH) are executed exactly once per Idempotency-Key.
  * Replays cached response on duplicate submissions without touching controllers or DB.
  */
-export function idempotency(options: { required?: boolean } = { required: false }) {
+export function idempotency(options: IdempotencyOptions = { required: false }) {
+  const storeBody = options.storeBody ?? true;
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       // 1. Extract Idempotency-Key header
@@ -40,8 +57,9 @@ export function idempotency(options: { required?: boolean } = { required: false 
         return next();
       }
 
-      // Must be authenticated and within a tenant context
-      const tenantId = req.tenant?.id;
+      // Must be authenticated and within a tenant context (or, for user-scoped routes,
+      // signed in: the key then belongs to the user alone).
+      const tenantId = options.scope === "user" ? (req.user ? "user" : undefined) : req.tenant?.id;
       if (!tenantId) {
         return next();
       }
@@ -103,6 +121,17 @@ export function idempotency(options: { required?: boolean } = { required: false 
           );
         }
 
+        if (
+          existingRecord.status === "COMPLETED" &&
+          existingRecord.statusCode &&
+          !("body" in existingRecord)
+        ) {
+          throw new ConflictError(
+            "This request already succeeded. Its secret is shown only once, so it can't be sent again.",
+            "IDEMPOTENT_REPLAY_SECRET_WITHHELD",
+          );
+        }
+
         if (existingRecord.status === "COMPLETED" && existingRecord.statusCode) {
           // Replay cached response directly from Redis (bypass service, repo, DB)
           res.setHeader("X-Cache-Lookup", "HIT-IDEMPOTENT");
@@ -135,7 +164,7 @@ export function idempotency(options: { required?: boolean } = { required: false 
             status: "COMPLETED",
             requestHash,
             statusCode: res.statusCode,
-            body: parsedBody,
+            ...(storeBody ? { body: parsedBody } : {}),
           };
 
           // Cache completed response in Redis for 24 hours (fire-and-forget)

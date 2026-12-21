@@ -1,11 +1,11 @@
 import { type Request, type Response, Router } from "express";
-import { z } from "zod";
 import { withTenantTransaction } from "../../config/database";
-import { ConflictError, NotFoundError } from "../../lib/apiError";
+import { BadRequestError, ConflictError, NotFoundError } from "../../lib/apiError";
 import { asyncHandler } from "../../lib/asyncHandler";
 import { authenticate, requireScope } from "../../middleware/authenticate";
 import { requireRole, requireTenant } from "../../middleware/tenant";
 import { validate } from "../../middleware/validate";
+import { type ListTrashQuery, listTrashSchema, restoreTrashSchema } from "./trash.schema";
 import { auditService } from "../audit/audit.service";
 import { outboxRelayService } from "../../services/outbox-relay.service";
 
@@ -14,15 +14,40 @@ export interface TrashItem {
   entityType: "PROJECT" | "TASK";
   title: string;
   projectId: string;
+  /** The project's key and name (for a task, its project's, trashed or not). */
+  projectKey: string;
+  projectName: string;
+  /** Tasks only (null for projects): with projectKey, the task's key such as WEB-12. */
+  taskNumber: number | null;
+  /** Tasks only: the parent, which may be in the trash too. */
+  parentTaskId: string | null;
   deletedAt: string;
   expiresAt: string;
 }
 
-const restoreTrashSchema = z.object({
-  params: z.object({
-    id: z.string().uuid("Invalid trash item ID"),
-  }),
-});
+interface TrashCursor {
+  deletedAt: string;
+  id: string;
+}
+
+function decodeTrashCursor(raw: string): TrashCursor {
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(raw, "base64url").toString("utf8"),
+    ) as Partial<TrashCursor>;
+    if (
+      typeof parsed.deletedAt === "string" &&
+      !Number.isNaN(Date.parse(parsed.deletedAt)) &&
+      typeof parsed.id === "string" &&
+      /^[0-9a-f-]{36}$/i.test(parsed.id)
+    ) {
+      return { deletedAt: parsed.deletedAt, id: parsed.id };
+    }
+  } catch {
+    // fall through
+  }
+  throw new BadRequestError("Invalid or corrupted pagination cursor", "INVALID_PAGINATION_CURSOR");
+}
 
 const trashRouter = Router();
 trashRouter.use(authenticate, requireTenant);
@@ -32,59 +57,101 @@ trashRouter.get(
   "/",
   requireRole("ADMIN"),
   requireScope("projects:read"),
+  validate(listTrashSchema),
   asyncHandler(async (req: Request, res: Response) => {
     const tenantId = req.tenant!.id;
+    const { cursor: rawCursor, limit } = req.query as unknown as ListTrashQuery;
+    const cursor = rawCursor ? decodeTrashCursor(rawCursor) : undefined;
 
-    const items = await withTenantTransaction(tenantId, async (client) => {
+    const page = await withTenantTransaction(tenantId, async (client) => {
       const sql = `
-        SELECT
-          id,
-          'PROJECT'::text AS entity_type,
-          name AS title,
-          id AS project_id,
-          deleted_at,
-          deleted_at + INTERVAL '30 days' AS expires_at
-        FROM projects
-        WHERE tenant_id = $1
-          AND deleted_at IS NOT NULL
-          AND deleted_at >= NOW() - INTERVAL '30 days'
-        UNION ALL
-        SELECT
-          id,
-          'TASK'::text AS entity_type,
-          title,
-          project_id,
-          deleted_at,
-          deleted_at + INTERVAL '30 days' AS expires_at
-        FROM tasks
-        WHERE tenant_id = $1
-          AND deleted_at IS NOT NULL
-          AND deleted_at >= NOW() - INTERVAL '30 days'
-        ORDER BY deleted_at DESC
-        LIMIT 100;
+        SELECT * FROM (
+          SELECT
+            p.id,
+            'PROJECT'::text AS entity_type,
+            p.name AS title,
+            p.id AS project_id,
+            p.key AS project_key,
+            p.name AS project_name,
+            NULL::int AS task_number,
+            NULL::uuid AS parent_task_id,
+            p.deleted_at,
+            to_char(p.deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS deleted_at_cursor,
+            p.deleted_at + INTERVAL '30 days' AS expires_at
+          FROM projects p
+          WHERE p.tenant_id = $1
+            AND p.deleted_at IS NOT NULL
+            AND p.deleted_at >= NOW() - INTERVAL '30 days'
+          UNION ALL
+          SELECT
+            t.id,
+            'TASK'::text AS entity_type,
+            t.title,
+            t.project_id,
+            p.key AS project_key,
+            p.name AS project_name,
+            t.number AS task_number,
+            t.parent_task_id,
+            t.deleted_at,
+            to_char(t.deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS deleted_at_cursor,
+            t.deleted_at + INTERVAL '30 days' AS expires_at
+          FROM tasks t
+          JOIN projects p ON p.tenant_id = t.tenant_id AND p.id = t.project_id
+          WHERE t.tenant_id = $1
+            AND t.deleted_at IS NOT NULL
+            AND t.deleted_at >= NOW() - INTERVAL '30 days'
+        ) AS items
+        WHERE ($2::timestamptz IS NULL OR (deleted_at, id) < ($2::timestamptz, $3::uuid))
+        ORDER BY deleted_at DESC, id DESC
+        LIMIT $4;
       `;
       const result = await client.query<{
         id: string;
         entity_type: "PROJECT" | "TASK";
         title: string;
         project_id: string;
+        project_key: string;
+        project_name: string;
+        task_number: number | null;
+        parent_task_id: string | null;
         deleted_at: Date;
+        deleted_at_cursor: string;
         expires_at: Date;
-      }>(sql, [tenantId]);
+      }>(sql, [tenantId, cursor?.deletedAt ?? null, cursor?.id ?? null, limit + 1]);
 
-      return result.rows.map((r) => ({
+      const rows = result.rows.slice(0, limit);
+      const last = rows[rows.length - 1];
+      const hasNextPage = result.rows.length > limit;
+      const items: TrashItem[] = rows.map((r) => ({
         id: r.id,
         entityType: r.entity_type,
         title: r.title,
         projectId: r.project_id,
+        projectKey: r.project_key,
+        projectName: r.project_name,
+        taskNumber: r.task_number,
+        parentTaskId: r.parent_task_id,
         deletedAt: r.deleted_at.toISOString(),
         expiresAt: r.expires_at.toISOString(),
       }));
+      return {
+        items,
+        pageInfo: {
+          hasNextPage,
+          endCursor:
+            hasNextPage && last
+              ? Buffer.from(
+                  JSON.stringify({ deletedAt: last.deleted_at_cursor, id: last.id }),
+                  "utf8",
+                ).toString("base64url")
+              : null,
+        },
+      };
     });
 
     res.status(200).json({
       status: "success",
-      data: { items },
+      data: page,
     });
   }),
 );
@@ -112,15 +179,20 @@ trashRouter.post(
       );
       const projRow = projCheck.rows[0];
       if (projRow) {
-        // Keys are unique among live projects only, so the key may have been reused.
+        // Keys are unique among live projects only, so the key may have been reused: the
+        // caller can then restore the project under a new key.
+        const newKey = (req.body as { key?: string } | undefined)?.key;
+        const key = newKey ?? projRow.key;
         const keyTaken = await client.query(
           `SELECT 1 FROM projects
            WHERE tenant_id = $1 AND key = $2 AND deleted_at IS NULL AND id <> $3 LIMIT 1;`,
-          [tenantId, projRow.key, itemId],
+          [tenantId, key, itemId],
         );
         if ((keyTaken.rowCount ?? 0) > 0) {
           throw new ConflictError(
-            `Another project now uses key '${projRow.key}'. Rename it before restoring.`,
+            newKey
+              ? `Another project already uses key '${key}'. Choose a different one.`
+              : `Another project now uses key '${key}'. Restore it with a new key.`,
             "PROJECT_KEY_ALREADY_EXISTS",
           );
         }
@@ -137,9 +209,9 @@ trashRouter.post(
           [tenantId, itemId],
         );
         await client.query(
-          `UPDATE projects SET deleted_at = NULL, updated_at = CURRENT_TIMESTAMP
+          `UPDATE projects SET deleted_at = NULL, key = $3, updated_at = CURRENT_TIMESTAMP
            WHERE tenant_id = $1 AND id = $2;`,
-          [tenantId, itemId],
+          [tenantId, itemId, key],
         );
         await auditService.recordInTransaction(client, {
           tenantId,
@@ -147,6 +219,9 @@ trashRouter.post(
           action: "project.restored",
           resourceType: "project",
           resourceId: itemId,
+          ...(newKey && newKey !== projRow.key
+            ? { payload: { previousKey: projRow.key, key: newKey } }
+            : {}),
         });
         return { id: itemId, entityType: "PROJECT" as const };
       }

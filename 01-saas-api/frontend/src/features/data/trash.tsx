@@ -1,6 +1,6 @@
 import { useNavigate } from "@tanstack/react-router";
 import { FolderIcon, SquareCheckIcon } from "lucide-react";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 
 import { ErrorState } from "@/components/states/error-state";
 import { notifyFailure, showToast } from "@/components/states/notify-problem";
@@ -10,9 +10,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { useProjects } from "@/features/projects/api";
 import type { ApiProblem } from "@/lib/api/problem";
+import type { TrashItem } from "@/lib/api/responses";
 
 import { TRASH_LIMIT, useRestore, useTrash } from "./api";
 import { arrange, type Entry } from "./arrange";
+import { RestoreKeyDialog } from "./restore-key-dialog";
 
 const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 const date = (iso: string) => day.format(new Date(iso));
@@ -21,8 +23,6 @@ const date = (iso: string) => day.format(new Date(iso));
 const REFUSED: Record<string, string> = {
   PARENT_PROJECT_DELETED: "Its project is in the trash. Restore the project first.",
   PARENT_TASK_DELETED: "Its parent task is in the trash. Restore that task first.",
-  PROJECT_KEY_ALREADY_EXISTS:
-    "Another project now uses its key, and a project's key can't be changed. It can come back only once that project is in the trash.",
   TRASH_ITEM_NOT_FOUND:
     "It isn't in the trash any more: someone restored it, or it was deleted for good.",
 };
@@ -33,31 +33,41 @@ export function Trash({ workspaceId }: { workspaceId: string }) {
   const projects = useProjects(workspaceId);
   const heading = useRef<HTMLHeadingElement>(null);
   const navigate = useNavigate();
+  // A project whose key another project took since: asked for a new key.
+  const [needsKey, setNeedsKey] = useState<TrashItem | null>(null);
+
+  const restored = (item: TrashItem) => {
+    // The row is gone; the cache reaches React on the next tick.
+    setTimeout(() => heading.current?.focus());
+    showToast((toast) =>
+      toast.success(`${item.title} restored`, {
+        action: {
+          label: "Open",
+          onClick: () => {
+            void (item.entityType === "PROJECT"
+              ? navigate({
+                  to: "/w/$workspaceId/projects/$projectId",
+                  params: { workspaceId, projectId: item.id },
+                })
+              : navigate({
+                  to: "/w/$workspaceId/projects/$projectId/tasks/$taskId",
+                  params: { workspaceId, projectId: item.projectId, taskId: item.id },
+                }));
+          },
+        },
+      }),
+    );
+  };
 
   const restore = useRestore(workspaceId, {
     onSuccess: (_, item) => {
-      // The row is gone; the cache reaches React on the next tick.
-      setTimeout(() => heading.current?.focus());
-      showToast((toast) =>
-        toast.success(`${item.title} restored`, {
-          action: {
-            label: "Open",
-            onClick: () => {
-              void (item.entityType === "PROJECT"
-                ? navigate({
-                    to: "/w/$workspaceId/projects/$projectId",
-                    params: { workspaceId, projectId: item.id },
-                  })
-                : navigate({
-                    to: "/w/$workspaceId/projects/$projectId/tasks/$taskId",
-                    params: { workspaceId, projectId: item.projectId, taskId: item.id },
-                  }));
-            },
-          },
-        }),
-      );
+      restored(item);
     },
     onError: (problem: ApiProblem, item) => {
+      if (problem.code === "PROJECT_KEY_ALREADY_EXISTS" && item.entityType === "PROJECT") {
+        setNeedsKey(item);
+        return;
+      }
       const why = REFUSED[problem.code];
       if (problem.code === "TRASH_ITEM_NOT_FOUND") void trash.refetch();
       if (why)
@@ -112,6 +122,17 @@ export function Trash({ workspaceId }: { workspaceId: string }) {
           ))}
         </ul>
       )}
+      <RestoreKeyDialog
+        workspaceId={workspaceId}
+        item={needsKey}
+        onRestored={(item) => {
+          setNeedsKey(null);
+          restored(item);
+        }}
+        onClose={() => {
+          setNeedsKey(null);
+        }}
+      />
       {trash.data && trash.data.length >= TRASH_LIMIT && (
         <p className="text-sm text-muted-foreground">
           Showing the {TRASH_LIMIT} most recently deleted. Restore some to see older ones.

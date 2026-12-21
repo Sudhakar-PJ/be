@@ -168,15 +168,15 @@ describe("Sprint 3: Workspaces, Cryptographic Invites & Anti-Orphaning", { timeo
     const membersRes = await request(app)
       .get(`/api/v1/tenants/${workspaceId}/members`)
       .set("Authorization", `Bearer ${ownerToken}`);
-    const members = membersRes.body.data.members as Array<{ user_id: string; role: string }>;
+    const members = membersRes.body.data.members as Array<{ userId: string; role: string }>;
     const currentOwner = members.find((m) => m.role === "OWNER")!;
-    const otherMember = members.find((m) => m.user_id !== currentOwner.user_id)!;
-    const currentOwnerToken = currentOwner.user_id === ownerId ? ownerToken : inviteeToken;
+    const otherMember = members.find((m) => m.userId !== currentOwner.userId)!;
+    const currentOwnerToken = currentOwner.userId === ownerId ? ownerToken : inviteeToken;
 
     const transferRes = await request(app)
       .post(`/api/v1/tenants/${workspaceId}/transfer-ownership`)
       .set("Authorization", `Bearer ${currentOwnerToken}`)
-      .send({ newOwnerId: otherMember.user_id });
+      .send({ newOwnerId: otherMember.userId });
     expect(transferRes.status).toBe(200);
   });
 });

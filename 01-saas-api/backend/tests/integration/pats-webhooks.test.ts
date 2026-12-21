@@ -921,7 +921,8 @@ describe("Milestone 5: PAT Scopes, HMAC Webhooks & Circuit Breaker", { timeout: 
       expect(patCreate1.status).toBe(201);
       expect(patCreate1.headers["x-cache-lookup"]).toBeUndefined();
 
-      // 2. Retry exact same PAT request -> replays cached 201 with HIT-IDEMPOTENT
+      // 2. Retry exact same PAT request -> not executed again, and the raw token is never
+      //    replayed: the store keeps the outcome only.
       const patCreate2 = await request(app)
         .post("/api/v1/pats")
         .set("Authorization", `Bearer ${adminToken}`)
@@ -929,9 +930,24 @@ describe("Milestone 5: PAT Scopes, HMAC Webhooks & Circuit Breaker", { timeout: 
         .set("Idempotency-Key", sharedIdempotencyKey)
         .send({ scopes: ["tasks:read"], name: "Idempotent CI Token" });
 
-      expect(patCreate2.status).toBe(201);
-      expect(patCreate2.headers["x-cache-lookup"]).toBe("HIT-IDEMPOTENT");
-      expect(patCreate2.body.data.pat.id).toBe(patCreate1.body.data.pat.id);
+      expect(patCreate2.status).toBe(409);
+      expect(patCreate2.body.code).toBe("IDEMPOTENT_REPLAY_SECRET_WITHHELD");
+      expect(JSON.stringify(patCreate2.body)).not.toContain(patCreate1.body.data.pat.rawToken);
+      const sameName = await withTenantTransaction(tenantId, (client) =>
+        client.query<{ count: string }>(
+          "SELECT count(*) FROM personal_access_tokens WHERE tenant_id = $1 AND name = $2",
+          [tenantId, "Idempotent CI Token"],
+        ),
+      );
+      expect(Number(sameName.rows[0]!.count)).toBe(1);
+
+      const patStoreKeys = await redis.keys(
+        `idempotency:*:POST:/api/v1/pats::${sharedIdempotencyKey}`,
+      );
+      expect(patStoreKeys).toHaveLength(1);
+      const patStored = (await redis.get(patStoreKeys[0]!))!;
+      expect(patStored).not.toContain(patCreate1.body.data.pat.rawToken);
+      expect(JSON.parse(patStored)).not.toHaveProperty("body");
 
       // 3. Reusing same key with different PAT payload -> 422 payload mismatch
       const patMismatch = await request(app)
@@ -955,7 +971,7 @@ describe("Milestone 5: PAT Scopes, HMAC Webhooks & Circuit Breaker", { timeout: 
       expect(whCreate1.status).toBe(201);
       expect(whCreate1.headers["x-cache-lookup"]).toBeUndefined();
 
-      // 5. Retry webhook creation -> replays cached 201
+      // 5. Retry webhook creation -> not executed again; the signing secret isn't stored
       const whCreate2 = await request(app)
         .post("/api/v1/webhooks")
         .set("Authorization", `Bearer ${adminToken}`)
@@ -963,9 +979,20 @@ describe("Milestone 5: PAT Scopes, HMAC Webhooks & Circuit Breaker", { timeout: 
         .set("Idempotency-Key", sharedIdempotencyKey)
         .send({ events: ["task.created"], url: "https://example.com/idempotent-hook" });
 
-      expect(whCreate2.status).toBe(201);
-      expect(whCreate2.headers["x-cache-lookup"]).toBe("HIT-IDEMPOTENT");
-      expect(whCreate2.body.data.subscription.id).toBe(whCreate1.body.data.subscription.id);
+      expect(whCreate2.status).toBe(409);
+      expect(whCreate2.body.code).toBe("IDEMPOTENT_REPLAY_SECRET_WITHHELD");
+      const whStoreKeys = await redis.keys(
+        `idempotency:*:POST:/api/v1/webhooks::${sharedIdempotencyKey}`,
+      );
+      expect(whStoreKeys).toHaveLength(1);
+      expect(JSON.parse((await redis.get(whStoreKeys[0]!))!)).not.toHaveProperty("body");
+      const sameUrl = await withTenantTransaction(tenantId, (client) =>
+        client.query<{ count: string }>(
+          "SELECT count(*) FROM webhook_subscriptions WHERE tenant_id = $1 AND url = $2",
+          [tenantId, "https://example.com/idempotent-hook"],
+        ),
+      );
+      expect(Number(sameUrl.rows[0]!.count)).toBe(1);
     });
 
     it("should paginate GET /api/v1/pats and GET /api/v1/webhooks using keyset cursors", async () => {

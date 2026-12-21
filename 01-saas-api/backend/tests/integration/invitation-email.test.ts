@@ -113,13 +113,34 @@ describe("Workspace invitation emails", { timeout: 30000 }, () => {
   });
 
   it("an existing member accepting a new invitation keeps their role and isn't logged as a join", async () => {
-    // The previous test made the invitee a MEMBER; invite them again as ADMIN.
+    // The previous test made the invitee a MEMBER. Inviting a member is refused, so this
+    // covers an invitation created before they joined: lift the membership, invite them as
+    // ADMIN, then put the membership back before they accept.
+    const refused = await request(app)
+      .post(`/api/v1/tenants/${workspaceId}/invitations`)
+      .set("Authorization", `Bearer ${ownerToken}`)
+      .send({ email: inviteeEmail, role: "ADMIN" });
+    expect(refused.status).toBe(409);
+    expect(refused.body.code).toBe("INVITEE_ALREADY_MEMBER");
+
+    await withTenantTransaction(workspaceId, (client) =>
+      client.query(`DELETE FROM tenant_members WHERE tenant_id = $1 AND user_id = $2`, [
+        workspaceId,
+        inviteeId,
+      ]),
+    );
     const created = await request(app)
       .post(`/api/v1/tenants/${workspaceId}/invitations`)
       .set("Authorization", `Bearer ${ownerToken}`)
       .send({ email: inviteeEmail, role: "ADMIN" });
     expect(created.status).toBe(201);
     const invitationId = created.body.data.invitation.id as string;
+    await withTenantTransaction(workspaceId, (client) =>
+      client.query(
+        `INSERT INTO tenant_members (tenant_id, user_id, role) VALUES ($1, $2, 'MEMBER')`,
+        [workspaceId, inviteeId],
+      ),
+    );
 
     const accept = await request(app)
       .post(`/api/v1/invitations/${created.body.data.inviteToken}/accept`)

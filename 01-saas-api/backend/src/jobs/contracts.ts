@@ -22,6 +22,8 @@ export const JobName = {
   EMAIL_VERIFICATION: "email:verification",
   PASSWORD_RESET: "email:password-reset",
   WORKSPACE_INVITATION: "email:workspace-invitation",
+  EMAIL_CHANGE_CONFIRM: "email:email-change-confirm",
+  EMAIL_CHANGE_NOTICE: "email:email-change-notice",
   WEBHOOK_DELIVERY: "webhook:delivery",
 } as const;
 
@@ -68,6 +70,18 @@ export const AuthTokenEmailPayloadSchema = JobMetadataSchema.extend({
   tokenEnvelope: z.string().startsWith("v1:"),
 });
 export type AuthTokenEmailPayload = z.infer<typeof AuthTokenEmailPayloadSchema>;
+
+/**
+ * Tells the account's current address about an email change: when it's requested (the
+ * link went to the new address) and when it's done. Carries no link and no new address.
+ */
+export const EmailChangeNoticePayloadSchema = JobMetadataSchema.extend({
+  userId: z.string().uuid(),
+  email: z.string().email(),
+  name: z.string().min(1),
+  stage: z.enum(["requested", "completed"]),
+});
+export type EmailChangeNoticePayload = z.infer<typeof EmailChangeNoticePayloadSchema>;
 
 /**
  * Outbound Webhook Delivery Job Payload.

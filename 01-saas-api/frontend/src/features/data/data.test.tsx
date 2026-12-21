@@ -36,11 +36,15 @@ function item(overrides: Partial<TrashItem> = {}): TrashItem {
 interface Backend {
   items: TrashItem[];
   restored: string[];
+  /** Keys sent with restores, by item id. */
+  keys: Record<string, string>;
   refuse?: Record<string, Response>;
+  /** Keys another project already uses. */
+  takenKeys?: string[];
 }
 
 function backend(items: TrashItem[] = [], role: WorkspaceRole = "OWNER"): Backend {
-  const state: Backend = { items, restored: [] };
+  const state: Backend = { items, restored: [], keys: {} };
   const ok = (data: unknown) => HttpResponse.json({ status: "success", data });
   server.use(
     http.post("*/api/v1/auth/refresh", () => tokenResponse(makeJwt())),
@@ -50,10 +54,17 @@ function backend(items: TrashItem[] = [], role: WorkspaceRole = "OWNER"): Backen
       ok({ projects: [LIVE], pageInfo: { hasNextPage: false, endCursor: null } }),
     ),
     http.get("*/api/v1/trash", () => ok({ items: state.items })),
-    http.post("*/api/v1/trash/:id/restore", ({ params }) => {
+    http.post("*/api/v1/trash/:id/restore", async ({ params, request }) => {
       const id = String(params.id);
-      const refused = state.refuse?.[id];
-      if (refused) return refused;
+      const text = await request.text();
+      const body = (text ? JSON.parse(text) : {}) as { key?: string };
+      if (body.key) {
+        if (state.takenKeys?.includes(body.key)) return problem(409, "PROJECT_KEY_ALREADY_EXISTS");
+        state.keys[id] = body.key;
+      } else {
+        const refused = state.refuse?.[id];
+        if (refused) return refused;
+      }
       const target = state.items.find((i) => i.id === id);
       state.restored.push(id);
       // A project brings back the tasks deleted with it.
@@ -138,23 +149,46 @@ describe("trash", () => {
   });
 
   it("says why a restore was refused", async () => {
+    const sub = item({ title: "A subtask" });
+    const state = backend([sub]);
+    state.refuse = { [sub.id]: problem(409, "PARENT_TASK_DELETED") };
+    const user = userEvent.setup();
+    renderApp(trashPath);
+
+    const list = within(await screen.findByRole("list", { name: "Trash" }));
+    await user.click(list.getByRole("button", { name: "Restore A subtask" }));
+    expect(await screen.findByText(/Its parent task is in the trash/)).toBeVisible();
+    expect(state.restored).toEqual([]);
+  });
+
+  it("restores a project whose key was taken under a new key", async () => {
     const gone = item({ entityType: "PROJECT", title: "Old site" });
     gone.projectId = gone.id;
-    const sub = item({ title: "A subtask" });
-    const state = backend([gone, sub]);
-    state.refuse = {
-      [gone.id]: problem(409, "PROJECT_KEY_ALREADY_EXISTS"),
-      [sub.id]: problem(409, "PARENT_TASK_DELETED"),
-    };
+    const state = backend([gone]);
+    state.refuse = { [gone.id]: problem(409, "PROJECT_KEY_ALREADY_EXISTS") };
+    state.takenKeys = ["WEB"];
     const user = userEvent.setup();
     renderApp(trashPath);
 
     const list = within(await screen.findByRole("list", { name: "Trash" }));
     await user.click(list.getByRole("button", { name: "Restore Old site" }));
-    expect(await screen.findByText(/a project's key can't be changed/)).toBeVisible();
-    await user.click(list.getByRole("button", { name: "Restore A subtask" }));
-    expect(await screen.findByText(/Its parent task is in the trash/)).toBeVisible();
-    expect(state.restored).toEqual([]);
+    const dialog = within(await screen.findByRole("dialog", { name: "Restore with a new key" }));
+    const key = dialog.getByLabelText("New key");
+    expect(key).toHaveFocus();
+
+    await user.type(key, "web");
+    await user.click(dialog.getByRole("button", { name: "Restore" }));
+    expect(
+      await dialog.findByText(/Another project in this workspace uses this key/),
+    ).toBeVisible();
+
+    await user.clear(key);
+    await user.type(key, "oldweb");
+    await user.click(dialog.getByRole("button", { name: "Restore" }));
+    expect(await screen.findByText("Old site restored")).toBeVisible();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(state.keys).toEqual({ [gone.id]: "OLDWEB" });
+    expect(state.restored).toEqual([gone.id]);
   });
 
   it("shows an empty trash, and keeps admins out of export", async () => {

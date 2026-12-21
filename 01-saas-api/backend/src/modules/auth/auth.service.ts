@@ -38,6 +38,8 @@ import {
 import { authTokenRepository, AuthTokenType } from "./auth-token.repository";
 import { mfaService } from "./mfa.service";
 import { mfaRepository } from "./mfa.repository";
+import { toUserProfileResponse } from "../users/user.service";
+import { type UserProfileResponse } from "../users/user.schema";
 
 const DUMMY_ARGON2_HASH =
   "$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHRzb21lc2FsdA$RdescudvJCsgqlqrcCHtcO3qK3FxIj5dSVWZwTQio6I";
@@ -54,6 +56,8 @@ export interface AuthSessionResult extends AuthResponse {
 export interface TokenRefreshResult {
   accessToken: string;
   rawRefreshToken: string;
+  /** The same profile as GET /users/me: a page load needs no second request for it. */
+  user: UserProfileResponse;
 }
 
 export interface SessionAuthContext {
@@ -171,6 +175,7 @@ export class AuthService {
       authMethod: "password",
       mfa: false,
       authTime: Date.now(),
+      sid: familyId,
     });
 
     return {
@@ -221,6 +226,7 @@ export class AuthService {
       authMethod: context.authMethod,
       mfa: context.mfaVerified,
       authTime: authenticatedAt.getTime(),
+      sid: familyId,
     });
 
     return {
@@ -444,12 +450,14 @@ export class AuthService {
       authMethod: session.auth_method,
       mfa: session.mfa_verified,
       authTime: new Date(session.authenticated_at).getTime(),
+      sid: session.family_id,
     });
 
     authTokenRefreshTotal.inc({ status: "success" });
     return {
       accessToken,
       rawRefreshToken: newRawToken,
+      user: toUserProfileResponse(user, await mfaRepository.isTotpEnabled(user.id)),
     };
   }
 

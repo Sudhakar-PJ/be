@@ -3,7 +3,7 @@ import { uuidv7 } from "uuidv7";
 import { withTenantTransaction } from "../../config/database";
 import { auditService } from "../audit/audit.service";
 import { outboxRelayService } from "../../services/outbox-relay.service";
-import { BadRequestError, NotFoundError } from "../../lib/apiError";
+import { BadRequestError, ConflictError, NotFoundError, ValidationError } from "../../lib/apiError";
 import {
   type CustomFieldDefinitionRecord,
   customFieldRepository,
@@ -13,6 +13,7 @@ import {
 import {
   type CreateCustomFieldInput,
   type CustomFieldDefinitionResponse,
+  type UpdateCustomFieldInput,
 } from "./custom-field.schema";
 
 export type CustomFieldValues = Record<string, unknown>;
@@ -37,6 +38,32 @@ export class CustomFieldService {
             "PROJECT_NOT_FOUND",
           );
         }
+      }
+
+      // One key means one value on a task, so it must be unique across both scopes: a
+      // workspace-wide `env` and a project's `env` would read and write the same value.
+      // The indexes cover each scope alone; the per-workspace lock serialises the check.
+      await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0));`, [
+        `custom_field_key:${tenantId}`,
+      ]);
+      const clash = await client.query<{ project_id: string | null }>(
+        `SELECT project_id FROM custom_field_definitions
+         WHERE tenant_id = $1
+           AND LOWER(field_key) = LOWER($2)
+           AND ($3::uuid IS NULL OR project_id IS NULL OR project_id = $3::uuid)
+         LIMIT 1;`,
+        [tenantId, input.fieldKey, input.projectId ?? null],
+      );
+      const existing = clash.rows[0];
+      if (existing) {
+        throw new ConflictError(
+          existing.project_id === null
+            ? `A workspace-wide field already uses the key '${input.fieldKey}'`
+            : input.projectId
+              ? `This project already has a field with the key '${input.fieldKey}'`
+              : `A project already has a field with the key '${input.fieldKey}', so it can't be workspace-wide`,
+          "CUSTOM_FIELD_KEY_TAKEN",
+        );
       }
 
       const created = await this.repo.create(
@@ -77,6 +104,55 @@ export class CustomFieldService {
   ): Promise<CustomFieldDefinitionResponse[]> {
     const rows = await this.repo.listApplicable(tenantId, projectId);
     return rows.map(toCustomFieldResponse);
+  }
+
+  async updateDefinition(
+    tenantId: string,
+    id: string,
+    input: UpdateCustomFieldInput,
+    actorId: string | null,
+  ): Promise<CustomFieldDefinitionResponse> {
+    return withTenantTransaction(tenantId, async (client) => {
+      const current = await this.repo.findByIdForUpdate(tenantId, id, client);
+      if (!current) {
+        throw new NotFoundError(
+          `Custom field definition '${id}' was not found in this workspace`,
+          "CUSTOM_FIELD_NOT_FOUND",
+        );
+      }
+
+      if (input.options !== undefined) {
+        if (current.field_type !== "DROPDOWN" && current.field_type !== "MULTI_SELECT") {
+          throw new ValidationError("Validation failed", [
+            {
+              field: "body.options",
+              message: "options is only allowed for DROPDOWN and MULTI_SELECT fields",
+            },
+          ]);
+        }
+        const removed = (current.options_json ?? []).filter((o) => !input.options!.includes(o));
+        if (removed.length > 0) {
+          const inUse = await this.repo.optionsInUse(current, removed, client);
+          if (inUse.length > 0) {
+            throw new ConflictError(
+              `Tasks still use ${inUse.map((o) => `'${o}'`).join(", ")}. Change those tasks first, or keep the option.`,
+              "CUSTOM_FIELD_OPTION_IN_USE",
+            );
+          }
+        }
+      }
+
+      const updated = await this.repo.update(tenantId, id, input, client);
+      await auditService.recordInTransaction(client, {
+        tenantId,
+        actorId,
+        action: "custom_field.updated",
+        resourceType: "custom_field",
+        resourceId: id,
+        payload: { fieldKey: current.field_key, changed: Object.keys(input) },
+      });
+      return toCustomFieldResponse(updated);
+    }).finally(() => outboxRelayService.kick());
   }
 
   async deleteDefinition(tenantId: string, id: string, actorId: string | null): Promise<void> {

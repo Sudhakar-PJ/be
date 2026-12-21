@@ -37,7 +37,10 @@ export function AccessTokens({ workspaceId }: { workspaceId: string }) {
   const members = useWorkspaceMembers(workspaceId);
   const meId = useMe().data?.id;
   // Owners and admins see everyone's tokens; members only their own (the API filters).
-  const admin = !!useCurrentWorkspace()?.can.admin;
+  const workspace = useCurrentWorkspace();
+  const admin = !!workspace?.can.admin;
+  // Viewers can't make tokens (a token can't do more than its maker), only revoke their own.
+  const canCreate = !!workspace?.can.edit;
   // The raw token of the one just created: component state only, dropped on "Done".
   const [secret, setSecret] = useState<string | null>(null);
   const [revoking, setRevoking] = useState<Pat | null>(null);
@@ -68,12 +71,14 @@ export function AccessTokens({ workspaceId }: { workspaceId: string }) {
               : "Your tokens, for scripts and other apps calling the API. A token can never do more than you can in this workspace."}
           </p>
         </div>
-        <CreateTokenDialog workspaceId={workspaceId} admin={admin} reveal={setSecret}>
-          <Button ref={newButton}>
-            <PlusIcon data-icon="inline-start" />
-            New token
-          </Button>
-        </CreateTokenDialog>
+        {canCreate && (
+          <CreateTokenDialog workspaceId={workspaceId} admin={admin} reveal={setSecret}>
+            <Button ref={newButton}>
+              <PlusIcon data-icon="inline-start" />
+              New token
+            </Button>
+          </CreateTokenDialog>
+        )}
       </div>
 
       {pats.isPending ? (
@@ -85,7 +90,9 @@ export function AccessTokens({ workspaceId }: { workspaceId: string }) {
           <EmptyHeader>
             <EmptyTitle>{admin ? "No access tokens" : "You have no access tokens"}</EmptyTitle>
             <EmptyDescription>
-              Make one when a script or another app needs to reach this workspace.
+              {canCreate
+                ? "Make one when a script or another app needs to reach this workspace."
+                : "Viewers can't make access tokens. Ask an owner for a member role if a script needs one."}
             </EmptyDescription>
           </EmptyHeader>
         </Empty>

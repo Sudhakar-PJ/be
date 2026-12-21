@@ -88,7 +88,8 @@ comes up, in plain words.
         arrive, then a `[RESOLVED]` one after restarting it.
 - [ ] **Backups.** Confirm the chosen Neon plan's point-in-time restore window. If you
       self-host Postgres, build and test backups (see step 6).
-- [ ] *(Optional)* Error tracking, such as Sentry's free tier.
+- [x] *(Optional)* Error tracking → **none for now** (decided 2026-12-21, M16 part 6).
+      Decide again at the production move (step P7).
 - [x] **Independent code review of the unreviewed work.** *(done 2026-12-06: 9 findings,
       all fixed; adds migration 030.)* Run `/code-review` on
       **`3fa0df3..HEAD`**. That range covers:
@@ -318,6 +319,7 @@ fails if a route is undocumented. **Both are public by default, in every environ
 - [ ] Off-site backup storage (Backblaze B2 / Cloudflare R2 / Hetzner Storage Box) → _______
 - [ ] Monitoring: bare minimum / Grafana Cloud with Alloy (recommended before real users) → _______
 - [ ] Public API docs (`/docs`, `/openapi.json`) in production: public / disabled / behind auth → _______
+- [ ] Frontend error tracking: Sentry (hosted) / self-hosted GlitchTip (Sentry-compatible, on the production box next to Grafana) / none → _none until the production move (decided 2026-12-21); decide at step P7_
 
 ---
 
@@ -479,3 +481,7 @@ customer frontend reaches staging (its Phase 9), before production if possible.
 - [ ] **P5.** Add production to the deploy workflow, ideally with a manual approval step.
 - [ ] **P6.** Write a short runbook covering how to roll back (redeploy the previous image
       tag, `npm run migrate:down`), how to restore the database, and how to rotate secrets.
+- [ ] **P7.** Decide frontend error tracking (see "Decisions to make"). If one is chosen: load
+      its SDK after the first render, strip tokens from URLs and bodies (invitation, reset
+      and verify links carry them), send nothing without a DSN, and allow its host in the
+      CSP `connect-src`.

@@ -2,6 +2,7 @@ import { useInfiniteQuery, useMutation, type UseMutationOptions } from "@tanstac
 import { useRouteContext } from "@tanstack/react-router";
 
 import { unwrap } from "@/lib/api/client";
+import { retryIdempotentWrite } from "@/lib/api/retry";
 import type { ApiProblem } from "@/lib/api/problem";
 import { qk } from "@/lib/api/query-keys";
 import {
@@ -78,22 +79,27 @@ export interface WebhookInput {
 
 /*
  * Create and rotate hand the signing secret to `reveal`, outside the mutation's result (the
- * mutation cache keeps results for minutes). No Idempotency-Key on create: the API caches a
- * keyed response, secret included, for 24 hours.
+ * mutation cache keeps results for minutes). One Idempotency-Key per dialog opening on
+ * create; the API keeps only the outcome, never the secret, so a retry of a create that
+ * succeeded answers 409 IDEMPOTENT_REPLAY_SECRET_WITHHELD.
  */
 export function useCreateWebhook(
   workspaceId: string,
   reveal: (secret: string) => void,
-  options: Options<Webhook, WebhookInput>,
+  options: Options<Webhook, { values: WebhookInput; idempotencyKey: string }>,
 ) {
   const { api, queryClient } = useRoot();
   return useMutation({
+    retry: retryIdempotentWrite,
     ...options,
-    mutationFn: async (body) => {
+    mutationFn: async ({ values, idempotencyKey }) => {
       const { secret, ...webhook } = readBody(
         webhookWithSecretResponse,
         await unwrap<unknown>(
-          api.POST("/api/v1/webhooks", { params: { header: tenant(workspaceId) }, body }),
+          api.POST("/api/v1/webhooks", {
+            params: { header: { ...tenant(workspaceId), "Idempotency-Key": idempotencyKey } },
+            body: values,
+          }),
         ),
       ).data.subscription;
       reveal(secret);

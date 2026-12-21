@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { ExternalLinkIcon } from "lucide-react";
-import type { ReactNode, Ref } from "react";
+import { lazy, Suspense, type ReactNode, type Ref } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -12,8 +12,14 @@ import {
 } from "@/components/ui/sheet";
 import type { Project } from "@/lib/api/responses";
 
-import { TaskDetail } from "./task-detail";
+import { TaskDetailSkeleton } from "./task-detail-skeleton";
 import { TaskName } from "./task-name";
+
+// The editor (and the form code it brings) loads when a task is first opened, not with the
+// list or board. Hovering or focusing a task link starts the download early.
+const loadTaskDetail = () => import("./task-detail");
+const TaskDetail = lazy(() => loadTaskDetail().then((m) => ({ default: m.TaskDetail })));
+const preloadTaskDetail = () => void loadTaskDetail();
 
 /**
  * Opens a task in the side sheet over the current view, list or board (the `task` search
@@ -40,6 +46,8 @@ export function SheetTaskLink({
       search={(prev: Record<string, unknown>) => ({ ...prev, task: taskId })}
       className={className}
       aria-describedby={describedBy}
+      onPointerEnter={preloadTaskDetail}
+      onFocus={preloadTaskDetail}
       // A link's native drag would fight the board's.
       draggable={false}
     >
@@ -86,24 +94,26 @@ export function TaskSheet({
         </SheetHeader>
         <div className="flex-1 overflow-y-auto px-4 pt-4">
           {taskId && (
-            <TaskDetail
-              workspaceId={workspaceId}
-              project={project}
-              taskId={taskId}
-              TaskLink={SheetTaskLink}
-              onDeleted={onClose}
-              actions={
-                <Button asChild variant="ghost" size="sm">
-                  <Link
-                    to="/w/$workspaceId/projects/$projectId/tasks/$taskId"
-                    params={{ workspaceId, projectId: project.id, taskId }}
-                  >
-                    <ExternalLinkIcon data-icon="inline-start" />
-                    <span className="sr-only sm:not-sr-only">Open as page</span>
-                  </Link>
-                </Button>
-              }
-            />
+            <Suspense fallback={<TaskDetailSkeleton />}>
+              <TaskDetail
+                workspaceId={workspaceId}
+                project={project}
+                taskId={taskId}
+                TaskLink={SheetTaskLink}
+                onDeleted={onClose}
+                actions={
+                  <Button asChild variant="ghost" size="sm">
+                    <Link
+                      to="/w/$workspaceId/projects/$projectId/tasks/$taskId"
+                      params={{ workspaceId, projectId: project.id, taskId }}
+                    >
+                      <ExternalLinkIcon data-icon="inline-start" />
+                      <span className="sr-only sm:not-sr-only">Open as page</span>
+                    </Link>
+                  </Button>
+                }
+              />
+            </Suspense>
           )}
         </div>
       </SheetContent>

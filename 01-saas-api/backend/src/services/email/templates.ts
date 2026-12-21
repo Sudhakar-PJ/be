@@ -25,7 +25,9 @@ export type EmailTemplateName =
   | "email-verification"
   | "password-reset"
   | "workspace-invitation"
-  | "task-assigned";
+  | "task-assigned"
+  | "email-change-confirm"
+  | "email-change-notice";
 
 // ---------------------------------------------------------------------------------------
 // Helpers
@@ -287,6 +289,77 @@ export function renderPasswordResetEmail(
       brand,
       reason,
     ),
+  };
+}
+
+export function renderEmailChangeConfirmEmail(
+  brand: BrandConfig,
+  data: { name: string; token: string; expiresInHours: number },
+): RenderedEmail {
+  const name = firstName(data.name);
+  const url = appLink(brand, "/confirm-email-change", { token: data.token });
+  const expiry = `${data.expiresInHours} hours`;
+  const reason = `You're receiving this because someone asked to use this address for a ${brand.appName} account.`;
+  return {
+    subject: `Confirm your new ${subjectSafe(brand.appName)} email address`,
+    html: layout({
+      brand,
+      preheader: `Confirm this address to finish changing your email. The link expires in ${expiry}.`,
+      heading: "Confirm your new email address",
+      paragraphs: [
+        `Hi ${escapeHtml(name)},`,
+        `Confirm that you want to use this address to sign in to ${escapeHtml(brand.appName)}. Your account keeps its old address until you do.`,
+      ],
+      action: { label: "Confirm new address", url },
+      note: `This link expires in ${escapeHtml(expiry)} and can only be used once. <strong>If you didn't ask for this, ignore this email.</strong> Nothing changes without this link.`,
+      reason,
+    }),
+    text: textBody(
+      [
+        `Hi ${name},`,
+        "",
+        `Confirm that you want to use this address to sign in to ${brand.appName}:`,
+        url,
+        "",
+        "Your account keeps its old address until you do.",
+        `The link expires in ${expiry} and can only be used once.`,
+        "If you didn't ask for this, ignore this email. Nothing changes without this link.",
+      ],
+      brand,
+      reason,
+    ),
+  };
+}
+
+export function renderEmailChangeNoticeEmail(
+  brand: BrandConfig,
+  data: { name: string; stage: "requested" | "completed" },
+): RenderedEmail {
+  const name = firstName(data.name);
+  const reason = `You're receiving this because it's the address on your ${brand.appName} account.`;
+  const requested = data.stage === "requested";
+  const heading = requested
+    ? "Your email address is being changed"
+    : "Your email address was changed";
+  const body = requested
+    ? "Someone asked to change the email address on your account. We sent a confirmation link to the new address; until it's used, your account keeps this one."
+    : "The email address on your account was changed. From now on, sign in with the new address. This address will no longer get messages about your account.";
+  const warning = requested
+    ? "If this wasn't you, change your password now: whoever did it knows it."
+    : "If this wasn't you, reset your password right away and contact your workspace owner.";
+  return {
+    subject: requested
+      ? `Your ${subjectSafe(brand.appName)} email address is being changed`
+      : `Your ${subjectSafe(brand.appName)} email address was changed`,
+    html: layout({
+      brand,
+      preheader: body,
+      heading,
+      paragraphs: [`Hi ${escapeHtml(name)},`, escapeHtml(body)],
+      note: `<strong>${escapeHtml(warning)}</strong>`,
+      reason,
+    }),
+    text: textBody([`Hi ${name},`, "", body, "", warning], brand, reason),
   };
 }
 

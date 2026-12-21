@@ -1,7 +1,9 @@
 import { z } from "zod";
 
+import { paginationQueryFields } from "../../lib/pagination";
+
 // Project Key regex: uppercase alphanumeric (e.g. "PRJ", "CORE2")
-const PROJECT_KEY_REGEX = /^[A-Z0-9]{2,10}$/;
+export const PROJECT_KEY_REGEX = /^[A-Z0-9]{2,10}$/;
 
 export const createProjectSchema = z.object({
   body: z.object({
@@ -52,6 +54,24 @@ export const updateProjectSchema = z.object({
       message: "At least one field (name or description) must be provided for update",
     }),
 });
+
+/** GET /projects: newest first, optionally one status and a name or key search. */
+export const listProjectsSchema = z.object({
+  query: z.object({
+    ...paginationQueryFields,
+    status: z.enum(["ACTIVE", "ARCHIVED"]).optional(),
+    q: z.string().trim().min(1).max(100).optional(),
+  }),
+});
+
+export type ListProjectsQuery = z.infer<typeof listProjectsSchema>["query"];
+
+export interface ProjectListOptions {
+  cursor?: string | undefined;
+  limit?: number | undefined;
+  status?: "ACTIVE" | "ARCHIVED" | undefined;
+  q?: string | undefined;
+}
 
 export const projectIdParamSchema = z.object({
   params: z.object({

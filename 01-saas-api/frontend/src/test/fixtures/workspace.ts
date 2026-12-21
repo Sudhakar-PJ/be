@@ -1,6 +1,6 @@
 import type { WorkspaceRole } from "@/lib/api/responses";
 
-/** A GET /tenants row as the backend sends it today: snake_case, with the user's role. */
+/** A GET /tenants item: a workspace with the user's role. */
 export function workspaceRow(
   overrides: Partial<{ id: string; name: string; slug: string; role: WorkspaceRole }> = {},
 ) {
@@ -8,12 +8,13 @@ export function workspaceRow(
     id: "0190c7e0-0000-7000-8000-0000000000w1",
     name: "Harbor Labs",
     slug: "harbor-labs",
-    avatar_url: null,
-    enforce_2fa: false,
-    sso_required: false,
-    deleted_at: null,
-    created_at: "2026-11-02T09:30:00.000Z",
-    updated_at: "2026-11-02T09:30:00.000Z",
+    avatarUrl: null,
+    enforce2fa: false,
+    ssoRequired: false,
+    allowedSsoDomains: [] as string[],
+    membersCanCreateTokens: true,
+    createdAt: "2026-11-02T09:30:00.000Z",
+    updatedAt: "2026-11-02T09:30:00.000Z",
     role: "OWNER" as WorkspaceRole,
     ...overrides,
   };

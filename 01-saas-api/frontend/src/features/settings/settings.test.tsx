@@ -34,7 +34,7 @@ function backend({
 }: {
   role?: WorkspaceRole;
   fields?: CustomField[];
-  policies?: { enforce_2fa?: boolean; sso_required?: boolean };
+  policies?: { enforce2fa?: boolean; ssoRequired?: boolean };
 } = {}): Backend {
   const state: Backend = {
     workspace: { ...workspaceRow({ role }), ...policies },
@@ -168,7 +168,7 @@ describe("workspace settings: general", () => {
   });
 
   it("shows the security policies read-only", async () => {
-    backend({ policies: { enforce_2fa: true } });
+    backend({ policies: { enforce2fa: true } });
     renderApp(general);
 
     const policies = within(await screen.findByRole("region", { name: "Security" }));
@@ -260,7 +260,7 @@ describe("workspace settings: custom fields", () => {
 
   it("checks options and shows the server's key clash on the key", async () => {
     const state = backend();
-    state.fail = () => problem(409, "RESOURCE_CONFLICT");
+    state.fail = () => problem(409, "CUSTOM_FIELD_KEY_TAKEN");
     const user = userEvent.setup();
     renderApp(fieldsPath);
 

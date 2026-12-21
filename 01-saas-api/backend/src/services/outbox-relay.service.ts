@@ -4,6 +4,8 @@ import { auditService } from "../modules/audit/audit.service";
 import { type CreateAuditLogInput } from "../modules/audit/audit.types";
 import { type TaskAssignedPayload, type WelcomeEmailPayload } from "../jobs/contracts";
 import {
+  enqueueEmailChangeConfirmEmail,
+  enqueueEmailChangeNoticeEmail,
   enqueuePasswordResetEmail,
   enqueueWorkspaceInvitationEmail,
   enqueueTaskAssignedNotification,
@@ -22,7 +24,11 @@ import {
   type WebhookDispatcherService,
 } from "./webhook-dispatcher.service";
 import { outboxEventsFailedTotal } from "../metrics/queue.metrics";
-import { AuthTokenEmailPayload, type WorkspaceInvitationPayload } from "../jobs/contracts";
+import {
+  AuthTokenEmailPayload,
+  type EmailChangeNoticePayload,
+  type WorkspaceInvitationPayload,
+} from "../jobs/contracts";
 
 const RELAY_ENQUEUE_TIMEOUT_MS = 2000;
 /**
@@ -246,6 +252,18 @@ export class OutboxRelayService {
       case "job.password_reset": {
         const payload = event.payload as unknown as AuthTokenEmailPayload;
         await enqueuePasswordResetEmail(payload, { jobId: event.id });
+        break;
+      }
+
+      case "job.email_change_confirm": {
+        const payload = event.payload as unknown as AuthTokenEmailPayload;
+        await enqueueEmailChangeConfirmEmail(payload, { jobId: event.id });
+        break;
+      }
+
+      case "job.email_change_notice": {
+        const payload = event.payload as unknown as EmailChangeNoticePayload;
+        await enqueueEmailChangeNoticeEmail(payload, { jobId: event.id });
         break;
       }
 

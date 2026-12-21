@@ -1,8 +1,10 @@
+import { ForbiddenError } from "../../lib/apiError";
 import { type Request, type Response } from "express";
 import { type TenantRole } from "../../types/express";
 import {
   type CreateInvitationInput,
   type CreateTenantInput,
+  type UpdateSecurityPolicyInput,
   type UpdateTenantInput,
 } from "./tenant.schema";
 import { tenantService, TenantService } from "./tenant.service";
@@ -32,6 +34,20 @@ export class TenantController {
       req.tenant!.id,
       req.body as UpdateTenantInput,
       req.user!.id,
+    );
+    res.status(200).json({ status: "success", data: { tenant } });
+  }
+
+  async updateSecurityPolicy(req: Request, res: Response): Promise<void> {
+    const tenant = await this.service.updateSecurityPolicy(
+      req.tenant!.id,
+      req.body as UpdateSecurityPolicyInput,
+      {
+        id: req.user!.id,
+        email: req.user!.email,
+        mfaVerified: req.auth?.mfaVerified === true,
+        authMethod: req.auth?.authMethod,
+      },
     );
     res.status(200).json({ status: "success", data: { tenant } });
   }
@@ -90,8 +106,25 @@ export class TenantController {
   }
 
   async removeMember(req: Request, res: Response): Promise<void> {
-    await this.service.removeMember(req.tenant!.id, req.params.userId as string, req.user!.id);
+    const targetUserId = req.params.userId as string;
+    // Owners remove anyone; everyone else can only leave (remove themselves).
+    if (targetUserId !== req.user!.id && req.tenant!.role !== "OWNER") {
+      throw new ForbiddenError(
+        "Only owners can remove other members. You can leave the workspace yourself.",
+        "INSUFFICIENT_PERMISSIONS",
+      );
+    }
+    await this.service.removeMember(req.tenant!.id, targetUserId, req.user!.id);
     res.status(204).send();
+  }
+
+  async resendInvitation(req: Request, res: Response): Promise<void> {
+    const result = await this.service.resendInvitation(
+      req.tenant!.id,
+      req.params.inviteId as string,
+      req.user!.id,
+    );
+    res.status(200).json({ status: "success", data: result });
   }
 
   async transferOwnership(req: Request, res: Response): Promise<void> {
@@ -119,9 +152,11 @@ export class TenantController {
     res.status(200);
     res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
     res.setHeader("Content-Encoding", "gzip");
+    // Content-Encoding: gzip means clients unzip on the way in: what lands on disk is plain
+    // NDJSON, so the name says .ndjson.
     res.setHeader(
       "Content-Disposition",
-      `attachment; filename="workspace-${tenantId}-export.ndjson.gz"`,
+      `attachment; filename="workspace-${tenantId}-export.ndjson"`,
     );
 
     const gzip = createGzip();
@@ -155,7 +190,8 @@ export class TenantController {
     const streamTable = async (
       entityType: "project" | "task" | "audit_log",
       tableName: "projects" | "tasks" | "audit_logs",
-    ): Promise<void> => {
+    ): Promise<number> => {
+      let count = 0;
       let lastCreatedAt: string | null = null;
       let lastId: string | null = null;
 
@@ -184,22 +220,28 @@ export class TenantController {
         if (rows.length === 0) break;
 
         for (const row of rows) {
-          if (aborted) return;
+          if (aborted) return count;
           const { cursor_ts, ...data } = row;
           await writeChunk(`${JSON.stringify({ type: entityType, data })}
 `);
           lastCreatedAt = cursor_ts;
           lastId = row.id;
+          count++;
         }
 
         if (rows.length < batchSize) break;
       }
+      return count;
     };
 
     try {
-      await streamTable("project", "projects");
-      await streamTable("task", "tasks");
-      await streamTable("audit_log", "audit_logs");
+      const counts = {
+        project: await streamTable("project", "projects"),
+        task: await streamTable("task", "tasks"),
+        audit_log: await streamTable("audit_log", "audit_logs"),
+      };
+      // The last line: a file without it was cut off, even if it ends cleanly between lines.
+      if (!aborted) await writeChunk(`${JSON.stringify({ type: "end", counts })}\n`);
     } catch (err) {
       // Headers are already sent; the only honest signal left is a truncated stream.
       gzip.destroy();

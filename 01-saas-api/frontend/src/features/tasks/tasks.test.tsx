@@ -421,6 +421,8 @@ describe("new task", () => {
     await screen.findByText("No tasks yet");
     await user.click(screen.getAllByRole("button", { name: "New task" })[0] as HTMLElement);
     const dialog = await screen.findByRole("dialog", { name: "New task" });
+    // The form loads on demand; once there, it takes focus.
+    expect(await within(dialog).findByLabelText("Title")).toHaveFocus();
     return { state, user, dialog };
   }
 
@@ -499,6 +501,15 @@ describe("new task", () => {
 
     await screen.findByText("API-1 created");
     expect(state.creates[0]?.body.customFieldValues).toEqual({ regions: ["eu", "us"], points: 5 });
+  });
+
+  it("says so when the project was archived while the form was open", async () => {
+    const { state, user, dialog } = await openCreate();
+    state.create = () => problem(409, "PROJECT_ARCHIVED");
+
+    await user.type(within(dialog).getByLabelText("Title"), "Late idea");
+    await user.click(within(dialog).getByRole("button", { name: "Create task" }));
+    expect(await within(dialog).findByText(/archived while the form was open/)).toBeVisible();
   });
 
   it("puts INVALID_ASSIGNEE on the assignee field", async () => {

@@ -127,6 +127,13 @@ Code shape: [references/fixtures.md](references/fixtures.md).
   keyboard drag ignores an arrow pressed in the frame after pick-up: after each key, wait for
   the announcement (`expect(page.getByText("Over In review.")).toBeAttached()`), not a
   timeout. ("Picked up…" is replaced at once by "Over <column>.")
+- Toasts stack in the bottom-right corner over the page, and Sonner pauses them while the
+  pointer rests on them. A click on a control under them (a row's "More actions" after a few
+  saves) then waits forever. Open row menus and pick items by keyboard
+  (`locator.press("Enter")`), as `tests/members/manage.spec.ts` does.
+- A sheet or dialog named after its content (the task sheet: "API-1 <title>") changes name
+  when that content is saved: match the part that stays (`/Rotate JWT signing keys/`), not
+  the whole name.
 - An API login in the test (`page.request.post('/api/v1/auth/login')`) leaves the refresh
   cookie in the browser: the app starts signed in, so don't then expect the login form.
 

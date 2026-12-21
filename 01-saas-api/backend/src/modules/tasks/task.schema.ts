@@ -119,6 +119,18 @@ export const updateTaskSchema = z.object({
       estimatedHours: z.number().min(0).max(9999.99).nullable().optional(),
       loggedHours: z.number().min(0).max(9999.99).optional(),
       customFieldValues: z.record(z.string(), z.unknown()).optional(),
+      /**
+       * Where the card goes in its board column (the new one, when status changes too): right
+       * after `above`, right before `below`. Either may be left out to mean "whatever is next
+       * to the other one"; both null puts it at the top.
+       */
+      boardPlacement: z
+        .object({
+          above: z.string().uuid("Invalid task ID").nullable().optional(),
+          below: z.string().uuid("Invalid task ID").nullable().optional(),
+        })
+        .strict()
+        .optional(),
     })
     .refine(
       (data) => {
@@ -152,12 +164,38 @@ export const taskIdParamSchema = z.object({
 });
 
 // 4. Keyset Query Parameter Schema (Multi-Dimensional Filtering)
+/**
+ * One value or several: `status=TODO,IN_PROGRESS` (or the parameter repeated). Order and
+ * duplicates don't matter.
+ */
+function enumList<const T extends readonly [string, ...string[]]>(values: T) {
+  return z
+    .union([z.string(), z.array(z.string())])
+    .transform((raw) =>
+      (Array.isArray(raw) ? raw : [raw])
+        .flatMap((part) => part.split(","))
+        .map((part) => part.trim())
+        .filter((part) => part.length > 0),
+    )
+    .pipe(z.array(z.enum(values)).min(1).max(values.length))
+    .transform((list) => [...new Set(list)]);
+}
+
+/** How GET /tasks orders its pages. Each has its own cursor. */
+export const TASK_SORTS = ["newest", "oldest", "priority", "dueDate", "updated", "board"] as const;
+export type TaskSort = (typeof TASK_SORTS)[number];
+
 export const listTasksQuerySchema = z.object({
   query: z.object({
     projectId: z.string().uuid("Invalid project ID").optional(),
-    status: z.enum(TASK_STATUSES).optional(),
-    priority: z.enum(TASK_PRIORITIES).optional(),
-    issueType: z.enum(ISSUE_TYPES).optional(),
+    status: enumList(TASK_STATUSES).optional(),
+    priority: enumList(TASK_PRIORITIES).optional(),
+    issueType: enumList(ISSUE_TYPES).optional(),
+    sort: z.enum(TASK_SORTS).default("newest"),
+    includeTotal: z
+      .enum(["true", "false"])
+      .transform((v) => v === "true")
+      .default("false"),
     parentTaskId: z.string().uuid("Invalid parent task ID").optional(),
     assignee: z
       .string()
@@ -193,6 +231,28 @@ export const listTasksQuerySchema = z.object({
 export type CreateTaskInput = z.infer<typeof createTaskSchema>["body"];
 export type UpdateTaskInput = z.infer<typeof updateTaskSchema>["body"];
 export type ListTasksQuery = z.infer<typeof listTasksQuerySchema>["query"];
+
+/**
+ * GET /tasks/board: the first page of every status column of one project, in board order,
+ * with the list's other filters. Later pages: GET /tasks?status=<column>&sort=board&cursor=.
+ */
+export const boardQuerySchema = z.object({
+  query: listTasksQuerySchema.shape.query
+    .omit({
+      projectId: true,
+      status: true,
+      sort: true,
+      includeTotal: true,
+      cursor: true,
+      limit: true,
+    })
+    .extend({
+      projectId: z.string().uuid("Invalid project ID"),
+      limit: z.coerce.number().int().min(1).max(50).default(20),
+    }),
+});
+
+export type BoardQuery = z.infer<typeof boardQuerySchema>["query"];
 
 export interface TaskResponse {
   id: string;

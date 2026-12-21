@@ -21,13 +21,13 @@ export function project(overrides: Partial<Project> = {}): Project {
   };
 }
 
-/** A workspace or project member row as the backend sends it today (snake_case). */
+/** A workspace or project member, as the API sends it. */
 export function memberRow(userId: string, fullName: string, role: string) {
   return {
-    user_id: userId,
+    userId,
     email: `${fullName.toLowerCase().replace(/\s+/g, ".")}@harborlabs.dev`,
-    full_name: fullName,
+    fullName,
     role,
-    created_at: "2026-11-02T09:30:00.000Z",
+    createdAt: "2026-11-02T09:30:00.000Z",
   };
 }

@@ -100,6 +100,28 @@ export function useRevokeInvitation(
   });
 }
 
+/** A new link and a fresh week; the old link stops working. Admins and owners. */
+export function useResendInvitation(
+  workspaceId: string,
+  options: Options<void, { inviteId: string }> = {},
+) {
+  const { api, queryClient } = useRoot();
+  return useMutation({
+    ...options,
+    mutationFn: async ({ inviteId }) => {
+      await unwrap(
+        api.POST("/api/v1/tenants/{id}/invitations/{inviteId}/resend", {
+          params: { path: { id: workspaceId, inviteId } },
+        }),
+      );
+    },
+    onSettled: async (...args) => {
+      await queryClient.invalidateQueries({ queryKey: qk.invitations(workspaceId) });
+      await options.onSettled?.(...args);
+    },
+  });
+}
+
 /** Owners only. Changing your own role changes what you can do: the role is refetched. */
 export function useChangeRole(
   workspaceId: string,
@@ -126,7 +148,7 @@ export function useChangeRole(
   });
 }
 
-/** Owners only; an owner removing themselves leaves the workspace (the caller moves on). */
+/** Owners remove anyone; anyone removes themselves to leave (the caller moves on). */
 export function useRemoveMember(
   workspaceId: string,
   options: Options<void, { userId: string; self: boolean }>,

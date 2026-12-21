@@ -19,12 +19,13 @@ export const Route = createFileRoute("/_app/w/$workspaceId/settings")({
 
 // The project tabs' look (List, Board, About).
 const tab =
-  "-mb-px inline-flex h-9 shrink-0 items-center border-b-2 border-transparent px-1 text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:rounded-sm focus-visible:ring-3 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none data-[status=active]:border-primary data-[status=active]:font-medium data-[status=active]:text-foreground";
+  "-mb-px inline-flex h-9 shrink-0 items-center border-b-2 border-transparent px-1 text-sm text-muted-foreground hover:text-foreground focus-visible:rounded-sm focus-visible:ring-3 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none data-[status=active]:border-primary data-[status=active]:font-medium data-[status=active]:text-foreground";
 
 /**
- * Workspace settings: owners and admins, and members for the pages marked openToMembers (their
- * own access tokens). The role is read live, so someone who lowers their own role here sees the
- * page close behind them.
+ * Workspace settings: owners and admins, and everyone else for the pages marked openToMembers
+ * (their own access tokens: members make and revoke them, viewers only revoke the ones they made
+ * before their role was lowered). The role is read live, so someone who lowers their own role
+ * here sees the page close behind them.
  */
 function SettingsLayout() {
   const { workspaceId } = Route.useParams();
@@ -33,15 +34,6 @@ function SettingsLayout() {
     select: (matches) => matches.some((match) => match.staticData.openToMembers),
   });
   if (!workspace) return <Skeleton className="h-8 w-64" />;
-  if (!workspace.can.edit) {
-    return (
-      <Closed
-        workspaceId={workspaceId}
-        title="Only owners, admins and members can open settings"
-        description={`Ask an owner of ${workspace.name} if you need a role that can make access tokens or manage members.`}
-      />
-    );
-  }
   return (
     <div className="flex flex-col gap-6">
       <SettingsNav workspaceId={workspaceId} admin={workspace.can.admin} own={workspace.can.own} />

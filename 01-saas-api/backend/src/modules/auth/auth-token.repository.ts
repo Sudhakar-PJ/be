@@ -1,7 +1,7 @@
 import { type PoolClient } from "pg";
 import { pool } from "../../config/database";
 
-export type AuthTokenType = "EMAIL_VERIFICATION" | "PASSWORD_RESET";
+export type AuthTokenType = "EMAIL_VERIFICATION" | "PASSWORD_RESET" | "EMAIL_CHANGE";
 
 export interface AuthTokenRecord {
   id: string;
@@ -19,6 +19,8 @@ export interface CreateAuthTokenInput {
   tokenHash: string;
   type: AuthTokenType;
   expiresAt: Date;
+  /** EMAIL_CHANGE only: the address the link was sent to. */
+  newEmail?: string | undefined;
 }
 
 export class AuthTokenRepository {
@@ -39,10 +41,17 @@ export class AuthTokenRepository {
   async create(input: CreateAuthTokenInput, client?: PoolClient): Promise<AuthTokenRecord> {
     const db = client ?? pool;
     const result = await db.query<AuthTokenRecord>(
-      `INSERT INTO auth_tokens (id, user_id, token_hash, type, expires_at)
-       VALUES ($1, $2, $3, $4, $5)
+      `INSERT INTO auth_tokens (id, user_id, token_hash, type, expires_at, new_email)
+       VALUES ($1, $2, $3, $4, $5, $6)
        RETURNING id, user_id, token_hash, type, expires_at, used_at, created_at;`,
-      [input.id, input.userId, input.tokenHash, input.type, input.expiresAt],
+      [
+        input.id,
+        input.userId,
+        input.tokenHash,
+        input.type,
+        input.expiresAt,
+        input.newEmail ?? null,
+      ],
     );
     const row = result.rows[0];
     if (!row) {
@@ -58,16 +67,16 @@ export class AuthTokenRepository {
     tokenHash: string,
     type: AuthTokenType,
     client?: PoolClient,
-  ): Promise<{ id: string; user_id: string } | null> {
+  ): Promise<{ id: string; user_id: string; new_email: string | null } | null> {
     const db = client ?? pool;
-    const result = await db.query<{ id: string; user_id: string }>(
+    const result = await db.query<{ id: string; user_id: string; new_email: string | null }>(
       `UPDATE auth_tokens
        SET used_at = CURRENT_TIMESTAMP
        WHERE token_hash = $1
          AND type = $2
          AND used_at IS NULL
          AND expires_at > CURRENT_TIMESTAMP
-       RETURNING id, user_id;`,
+       RETURNING id, user_id, new_email;`,
       [tokenHash, type],
     );
     return result.rows[0] ?? null;

@@ -35,9 +35,9 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
-import { applyServerErrors } from "@/lib/forms";
+import { applyServerErrors, type CodeMessages } from "@/lib/forms";
 
-import { ACCESS_LABEL, tokenAreas, toScopes, type Access } from "./scopes";
+import { ACCESS_LABEL, tokenAreas, toScopes } from "./scopes";
 import { useCreatePat } from "./tokens-api";
 
 const EXPIRY = { "30": "30 days", "90": "90 days", "365": "1 year", never: "Never" } as const;
@@ -107,6 +107,13 @@ export function CreateTokenDialog({
   );
 }
 
+const MESSAGES: CodeMessages<Values> = {
+  // A retry after the reply was lost: the token exists, but its value can't be sent again.
+  IDEMPOTENT_REPLAY_SECRET_WITHHELD: {
+    root: "The token was created, but the reply carrying it was lost. Revoke it from the list and create another.",
+  },
+};
+
 function CreateTokenForm({
   workspaceId,
   admin,
@@ -128,18 +135,23 @@ function CreateTokenForm({
     },
   });
   const full = useWatch({ control: form.control, name: "full" });
+  // The form is mounted per opening: one key per attempt to create a token.
+  const [idempotencyKey] = useState(() => crypto.randomUUID());
   const create = useCreatePat(workspaceId, reveal, {
     onSuccess: onDone,
     onError: (error) => {
-      applyServerErrors(form, error);
+      applyServerErrors(form, error, MESSAGES);
     },
   });
 
   const onSubmit = form.handleSubmit((values) => {
     create.mutate({
-      name: values.name,
-      scopes: values.full ? ["*"] : toScopes(values.access),
-      expiresAt: values.expiry === "never" ? null : daysFromNow(Number(values.expiry)),
+      values: {
+        name: values.name,
+        scopes: values.full ? ["*"] : toScopes(values.access),
+        expiresAt: values.expiry === "never" ? null : daysFromNow(Number(values.expiry)),
+      },
+      idempotencyKey,
     });
   });
 
@@ -239,7 +251,7 @@ function AccessFields({
     <FieldSet data-invalid={error ? true : undefined}>
       <FieldLegend variant="label">Access</FieldLegend>
       <div className="flex flex-col divide-y rounded-lg border">
-        {areas.map(({ key, label }) => (
+        {areas.map(({ key, label, levels }) => (
           <Controller
             key={key}
             name={`access.${key}`}
@@ -254,7 +266,7 @@ function AccessFields({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {(Object.keys(ACCESS_LABEL) as Access[]).map((level) => (
+                    {levels.map((level) => (
                       <SelectItem key={level} value={level}>
                         {ACCESS_LABEL[level]}
                       </SelectItem>

@@ -200,6 +200,7 @@ async function authenticateJwt(token: string, req: Request): Promise<void> {
     authMethod: decoded.authMethod ?? "password",
     mfaVerified: decoded.mfa === true,
     authTimeMs: decoded.authTime ?? decoded.issuedAtMs ?? decoded.iat * 1000,
+    ...(typeof decoded.sid === "string" ? { sessionFamilyId: decoded.sid } : {}),
   };
   const store = getRequestContext();
   if (store) {

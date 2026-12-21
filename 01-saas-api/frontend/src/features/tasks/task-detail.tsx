@@ -25,7 +25,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { useProjectAccess } from "@/features/projects/access";
@@ -65,6 +64,7 @@ import {
 } from "./task-form";
 import { TaskActivity } from "./task-activity";
 import { TaskName } from "./task-name";
+import { TaskDetailSkeleton } from "./task-detail-skeleton";
 import { TaskPicker } from "./task-picker";
 import { TaskRelations } from "./task-relations";
 import { TaskSubtasks, type TaskLinkComponent } from "./task-subtasks";
@@ -214,17 +214,7 @@ export function TaskDetail({
   if (fields.isError) {
     return <ErrorState error={fields.error} onRetry={() => void fields.refetch()} />;
   }
-  if (!task.data || !fields.data) {
-    return (
-      <div role="status" className="flex flex-col gap-3" aria-busy="true">
-        <span className="sr-only">Loading task…</span>
-        <Skeleton className="h-5 w-24" />
-        <Skeleton className="h-9 w-full" />
-        <Skeleton className="h-24 w-full" />
-        <Skeleton className="h-9 w-full" />
-      </div>
-    );
-  }
+  if (!task.data || !fields.data) return <TaskDetailSkeleton />;
   if (task.data.projectId !== project.id) {
     // A link with the wrong project: don't edit it against this project's fields.
     return (

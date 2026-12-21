@@ -1,6 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useNavigate } from "@tanstack/react-router";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { z } from "zod";
 
@@ -34,8 +34,7 @@ const schema = z.object({
 type Values = z.infer<typeof schema>;
 
 const MESSAGES: CodeMessages<Values> = {
-  // The slug is the workspace's only unique field.
-  RESOURCE_CONFLICT: {
+  WORKSPACE_SLUG_TAKEN: {
     field: "slug",
     message: "Another workspace already uses this short name. Try a different one.",
   },
@@ -49,6 +48,8 @@ export function CreateWorkspaceForm({ autoFocus = false }: { autoFocus?: boolean
   });
   // The short name follows the name until the user edits it.
   const slugTouched = useRef(false);
+  // One key per form: a retry of this create can't make a second workspace.
+  const [idempotencyKey] = useState(() => crypto.randomUUID());
   const create = useCreateWorkspace({
     onSuccess: (workspace) => {
       void navigate({ to: "/w/$workspaceId", params: { workspaceId: workspace.id } });
@@ -64,7 +65,7 @@ export function CreateWorkspaceForm({ autoFocus = false }: { autoFocus?: boolean
       noValidate
       onSubmit={(event) => {
         void form.handleSubmit((values) => {
-          create.mutate(values);
+          create.mutate({ values, idempotencyKey });
         })(event);
       }}
       className="flex max-w-md flex-col gap-6"

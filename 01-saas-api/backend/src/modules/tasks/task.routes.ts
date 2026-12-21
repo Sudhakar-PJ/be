@@ -13,6 +13,7 @@ import {
   listTasksQuerySchema,
   taskIdParamSchema,
   updateTaskSchema,
+  boardQuerySchema,
 } from "./task.schema";
 import { createTaskRelationSchema, deleteTaskRelationSchema } from "./task-relation.schema";
 
@@ -38,6 +39,15 @@ taskRouter.get(
   requireScope("tasks:read"),
   validate(listTasksQuerySchema),
   asyncHandler((req, res) => taskController.listTasks(req, res)),
+);
+
+// GET /api/v1/tasks/board (Minimum role: VIEWER, Scope: tasks:read): before /:id
+taskRouter.get(
+  "/board",
+  requireRole("VIEWER"),
+  requireScope("tasks:read"),
+  validate(boardQuerySchema),
+  asyncHandler((req, res) => taskController.getBoard(req, res)),
 );
 
 // GET /api/v1/tasks/:id (Minimum role: VIEWER, Scope: tasks:read)

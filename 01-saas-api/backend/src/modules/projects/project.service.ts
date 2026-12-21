@@ -1,4 +1,5 @@
 import { uuidv7 } from "uuidv7";
+import { toMemberResponse } from "../tenants/tenant.mappers";
 import { pool, withTenantTransaction } from "../../config/database";
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from "../../lib/apiError";
 import { type PoolClient } from "pg";
@@ -13,8 +14,9 @@ import {
   type CreateProjectInput,
   type ProjectResponse,
   type UpdateProjectInput,
+  type ProjectListOptions,
 } from "./project.schema";
-import { type KeysetOptions, type PaginatedResult } from "../../lib/pagination";
+import { type PaginatedResult } from "../../lib/pagination";
 
 export interface ProjectActor {
   userId: string;
@@ -139,7 +141,7 @@ export class ProjectService {
    */
   async listProjects(
     tenantId: string,
-    options: KeysetOptions = {},
+    options: ProjectListOptions = {},
   ): Promise<PaginatedResult<ProjectResponse>> {
     return this.projectRepo.findAllByTenant(tenantId, options);
   }
@@ -355,7 +357,8 @@ export class ProjectService {
     if (!project) {
       throw new NotFoundError(`Project '${projectId}' not found`, "PROJECT_NOT_FOUND");
     }
-    return this.projectRepo.listMembers(tenantId, projectId);
+    const records = await this.projectRepo.listMembers(tenantId, projectId);
+    return records.map(toMemberResponse);
   }
 
   async setProjectStatus(

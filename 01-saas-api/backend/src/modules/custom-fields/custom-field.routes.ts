@@ -8,6 +8,7 @@ import {
   createCustomFieldSchema,
   customFieldIdParamSchema,
   listCustomFieldsQuerySchema,
+  updateCustomFieldSchema,
 } from "./custom-field.schema";
 
 const customFieldRouter = Router();
@@ -28,6 +29,14 @@ customFieldRouter.get(
   requireScope("projects:read"),
   validate(listCustomFieldsQuerySchema),
   asyncHandler((req, res) => customFieldController.list(req, res)),
+);
+
+customFieldRouter.patch(
+  "/:id",
+  requireRole("ADMIN"),
+  requireScope("projects:write"),
+  validate(updateCustomFieldSchema),
+  asyncHandler((req, res) => customFieldController.update(req, res)),
 );
 
 customFieldRouter.delete(

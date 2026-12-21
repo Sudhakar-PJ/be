@@ -8,6 +8,7 @@ import { useRouteContext } from "@tanstack/react-router";
 
 import type { ApiClient } from "@/app/create-app";
 import { unwrap } from "@/lib/api/client";
+import { retryIdempotentWrite } from "@/lib/api/retry";
 import type { ApiProblem } from "@/lib/api/problem";
 import { qk } from "@/lib/api/query-keys";
 import {
@@ -55,16 +56,33 @@ export interface CreateWorkspaceInput {
   slug: string;
 }
 
+/**
+ * One Idempotency-Key per form (the caller owns it): a retry after a lost response can't
+ * make a second workspace.
+ */
 export function useCreateWorkspace(
-  options: Omit<UseMutationOptions<Workspace, ApiProblem, CreateWorkspaceInput>, "mutationFn">,
+  options: Omit<
+    UseMutationOptions<
+      Workspace,
+      ApiProblem,
+      { values: CreateWorkspaceInput; idempotencyKey: string }
+    >,
+    "mutationFn"
+  >,
 ) {
   const { api, queryClient } = useRouteContext({ from: "__root__" });
   return useMutation({
+    retry: retryIdempotentWrite,
     ...options,
-    mutationFn: async (body) =>
+    mutationFn: async ({ values, idempotencyKey }) =>
       readBody(
         workspaceCreatedResponse,
-        await unwrap<unknown>(api.POST("/api/v1/tenants", { body })),
+        await unwrap<unknown>(
+          api.POST("/api/v1/tenants", {
+            params: { header: { "Idempotency-Key": idempotencyKey } },
+            body: values,
+          }),
+        ),
       ).data.tenant,
     onSuccess: async (...args) => {
       // The list carries the role; fetch it before the new workspace's route checks it.

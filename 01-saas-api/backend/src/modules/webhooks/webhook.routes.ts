@@ -22,7 +22,8 @@ webhookRouter.use(authenticate, requireTenant, requireRole("ADMIN"));
 webhookRouter.post(
   "/",
   requireScope("webhooks:write"),
-  idempotency({ required: false }),
+  // The response carries the signing secret: keep the outcome, never the body.
+  idempotency({ required: false, storeBody: false }),
   validate(createWebhookRequestSchema),
   asyncHandler((req, res) => webhookController.createSubscription(req, res)),
 );

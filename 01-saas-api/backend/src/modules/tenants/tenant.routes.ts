@@ -1,8 +1,14 @@
 import { type NextFunction, type Request, type Response, Router } from "express";
+import {
+  listAuditLogs,
+  listAuditLogsSchema,
+  type ListAuditLogsQuery,
+} from "../audit/audit-log.listing";
 import { ForbiddenError } from "../../lib/apiError";
 import { asyncHandler } from "../../lib/asyncHandler";
-import { authenticate, requireUserSession } from "../../middleware/authenticate";
+import { authenticate, requireScope, requireUserSession } from "../../middleware/authenticate";
 import { requireRole, requireTenant } from "../../middleware/tenant";
+import { idempotency } from "../../middleware/idempotency";
 import { validate } from "../../middleware/validate";
 import { tenantController } from "./tenant.controller";
 import {
@@ -13,6 +19,7 @@ import {
   tenantIdParamsSchema,
   transferOwnershipSchema,
   updateMemberRoleSchema,
+  updateSecurityPolicySchema,
   updateTenantSchema,
 } from "./tenant.schema";
 
@@ -36,6 +43,8 @@ tenantRouter.post(
   "/",
   authenticate,
   requireUserSession,
+  // A retried create after a lost response must not make a second workspace.
+  idempotency({ required: false, scope: "user" }),
   validate(createTenantSchema),
   asyncHandler((req, res) => tenantController.create(req, res)),
 );
@@ -91,6 +100,17 @@ tenantRouter.get(
   asyncHandler((req, res) => tenantController.listInvitations(req, res)),
 );
 
+tenantRouter.post(
+  "/:id/invitations/:inviteId/resend",
+  authenticate,
+  requireUserSession,
+  validate(revokeInvitationParamsSchema),
+  bindTenantParam,
+  requireTenant,
+  requireRole("ADMIN"),
+  asyncHandler((req, res) => tenantController.resendInvitation(req, res)),
+);
+
 tenantRouter.delete(
   "/:id/invitations/:inviteId",
   authenticate,
@@ -106,11 +126,37 @@ tenantRouter.delete(
 tenantRouter.get(
   "/:id/members",
   authenticate,
-  requireUserSession,
+  // Signed-in people, and tokens with members:read (bound to their own workspace).
+  requireScope("members:read"),
   validate(tenantIdParamsSchema),
   bindTenantParam,
   requireTenant,
   asyncHandler((req, res) => tenantController.listMembers(req, res)),
+);
+
+tenantRouter.get(
+  "/:id/audit-logs",
+  authenticate,
+  requireUserSession,
+  validate(listAuditLogsSchema),
+  bindTenantParam,
+  requireTenant,
+  requireRole("ADMIN"),
+  asyncHandler(async (req, res) => {
+    const page = await listAuditLogs(req.tenant!.id, req.query as unknown as ListAuditLogsQuery);
+    res.status(200).json({ status: "success", data: page });
+  }),
+);
+
+tenantRouter.patch(
+  "/:id/security",
+  authenticate,
+  requireUserSession,
+  validate(updateSecurityPolicySchema),
+  bindTenantParam,
+  requireTenant,
+  requireRole("OWNER"),
+  asyncHandler((req, res) => tenantController.updateSecurityPolicy(req, res)),
 );
 
 tenantRouter.patch(
@@ -124,6 +170,7 @@ tenantRouter.patch(
   asyncHandler((req, res) => tenantController.updateMemberRole(req, res)),
 );
 
+// Owners remove anyone; any member can remove themselves (leave). The controller checks.
 tenantRouter.delete(
   "/:id/members/:userId",
   authenticate,
@@ -131,7 +178,7 @@ tenantRouter.delete(
   validate(memberParamsSchema),
   bindTenantParam,
   requireTenant,
-  requireRole("OWNER"),
+  requireRole("VIEWER"),
   asyncHandler((req, res) => tenantController.removeMember(req, res)),
 );
 

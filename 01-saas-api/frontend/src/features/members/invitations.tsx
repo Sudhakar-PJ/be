@@ -27,7 +27,13 @@ import type { Invitation, WorkspaceMember } from "@/lib/api/responses";
 import { applyServerErrors, type CodeMessages } from "@/lib/forms";
 import { copyText } from "@/components/states/copy-text";
 
-import { useInvitations, useInvite, useRevokeInvitation, type NewInvitation } from "./api";
+import {
+  useInvitations,
+  useInvite,
+  useResendInvitation,
+  useRevokeInvitation,
+  type NewInvitation,
+} from "./api";
 
 const INVITE_ROLES = ["ADMIN", "MEMBER", "VIEWER"] as const;
 
@@ -44,13 +50,13 @@ const schema = z.object({
 type Values = z.infer<typeof schema>;
 
 const MESSAGES: CodeMessages<Values> = {
-  // One pending invitation per address. An expired one still counts until it's cleared
-  // away (30 days later), and the list doesn't show it.
-  RESOURCE_CONFLICT: {
+  // One pending invitation per address (an expired one no longer counts).
+  INVITATION_ALREADY_PENDING: {
     field: "email",
-    message:
-      "This address already has an invitation. If it isn't listed below, it has expired, and a new one can't be sent for a while.",
+    message: "This address already has an invitation. Withdraw it below to send a new one.",
   },
+  // The member list check below catches this first; the server has the last word.
+  INVITEE_ALREADY_MEMBER: { field: "email", message: "Already a member of this workspace." },
 };
 
 /** Invitations: send one (email and role), and the pending ones with Withdraw. Admins. */
@@ -272,6 +278,27 @@ function PendingRow({
       }
     },
   });
+  const resend = useResendInvitation(workspaceId, {
+    onSuccess: () => {
+      showToast((toast) =>
+        toast.success(`Invitation sent again to ${invitation.email}`, {
+          description: "The earlier link no longer works.",
+        }),
+      );
+    },
+    onError: (error) => {
+      if (error.code === "INVITATION_NOT_FOUND") {
+        showToast((toast) =>
+          toast.info("That invitation was already used or withdrawn", {
+            description: "The list is up to date now.",
+          }),
+        );
+      } else {
+        notifyProblem(error);
+      }
+    },
+  });
+  const busy = revoke.isPending || resend.isPending;
   const days = daysUntil(invitation.expiresAt);
   return (
     <li className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
@@ -287,6 +314,20 @@ function PendingRow({
       <Button
         variant="ghost"
         size="sm"
+        pending={resend.isPending}
+        disabled={busy}
+        aria-label={`Send the invitation to ${invitation.email} again`}
+        onClick={() => {
+          resend.mutate({ inviteId: invitation.id });
+        }}
+      >
+        {resend.isPending && <Spinner data-icon="inline-start" />}
+        Resend
+      </Button>
+      <Button
+        variant="ghost"
+        size="sm"
+        disabled={busy}
         pending={revoke.isPending}
         aria-label={`Withdraw invitation to ${invitation.email}`}
         onClick={() => {

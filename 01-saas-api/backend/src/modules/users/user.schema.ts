@@ -19,6 +19,20 @@ export const changePasswordSchema = z.object({
   }),
 });
 
+/** POST /users/me/email. SSO-only accounts leave out the password (a recent SSO sign-in counts). */
+export const changeEmailSchema = z.object({
+  body: z.object({
+    newEmail: z
+      .string()
+      .trim()
+      .email("Invalid email address")
+      .max(255, "Email cannot exceed 255 characters"),
+    currentPassword: z.string().min(1).optional(),
+  }),
+});
+
+export type ChangeEmailInput = z.infer<typeof changeEmailSchema>["body"];
+
 export const revokeSessionParamsSchema = z.object({
   params: z.object({
     id: z.string().uuid("Invalid session ID"),
@@ -45,6 +59,10 @@ export interface UserProfileResponse {
   locale: string;
   avatarUrl: string | null;
   createdAt: Date;
+  /** False for SSO-only accounts: no password to change or re-enter. */
+  hasPassword: boolean;
+  /** TOTP turned on (set up and confirmed with a code). */
+  mfaEnabled: boolean;
 }
 
 export interface SessionSummaryResponse {
@@ -55,6 +73,8 @@ export interface SessionSummaryResponse {
   lastActiveAt: Date;
   createdAt: Date;
   expiresAt: Date;
+  /** The session the request was made from. */
+  current: boolean;
 }
 
 export const anonymizeAccountSchema = z.object({

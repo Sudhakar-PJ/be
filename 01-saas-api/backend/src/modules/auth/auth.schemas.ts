@@ -46,6 +46,12 @@ export const verifyEmailSchema = z.object({
   }),
 });
 
+export const confirmEmailChangeSchema = z.object({
+  body: z.object({
+    token: z.string().trim().min(1, "Token is required"),
+  }),
+});
+
 export const forgotPasswordSchema = z.object({
   body: z.object({
     email: z.string().trim().email("Invalid email address"),

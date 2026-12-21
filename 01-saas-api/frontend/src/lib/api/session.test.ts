@@ -262,6 +262,23 @@ describe("boot", () => {
     expect(tab.getAccessToken()).toBe(token);
   });
 
+  it("hands the refresh's data (the profile) to listeners before boot resolves", async () => {
+    const token = makeJwt();
+    const user = { id: "u1", fullName: "Priya Raman" };
+    server.use(
+      http.post("*/api/v1/auth/refresh", () =>
+        HttpResponse.json({ status: "success", data: { accessToken: token, user } }),
+      ),
+    );
+    const { tab } = newTab();
+    const seen: unknown[] = [];
+    tab.onRefreshed((data) => seen.push(data));
+
+    await tab.boot();
+
+    expect(seen).toEqual([{ accessToken: token, user }]);
+  });
+
   it("server unreachable: stays unknown with the error, so the app can offer a retry", async () => {
     server.use(http.post("*/api/v1/auth/refresh", () => HttpResponse.error()));
     const { tab } = newTab();

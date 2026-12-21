@@ -1,12 +1,13 @@
 import { type PoolClient } from "pg";
 import { withTenantTransaction } from "../../config/database";
-import { buildPaginatedResult } from "../../lib/pagination";
+import { BadRequestError } from "../../lib/apiError";
 import {
   type IssueType,
   type PaginatedTasksResponse,
   type TaskPriority,
   type TaskProgressSummary,
   type TaskResponse,
+  type TaskSort,
   type TaskStatus,
 } from "./task.schema";
 import { type TaskDiffSnapshot } from "./task-activity.repository";
@@ -66,15 +67,19 @@ export interface UpdateTaskRepoInput {
   dueDate?: string | null | undefined;
   estimatedHours?: number | null | undefined;
   loggedHours?: number | undefined;
+  /** NUMERIC as text, from boardPositionFor. */
+  boardPosition?: string | undefined;
 }
 
 export type AssigneeFilter = { mode: "unassigned" } | { mode: "user"; userId: string };
 
 export interface ListTasksFilter {
   projectId?: string | undefined;
-  status?: TaskStatus | undefined;
-  priority?: TaskPriority | undefined;
-  issueType?: IssueType | undefined;
+  status?: TaskStatus[] | undefined;
+  priority?: TaskPriority[] | undefined;
+  issueType?: IssueType[] | undefined;
+  sort?: TaskSort | undefined;
+  includeTotal?: boolean | undefined;
   parentTaskId?: string | undefined;
   assigneeFilter?: AssigneeFilter | undefined;
   reporterId?: string | undefined;
@@ -82,9 +87,96 @@ export interface ListTasksFilter {
   dueBefore?: string | undefined;
   dueAfter?: string | undefined;
   search?: string | undefined;
-  cursorPayload?: { createdAt: string; id: string } | undefined;
+  cursor?: string | undefined;
   limit: number;
 }
+
+/**
+ * Each sort orders by its key, then created_at and id in the same direction, so the row
+ * comparison in the cursor condition matches the ORDER BY exactly. `keyText` renders the key
+ * for the cursor; `keyCast` reads it back.
+ */
+const TASK_SORT_SPECS: Record<
+  TaskSort,
+  { dir: "ASC" | "DESC"; key?: { expr: string; keyText: string; keyCast: string } }
+> = {
+  newest: { dir: "DESC" },
+  oldest: { dir: "ASC" },
+  priority: {
+    dir: "DESC",
+    key: {
+      expr: "(CASE priority WHEN 'URGENT' THEN 4 WHEN 'HIGH' THEN 3 WHEN 'MEDIUM' THEN 2 ELSE 1 END)",
+      keyText:
+        "(CASE priority WHEN 'URGENT' THEN 4 WHEN 'HIGH' THEN 3 WHEN 'MEDIUM' THEN 2 ELSE 1 END)::text",
+      keyCast: "int",
+    },
+  },
+  // Soonest first; tasks without a due date last.
+  dueDate: {
+    dir: "ASC",
+    key: {
+      expr: "COALESCE(due_date, 'infinity'::timestamptz)",
+      keyText: `CASE WHEN due_date IS NULL THEN 'infinity'
+        ELSE to_char(due_date AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') END`,
+      keyCast: "timestamptz",
+    },
+  },
+  // The board's hand-set order (lower first); equal positions oldest first.
+  board: {
+    dir: "ASC",
+    key: {
+      expr: "board_position",
+      keyText: "board_position::text",
+      keyCast: "numeric",
+    },
+  },
+  updated: {
+    dir: "DESC",
+    key: {
+      expr: "updated_at",
+      keyText: `to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
+      keyCast: "timestamptz",
+    },
+  },
+};
+
+interface TaskCursor {
+  sort: TaskSort;
+  key: string | null;
+  createdAt: string;
+  id: string;
+}
+
+function encodeTaskCursor(cursor: TaskCursor): string {
+  return Buffer.from(JSON.stringify(cursor), "utf8").toString("base64url");
+}
+
+/** A cursor only continues the sort it came from. Older (createdAt, id) cursors mean newest. */
+function decodeTaskCursor(raw: string, sort: TaskSort): TaskCursor {
+  const invalid = () =>
+    new BadRequestError("Invalid or corrupted pagination cursor", "INVALID_PAGINATION_CURSOR");
+  let parsed: Partial<TaskCursor>;
+  try {
+    parsed = JSON.parse(Buffer.from(raw, "base64url").toString("utf8")) as Partial<TaskCursor>;
+  } catch {
+    throw invalid();
+  }
+  const cursorSort = parsed.sort ?? "newest";
+  if (
+    cursorSort !== sort ||
+    typeof parsed.createdAt !== "string" ||
+    Number.isNaN(Date.parse(parsed.createdAt)) ||
+    typeof parsed.id !== "string" ||
+    !UUID_PATTERN.test(parsed.id)
+  ) {
+    throw invalid();
+  }
+  const spec = TASK_SORT_SPECS[sort] ?? TASK_SORT_SPECS.newest;
+  if (spec.key && typeof parsed.key !== "string") throw invalid();
+  return { sort, key: parsed.key ?? null, createdAt: parsed.createdAt, id: parsed.id };
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface UpdateTaskResult {
   record: TaskRecord | null;
@@ -375,7 +467,11 @@ export class TaskRepository {
   ): Promise<PaginatedTasksResponse> {
     interface TaskKeysetRow extends TaskRecord {
       created_at_cursor: string;
+      sort_key: string | null;
     }
+    const sort = filter.sort ?? "newest";
+    const spec = TASK_SORT_SPECS[sort] ?? TASK_SORT_SPECS.newest;
+    const cursor = filter.cursor ? decodeTaskCursor(filter.cursor, sort) : undefined;
 
     const run = async (c: PoolClient): Promise<PaginatedTasksResponse> => {
       const conditions: string[] = ["tenant_id = $1", "deleted_at IS NULL"];
@@ -387,18 +483,18 @@ export class TaskRepository {
         values.push(filter.projectId);
       }
 
-      if (filter.status) {
-        conditions.push(`status = $${paramIndex++}`);
+      if (filter.status && filter.status.length > 0) {
+        conditions.push(`status = ANY($${paramIndex++})`);
         values.push(filter.status);
       }
 
-      if (filter.priority) {
-        conditions.push(`priority = $${paramIndex++}`);
+      if (filter.priority && filter.priority.length > 0) {
+        conditions.push(`priority = ANY($${paramIndex++})`);
         values.push(filter.priority);
       }
 
-      if (filter.issueType) {
-        conditions.push(`issue_type = $${paramIndex++}`);
+      if (filter.issueType && filter.issueType.length > 0) {
+        conditions.push(`issue_type = ANY($${paramIndex++})`);
         values.push(filter.issueType);
       }
 
@@ -445,40 +541,165 @@ export class TaskRepository {
         paramIndex += 2;
       }
 
-      if (filter.cursorPayload) {
-        conditions.push(
-          `(created_at, id) < ($${paramIndex++}::timestamptz, $${paramIndex++}::uuid)`,
-        );
-        values.push(filter.cursorPayload.createdAt);
-        values.push(filter.cursorPayload.id);
+      // The total ignores the cursor: it's the whole filtered list.
+      const totalSql = `SELECT COUNT(*)::int AS total FROM tasks WHERE ${conditions.join(" AND ")};`;
+      const totalValues = [...values];
+
+      const op = spec.dir === "DESC" ? "<" : ">";
+      if (cursor) {
+        if (spec.key) {
+          conditions.push(
+            `(${spec.key.expr}, created_at, id) ${op} ($${paramIndex++}::${spec.key.keyCast}, $${paramIndex++}::timestamptz, $${paramIndex++}::uuid)`,
+          );
+          values.push(cursor.key, cursor.createdAt, cursor.id);
+        } else {
+          conditions.push(
+            `(created_at, id) ${op} ($${paramIndex++}::timestamptz, $${paramIndex++}::uuid)`,
+          );
+          values.push(cursor.createdAt, cursor.id);
+        }
       }
 
       const safeLimit = filter.limit && !isNaN(filter.limit) ? filter.limit : 20;
       const fetchLimit = safeLimit + 1;
       values.push(fetchLimit);
 
+      const orderBy = spec.key
+        ? `${spec.key.expr} ${spec.dir}, created_at ${spec.dir}, id ${spec.dir}`
+        : `created_at ${spec.dir}, id ${spec.dir}`;
+
       const sql = `
         SELECT
           ${TASK_SELECT_COLUMNS},
-          to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_cursor
+          to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_cursor,
+          ${spec.key ? spec.key.keyText : "NULL"} AS sort_key
         FROM tasks
         WHERE ${conditions.join(" AND ")}
-        ORDER BY created_at DESC, id DESC
+        ORDER BY ${orderBy}
         LIMIT $${paramIndex};
       `;
 
       const result = await c.query<TaskKeysetRow>(sql, values);
-      const responses = result.rows.map(toTaskResponse);
-      const lastIndex = Math.min(result.rows.length, safeLimit) - 1;
-      const lastRecord = lastIndex >= 0 ? result.rows[lastIndex] : undefined;
+      const rows = result.rows.slice(0, safeLimit);
+      const hasNextPage = result.rows.length > safeLimit;
+      const last = rows[rows.length - 1];
+      const total = filter.includeTotal
+        ? ((await c.query<{ total: number }>(totalSql, totalValues)).rows[0]?.total ?? 0)
+        : undefined;
 
-      return buildPaginatedResult(responses, safeLimit, (lastItem) => ({
-        createdAt: lastRecord?.created_at_cursor ?? lastItem.createdAt,
-        id: lastItem.id,
-      }));
+      return {
+        items: rows.map(toTaskResponse),
+        pageInfo: {
+          hasNextPage,
+          endCursor: last
+            ? encodeTaskCursor({
+                sort,
+                key: last.sort_key,
+                createdAt: last.created_at_cursor,
+                id: last.id,
+              })
+            : null,
+          ...(total !== undefined ? { total } : {}),
+        },
+      };
     };
 
     return client ? run(client) : withTenantTransaction(tenantId, run);
+  }
+
+  /**
+   * The board position for a card placed right after `above` / right before `below` in its
+   * project's `status` column (the task itself left out). Returns null when a named neighbour
+   * isn't in that column any more, or `above` and `below` aren't next to each other: the
+   * caller's view of the board is stale.
+   */
+  async boardPositionFor(
+    tenantId: string,
+    task: { id: string; projectId: string },
+    status: TaskStatus,
+    placement: { above?: string | null | undefined; below?: string | null | undefined },
+    client: PoolClient,
+  ): Promise<string | null> {
+    const column = `tenant_id = $1 AND project_id = $2 AND status = $3 AND deleted_at IS NULL AND id <> $4`;
+    const base = [tenantId, task.projectId, status, task.id];
+
+    const compute = async (): Promise<string | null | "RENUMBER"> => {
+      const positionOf = async (id: string) => {
+        const res = await client.query<{ pos: string }>(
+          `SELECT board_position::text AS pos FROM tasks WHERE ${column} AND id = $5;`,
+          [...base, id],
+        );
+        return res.rows[0]?.pos ?? null;
+      };
+      const neighbour = async (side: "after" | "before") => {
+        const res = await client.query<{ id: string; pos: string }>(
+          side === "after"
+            ? `SELECT id, board_position::text AS pos FROM tasks WHERE ${column}
+                 AND (board_position, created_at, id) >
+                     (SELECT board_position, created_at, id FROM tasks WHERE id = $5)
+               ORDER BY board_position, created_at, id LIMIT 1;`
+            : `SELECT id, board_position::text AS pos FROM tasks WHERE ${column}
+                 AND (board_position, created_at, id) <
+                     (SELECT board_position, created_at, id FROM tasks WHERE id = $5)
+               ORDER BY board_position DESC, created_at DESC, id DESC LIMIT 1;`,
+          [...base, side === "after" ? placement.above : placement.below],
+        );
+        return res.rows[0] ?? null;
+      };
+
+      let lower: string | null;
+      let upper: string | null;
+      if (placement.above) {
+        lower = await positionOf(placement.above);
+        if (lower === null) return null;
+        const next = await neighbour("after");
+        if (placement.below !== undefined && (next?.id ?? null) !== placement.below) return null;
+        upper = next?.pos ?? null;
+      } else if (placement.below) {
+        upper = await positionOf(placement.below);
+        if (upper === null) return null;
+        const previous = await neighbour("before");
+        // `above: null` with a `below`: it goes first, so `below` must be first now.
+        if (placement.above === null && previous) return null;
+        lower = previous?.pos ?? null;
+      } else {
+        // The top of the column.
+        const first = await client.query<{ pos: string | null }>(
+          `SELECT MIN(board_position)::text AS pos FROM tasks WHERE ${column};`,
+          base,
+        );
+        lower = null;
+        upper = first.rows[0]?.pos ?? null;
+      }
+
+      const res = await client.query<{ pos: string; room: boolean }>(
+        `SELECT pos::text AS pos,
+                ($1::numeric IS NULL OR pos > $1::numeric) AND ($2::numeric IS NULL OR pos < $2::numeric) AS room
+         FROM (SELECT CASE
+                 WHEN $1::numeric IS NULL AND $2::numeric IS NULL THEN 0::numeric
+                 WHEN $1::numeric IS NULL THEN $2::numeric - 1
+                 WHEN $2::numeric IS NULL THEN $1::numeric + 1
+                 ELSE ($1::numeric + $2::numeric) / 2
+               END AS pos) AS p;`,
+        [lower, upper],
+      );
+      const row = res.rows[0]!;
+      return row.room ? row.pos : "RENUMBER";
+    };
+
+    const first = await compute();
+    if (first !== "RENUMBER") return first;
+
+    // Two neighbours too close (or equal): space the column out 1, 2, 3... and try again.
+    await client.query(
+      `UPDATE tasks t SET board_position = r.rn
+       FROM (SELECT id, row_number() OVER (ORDER BY board_position, created_at, id) AS rn
+             FROM tasks WHERE ${column}) AS r
+       WHERE t.id = r.id;`,
+      base,
+    );
+    const second = await compute();
+    return second === "RENUMBER" ? null : second;
   }
 
   /**
@@ -568,6 +789,11 @@ export class TaskRepository {
       if (input.customFieldValues !== undefined) {
         updates.push(`custom_field_values = custom_field_values || $${paramIndex++}::jsonb`);
         values.push(JSON.stringify(input.customFieldValues));
+      }
+
+      if (input.boardPosition !== undefined) {
+        updates.push(`board_position = $${paramIndex++}::numeric`);
+        values.push(input.boardPosition);
       }
 
       const sql = `

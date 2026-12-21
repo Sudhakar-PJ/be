@@ -25,6 +25,8 @@ export interface TenantRecord {
   avatar_url: string | null;
   enforce_2fa: boolean;
   sso_required: boolean;
+  allowed_sso_domains: string[];
+  members_can_create_tokens: boolean;
   deleted_at: Date | null;
   created_at: Date;
   updated_at: Date;
@@ -86,7 +88,7 @@ export class TenantRepository {
       const tenantRes = await c.query<TenantRecord>(
         `INSERT INTO tenants (id, name, slug, avatar_url)
          VALUES ($1, $2, $3, $4)
-         RETURNING id, name, slug, avatar_url, enforce_2fa, sso_required, deleted_at, created_at, updated_at;`,
+         RETURNING id, name, slug, avatar_url, enforce_2fa, sso_required, allowed_sso_domains, members_can_create_tokens, deleted_at, created_at, updated_at;`,
         [input.id, input.name, input.slug.toLowerCase(), input.avatarUrl ?? null],
       );
       const tenant = tenantRes.rows[0];
@@ -108,7 +110,7 @@ export class TenantRepository {
 
   async listForUser(userId: string): Promise<TenantWithRoleRecord[]> {
     const result = await pool.query<TenantWithRoleRecord>(
-      `SELECT t.id, t.name, t.slug, t.avatar_url, t.enforce_2fa, t.sso_required,
+      `SELECT t.id, t.name, t.slug, t.avatar_url, t.enforce_2fa, t.sso_required, t.allowed_sso_domains, t.members_can_create_tokens,
               t.deleted_at, t.created_at, t.updated_at, tm.role
        FROM tenants t
        JOIN tenant_members tm ON tm.tenant_id = t.id
@@ -123,7 +125,7 @@ export class TenantRepository {
     // projects is under FORCE RLS: counted outside a tenant context it is always 0.
     const result = await withTenantTransaction(tenantId, (client) =>
       client.query<TenantSummaryRecord>(
-        `SELECT t.id, t.name, t.slug, t.avatar_url, t.enforce_2fa, t.sso_required,
+        `SELECT t.id, t.name, t.slug, t.avatar_url, t.enforce_2fa, t.sso_required, t.allowed_sso_domains, t.members_can_create_tokens,
               t.deleted_at, t.created_at, t.updated_at,
               (SELECT COUNT(*)::int FROM tenant_members tm WHERE tm.tenant_id = t.id) AS member_count,
               (SELECT COUNT(*)::int FROM projects p
@@ -165,7 +167,7 @@ export class TenantRepository {
 
     if (sets.length === 0) {
       const existing = await pool.query<TenantRecord>(
-        `SELECT id, name, slug, avatar_url, enforce_2fa, sso_required, deleted_at, created_at, updated_at
+        `SELECT id, name, slug, avatar_url, enforce_2fa, sso_required, allowed_sso_domains, members_can_create_tokens, deleted_at, created_at, updated_at
          FROM tenants WHERE id = $1 AND deleted_at IS NULL LIMIT 1;`,
         [tenantId],
       );
@@ -178,13 +180,63 @@ export class TenantRepository {
         `UPDATE tenants
          SET ${sets.join(", ")}
          WHERE id = $1 AND deleted_at IS NULL
-         RETURNING id, name, slug, avatar_url, enforce_2fa, sso_required, deleted_at, created_at, updated_at;`,
+         RETURNING id, name, slug, avatar_url, enforce_2fa, sso_required, allowed_sso_domains, members_can_create_tokens, deleted_at, created_at, updated_at;`,
         values,
       );
       const row = result.rows[0] ?? null;
       if (row && onChanged) await onChanged(client, row);
       return row;
     });
+  }
+
+  async updateSecurityPolicy(
+    tenantId: string,
+    changes: {
+      enforce2fa?: boolean | undefined;
+      ssoRequired?: boolean | undefined;
+      allowedSsoDomains?: string[] | undefined;
+      membersCanCreateTokens?: boolean | undefined;
+    },
+    onChanged: (client: PoolClient, before: TenantRecord, after: TenantRecord) => Promise<void>,
+  ): Promise<TenantRecord | null> {
+    return withTransaction(async (client) => {
+      const current = await client.query<TenantRecord>(
+        `SELECT id, name, slug, avatar_url, enforce_2fa, sso_required, allowed_sso_domains, members_can_create_tokens, deleted_at, created_at, updated_at
+         FROM tenants WHERE id = $1 AND deleted_at IS NULL
+         FOR UPDATE;`,
+        [tenantId],
+      );
+      const before = current.rows[0];
+      if (!before) return null;
+      const result = await client.query<TenantRecord>(
+        `UPDATE tenants
+         SET enforce_2fa = COALESCE($2, enforce_2fa),
+             sso_required = COALESCE($3, sso_required),
+             allowed_sso_domains = COALESCE($4::text[], allowed_sso_domains),
+             members_can_create_tokens = COALESCE($5, members_can_create_tokens),
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = $1
+         RETURNING id, name, slug, avatar_url, enforce_2fa, sso_required, allowed_sso_domains, members_can_create_tokens, deleted_at, created_at, updated_at;`,
+        [
+          tenantId,
+          changes.enforce2fa ?? null,
+          changes.ssoRequired ?? null,
+          changes.allowedSsoDomains ?? null,
+          changes.membersCanCreateTokens ?? null,
+        ],
+      );
+      const after = result.rows[0]!;
+      await onChanged(client, before, after);
+      return after;
+    });
+  }
+
+  async listMemberIds(tenantId: string): Promise<string[]> {
+    const result = await pool.query<{ user_id: string }>(
+      `SELECT user_id FROM tenant_members WHERE tenant_id = $1;`,
+      [tenantId],
+    );
+    return result.rows.map((row) => row.user_id);
   }
 
   async listMembers(tenantId: string): Promise<TenantMemberDetailRecord[]> {
@@ -210,21 +262,42 @@ export class TenantRepository {
       expiresAt: Date;
     },
     onChanged?: OnChanged<InvitationRecord>,
-  ): Promise<InvitationRecord> {
+  ): Promise<InvitationRecord | "ALREADY_MEMBER" | "ALREADY_PENDING"> {
+    const email = input.email.toLowerCase();
     return withTenantTransaction(tenantId, async (client) => {
+      const member = await client.query(
+        `SELECT 1
+         FROM tenant_members tm
+         JOIN users u ON u.id = tm.user_id
+         WHERE tm.tenant_id = $1 AND lower(u.email) = $2
+         LIMIT 1;`,
+        [tenantId, email],
+      );
+      if ((member.rowCount ?? 0) > 0) return "ALREADY_MEMBER";
+
+      // Nothing else marks invitations EXPIRED, and the unique index on pending
+      // (tenant_id, email) would otherwise refuse a new invitation for 30 days.
+      await client.query(
+        `UPDATE tenant_invitations
+         SET status = 'EXPIRED', updated_at = CURRENT_TIMESTAMP
+         WHERE tenant_id = $1 AND LOWER(email) = $2 AND status = 'PENDING'
+           AND expires_at <= CURRENT_TIMESTAMP;`,
+        [tenantId, email],
+      );
+
+      const pending = await client.query(
+        `SELECT 1 FROM tenant_invitations
+         WHERE tenant_id = $1 AND LOWER(email) = $2 AND status = 'PENDING'
+         LIMIT 1;`,
+        [tenantId, email],
+      );
+      if ((pending.rowCount ?? 0) > 0) return "ALREADY_PENDING";
+
       const result = await client.query<InvitationRecord>(
         `INSERT INTO tenant_invitations (id, tenant_id, email, role, token_hash, invited_by, expires_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7)
          RETURNING id, tenant_id, email, role, token_hash, invited_by, status, expires_at, created_at, updated_at;`,
-        [
-          input.id,
-          tenantId,
-          input.email.toLowerCase(),
-          input.role,
-          input.tokenHash,
-          input.invitedBy,
-          input.expiresAt,
-        ],
+        [input.id, tenantId, email, input.role, input.tokenHash, input.invitedBy, input.expiresAt],
       );
       const row = result.rows[0];
       if (!row) throw new Error("Failed to create invitation");
@@ -297,6 +370,31 @@ export class TenantRepository {
       if (!row) return false;
       if (onChanged) await onChanged(client, row);
       return true;
+    });
+  }
+
+  /**
+   * A new token and a fresh expiry for a pending invitation (expired ones included): the
+   * old link stops working. Null when it isn't pending (accepted, revoked, gone).
+   */
+  async resendInvitation(
+    tenantId: string,
+    inviteId: string,
+    input: { tokenHash: string; expiresAt: Date },
+    onChanged?: OnChanged<InvitationRecord>,
+  ): Promise<InvitationRecord | null> {
+    return withTenantTransaction(tenantId, async (client) => {
+      const result = await client.query<InvitationRecord>(
+        `UPDATE tenant_invitations
+         SET token_hash = $3, expires_at = $4, updated_at = CURRENT_TIMESTAMP
+         WHERE id = $1 AND tenant_id = $2 AND status = 'PENDING'
+         RETURNING id, tenant_id, email, role, token_hash, invited_by, status, expires_at, created_at, updated_at;`,
+        [inviteId, tenantId, input.tokenHash, input.expiresAt],
+      );
+      const row = result.rows[0];
+      if (!row) return null;
+      if (onChanged) await onChanged(client, row);
+      return row;
     });
   }
 

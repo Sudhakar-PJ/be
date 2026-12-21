@@ -53,7 +53,29 @@ export const customFieldIdParamSchema = z.object({
   }),
 });
 
+/**
+ * The key, type and scope stay as created: stored task values depend on them. Options can be
+ * added and reordered; removing one that tasks still use is refused.
+ */
+export const updateCustomFieldSchema = z.object({
+  params: customFieldIdParamSchema.shape.params,
+  body: z
+    .object({
+      name: z.string().trim().min(1, "Field name is required").max(50).optional(),
+      options: z
+        .array(z.string().trim().min(1).max(100))
+        .min(1)
+        .max(100)
+        .refine((list) => new Set(list).size === list.length, "Options must be unique")
+        .optional(),
+      isRequired: z.boolean().optional(),
+    })
+    .strict()
+    .refine((body) => Object.keys(body).length > 0, "Send at least one field to change"),
+});
+
 export type CreateCustomFieldInput = z.infer<typeof createCustomFieldSchema>["body"];
+export type UpdateCustomFieldInput = z.infer<typeof updateCustomFieldSchema>["body"];
 
 export interface CustomFieldDefinitionResponse {
   id: string;

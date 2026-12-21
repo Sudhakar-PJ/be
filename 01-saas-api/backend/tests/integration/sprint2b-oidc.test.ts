@@ -1,3 +1,4 @@
+import { expectDocumented } from "../helpers/contract";
 import crypto from "crypto";
 import http from "http";
 import jwt from "jsonwebtoken";
@@ -6,6 +7,7 @@ import { uuidv7 } from "uuidv7";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { app } from "../../src/app";
 import { pool } from "../../src/config/database";
+import { env } from "../../src/config/env";
 import { redis } from "../../src/config/redis";
 import { oidcService } from "../../src/modules/auth/oidc.service";
 
@@ -32,7 +34,7 @@ describe("Proposed Sprint: OAuth 2.0 / OIDC PKCE & Tenant SSO", { timeout: 30000
   /** Starts a flow and returns the state/nonce plus the browser-binding cookie. */
   async function startFlow(): Promise<{ state: string; nonce: string; cookie: string }> {
     const res = await request(app).get("/api/v1/auth/oidc/mock-google");
-    expect(res.status).toBe(200);
+    expectDocumented("GET /auth/oidc/{provider}", res);
     const url = new URL(res.body.data.authorizationUrl as string);
     const setCookie = ([] as string[]).concat(res.headers["set-cookie"] ?? []);
     const stateCookie = setCookie.find((c) => c.startsWith("oidc_state="));
@@ -140,7 +142,7 @@ describe("Proposed Sprint: OAuth 2.0 / OIDC PKCE & Tenant SSO", { timeout: 30000
       .get("/api/v1/auth/oidc/mock-google/callback")
       .set("Cookie", cookie)
       .query({ code: "auth-code-123", state });
-    expect(cbRes.status).toBe(200);
+    expectDocumented("GET /auth/oidc/{provider}/callback", cbRes);
     const oidcUserId = cbRes.body.data.user.id as string;
     const oidcAccessToken = cbRes.body.data.accessToken as string;
     createdUserIds.push(oidcUserId);
@@ -272,5 +274,51 @@ describe("Proposed Sprint: OAuth 2.0 / OIDC PKCE & Tenant SSO", { timeout: 30000
       [accountId],
     );
     expect(sessions.rowCount).toBe(0);
+  });
+
+  it("in redirect mode, signs the browser in and sends it back to the app", async () => {
+    const mutableEnv = env as { OIDC_CALLBACK_REDIRECT: boolean };
+    mutableEnv.OIDC_CALLBACK_REDIRECT = true;
+    try {
+      const { state, nonce, cookie } = await startFlow();
+      nextIdTokenClaims = {
+        sub: `redirect-sub-${Date.now()}`,
+        email: `redirect_${Date.now()}@example.com`,
+        email_verified: true,
+        name: "Redirect User",
+        nonce,
+      };
+      const ok = await request(app)
+        .get("/api/v1/auth/oidc/mock-google/callback")
+        .set("Cookie", cookie)
+        .query({ code: "redirect-code", state });
+      expect(ok.status).toBe(303);
+      const location = new URL(ok.headers.location as string);
+      expect(`${location.origin}${location.pathname}`).toBe(`${env.APP_BASE_URL}/sso/callback`);
+      expect(location.hash).toBe("#status=signed-in");
+      expect(location.search).toBe("");
+      expect(ok.headers["referrer-policy"]).toBe("no-referrer");
+      const refresh = ([] as string[])
+        .concat(ok.headers["set-cookie"] ?? [])
+        .find((c) => c.startsWith("refreshToken="));
+      expect(refresh).toBeTruthy();
+
+      // The app signs in from that cookie.
+      const session = await request(app)
+        .post("/api/v1/auth/refresh")
+        .set("Cookie", refresh!.split(";")[0]!);
+      expect(session.status).toBe(200);
+      createdUserIds.push(session.body.data.user.id as string);
+
+      // Failures come back as a code in the fragment.
+      const replay = await request(app)
+        .get("/api/v1/auth/oidc/mock-google/callback")
+        .set("Cookie", cookie)
+        .query({ code: "redirect-code", state });
+      expect(replay.status).toBe(303);
+      expect(new URL(replay.headers.location as string).hash).toBe("#error=OIDC_INVALID_STATE");
+    } finally {
+      mutableEnv.OIDC_CALLBACK_REDIRECT = false;
+    }
   });
 });

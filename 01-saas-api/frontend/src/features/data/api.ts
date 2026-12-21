@@ -38,14 +38,19 @@ export function useTrash(workspaceId: string) {
  * Restores a project (with the tasks deleted along with it) or a task (with its subtasks).
  * Everything that lists projects or tasks may have changed, so the workspace's lists refetch.
  */
-export function useRestore(workspaceId: string, options: Options<void, TrashItem>) {
+/** `key`: a project restored under a new key, when another project took its old one. */
+export function useRestore(
+  workspaceId: string,
+  options: Options<void, TrashItem & { key?: string }>,
+) {
   const { api, queryClient } = useRoot();
   return useMutation({
     ...options,
-    mutationFn: async (item) => {
+    mutationFn: async ({ key, ...item }) => {
       await unwrap(
         api.POST("/api/v1/trash/{id}/restore", {
           params: { header: tenant(workspaceId), path: { id: item.id } },
+          ...(key ? { body: { key } } : {}),
         }),
       );
     },

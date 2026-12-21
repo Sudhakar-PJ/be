@@ -25,6 +25,8 @@ export type SecurityEventType =
   | "auth.password_reset_requested"
   | "auth.password_reset_completed"
   | "auth.email_verified"
+  | "auth.email_change_requested"
+  | "auth.email_changed"
   | "auth.sso_identity_linked"
   | "auth.mfa_enabled"
   | "auth.mfa_disabled"

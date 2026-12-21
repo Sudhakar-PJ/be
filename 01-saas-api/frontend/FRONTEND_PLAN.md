@@ -49,7 +49,8 @@ this is done (see `DEPLOYMENT.md`).
       replaced by an `--overlay` token.
 - [ ] Domain name → _______ (needed before the first deploy, not before local work)
 - [ ] Frontend host → _______ (static hosting: Cloudflare Pages, Netlify or Vercel)
-- [ ] Error tracking (Sentry or none) → decide in M16
+- [x] Error tracking (Sentry or none) → **none for now** (PJ, 2026-12-21); decided again at the
+  production move (`DEPLOYMENT.md`, step P7)
 - [ ] How E2E tests read email-link tokens (test DB helper or dev mail sink) → decide in M4
 
 ## Why the domain matters before deploying
@@ -78,6 +79,11 @@ matter: `localhost` on different ports is the same site.
 
 Moved to [`BACKEND_GAPS.md`](BACKEND_GAPS.md), grouped by severity. Add new ones there at the
 end of each module.
+
+**Phase 2 done (2026-12-22):** every gap was fixed in the backend and `BACKEND_GAPS.md` has no
+open entries. The frontend work the fixes make possible (M15 sessions/MFA/email change, SSO
+callback page, policies, board endpoint, sorts and filters, audit log, trash paging) is listed
+under "Phase 2" in `NEXT_SESSION.md`.
 
 ---
 
@@ -467,7 +473,7 @@ disable, backup codes) once backend fixes 1–3 land (`BACKEND_GAPS.md`, "M15").
 - **Security:** change password (current, new; same-as-current refused). A wrong current
   password shows on its field, never a sign-out. On success the API signs out every session,
   this one included, so the app signs out and shows "Password changed" on sign-in. SSO-only
-  accounts (once fix 1 says so) see that there's no password to change.
+  accounts (`hasPassword: false`, from backend fix 1) see that there's no password to change.
 - **Activity:** the security log in words ("Sign-in failed: wrong password", with a warning
   icon), device ("Chrome on Windows") and IP, newest first, "Load older".
 Checks: 563 unit tests (10 new). In Chromium with a faked API, light and dark at 1440 and
@@ -484,7 +490,10 @@ Lighthouse, full E2E journey suite in CI against the local API, error tracking d
 **Done when:** no critical a11y or security findings; E2E green in CI; production build
 served with the headers.
 
-**Status (2026-12-21): part 1 (accessibility) built, awaiting review.** Split into parts,
+**Status (2026-12-21): part 1 (accessibility) approved and committed (`bafe361`). Part 2
+(motion audit) approved. Part 3 (bundle size, route splitting) approved. Part 4 (E2E specs and CI job) approved.
+Part 5 (Lighthouse) approved. Part 6 (error tracking) decided: none for now, revisited at the
+production move. Part 7 (security headers) waits for the frontend host.** Split into parts,
 each approved on its own: (1) accessibility; (2) motion audit; (3) bundle size and route
 splitting; (4) E2E specs for M10–M15 plus the CI job (written here, run where there is
 Docker); (5) Lighthouse; (6) error tracking (PJ decides); (7) security headers, once PJ picks
@@ -524,6 +533,96 @@ guidelines:
 - **Small**: copy buttons say when the browser refuses the clipboard; menu items that open
   a dialog end in "…"; hours use the reader's locale; curly quotes; placeholders that show
   an exact format (an email, a URL, a backup code) lose the "…".
+
+Part 2, the motion audit (`motion-audit` skill, audit mode, against the `animate` skill):
+seven findings, each a plan in `docs/motion-plans/` (README there lists them and what was
+cleared), all applied. Buttons name their transition properties, so the focus ring no longer
+fades in on Tab; the sidebar collapses instantly (it animated width linearly, also from
+Ctrl/⌘+B, re-laying out the page every frame); the route tab underlines and the MFA code
+boxes no longer animate; sheet and backdrop open in 250ms and close in 200ms on `ease-sheet`;
+tooltips enter in 125ms on `ease-out` and close at once; Badge and Tabs lost unused
+transitions. Checks: typecheck, lint, 568 of 569 unit tests (the one failure is older, see
+`NEXT_SESSION.md`), axe 46 of 46 clean, and timings measured in Chromium on `/dev/ui`.
+The sidebar and route tabs were checked in code only (no transition classes left).
+
+Part 3, bundle size and route splitting (`vercel-react-best-practices`). Routes were already
+split (`autoCodeSplitting`) and preloaded on intent; dnd-kit loads only with the board and the
+virtualiser only with the list. Measured by building with source maps and attributing bytes
+to packages (no analyzer installed), and by walking each route's static imports:
+- **Entry (every page): 127 kB gzipped**, nearly all framework: react-dom, TanStack Router
+  and Query, and `cn` (shadcn's clsx + tailwind-merge replacement, from npm, about
+  tailwind-merge's size). Sign-in loads 55 kB more, half of it zod.
+- **Fixed:** the task list and board loaded the task editor and the "New task" form (with
+  react-hook-form) up front. `TaskDetail` now loads lazily in the task sheet
+  (`task-sheet.tsx`), and the create form moved to `create-task-form.tsx`, loaded by the
+  dialog. Both preload when a task link or the "New task" button is pointed at or focused;
+  the task's data request starts with the sheet (its title's `useTask`), so there's no
+  waterfall. The form's Title has `autoFocus`, because it mounts after the dialog has
+  opened. Task list: 128.8 → 93.7 kB beyond the entry; board: 132.1 → 97.3 kB (−27%).
+- **Left as is:** zod (27 kB gzipped, on every page through the response schemas and
+  forms). `zod/mini` would be smaller but means rewriting every schema; reconsider with the
+  backend response schemas (phase 2). The dev-only `/dev/ui` page ships as an unreachable
+  chunk (its `beforeLoad` refuses outside dev); excluding it would make the committed
+  `routeTree.gen.ts` differ between dev and build.
+
+Checks: typecheck, lint, 570 of 571 unit tests (the webhook failure predates this; the
+"New task" helper now waits for the form and checks Title has focus), axe 46 of 46 clean,
+and a Playwright run on the production build (`vite preview`, faked API): the list loads
+neither chunk, hover starts the editor download, the sheet opens with the editor, and the
+form focuses Title, also with its chunk delayed 800ms ("Loading the form…" shows first).
+
+Part 4, E2E specs for M10–M15 and the CI job (`playwright-e2e`). Plans in `e2e/specs/`
+(one per feature) and ten new specs, one per scenario: members (role change, invite and
+withdraw, remove; what admins and members may open), workspace settings (rename, read-only
+policies, a custom field from creation to the task form to deletion), access tokens (shown
+once, then used against the API: 200, and 401 after revoking), webhooks (https check, secret
+shown once, pause and resume, rotate, deliveries, delete), trash and restore, export (the
+downloaded file parses line by line), account (rename, password change with the old password
+refused, security log, delete). New helpers: `addMember`, `projectsStatusWithToken`
+(`support/api.ts`), `signInThroughUi` (`support/ui.ts`). `e2e/stack/run.mjs` no longer needs
+the git-ignored `backend/.env.test` and `.env`, so CI can run the stack; the frontend
+workflow has an `e2e` job (after the checks: throwaway JWT keys, Chromium, `npm run
+e2e:stack`, traces and stack logs kept on failure) and now also runs on backend changes.
+First run on the local stack (Linux, Docker): 70 of 72. Healed: the trash spec expected a
+heading where the task page shows a Title field; the task-detail conflict test (unrun since
+M16 part 1 named the sheet after its task) lost its sheet when the title was saved. One flake:
+toasts covering a row's menu button (the pointer on them pauses them): row menus are now
+opened by keyboard. Then 72 of 72 on two full runs in a row, and the changed specs 12 of 12
+over three repeats. The CI job itself runs on PJ's next push.
+
+Part 5, Lighthouse 13.8.0 (installed in a scratch folder, not the project) on the production
+build (`vite preview`) against the local stack's API, signed in, with a seeded project of 40
+tasks. Mobile is Lighthouse's default slow phone (4× CPU, throttled network):
+
+| Page | Perf mobile / desktop | Accessibility | Best practices | CLS mobile |
+|---|---|---|---|---|
+| Sign in | 100 / 100 | 100 | 96 | 0 |
+| Overview | 90 / 100 | 100 | 100 | 0.162 |
+| Task list | 84 / 100 | 100 | 100 (96 desktop) | 0.161 |
+| Board | 81 / 98 | 100 | 100 | 0.161 |
+| Members | 78 / 99 | 100 | 100 | 0.009 |
+| Account | 90 / 100 | 100 | 100 | 0.161 |
+
+- **Layout shift (the one real finding):** on a fresh load the "Confirm your email" banner
+  arrives with `GET /users/me` after the page painted and pushes it down 141 px (measured:
+  `#main` from y=48 to y=189). Every new user sees it until they confirm. Cause and backend
+  fix in `BACKEND_GAPS.md` (the refresh returns no user). **Fixed (PJ's choice):** the
+  `_app` guard loads the user (`meQuery`, `staleTime: "static"`) before signed-in pages
+  draw; navigation uses the cached copy. Costs one round trip on a fresh load until the
+  backend fix lands. After, over three runs: CLS at most 0.011 on every page (was 0.16),
+  phone LCP 0.9–1.0 s (was 2.2–2.9 s: the late banner had been the largest paint), desktop
+  100 on every page. Phone medians: sign-in 99, overview 98, tasks 93, members 90, account
+  83, board 78.
+- **Blocking time on the slow phone is noisy here:** the same page ranged 295–1,052 ms
+  (tasks) and 209–698 ms (account) across identical runs. The entry chunk's start-up is
+  most of it (937 ms of script at 4× CPU). The board has the highest median (971 ms, 40
+  draggable cards): worth a separate look, not caused by the fix.
+- **Best practices 96:** console errors that aren't app bugs: the start-up session check's
+  401 when signed out, and (first audit only) 429s from loading 12 pages as one user in a
+  minute.
+
+Checks after the fix: typecheck, lint, 570 of 571 unit tests (the older webhook failure),
+E2E 72 of 72, axe 46 of 46.
 
 Not done, on purpose: Undo for withdrawing an invitation (a new one sends a new email) and
 for removing a link (adding it back is one step).

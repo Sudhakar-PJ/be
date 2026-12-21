@@ -218,14 +218,28 @@ export const sessionRefreshIpRateLimiter = rateLimiter({
   keyGenerator: ipKeyGenerator,
 });
 
+/** Writes (and anything not a read) per minute. */
 export const PLAN_RATE_LIMITS: Record<TenantPlan, number> = {
   FREE: 60,
   PRO: 600,
   ENTERPRISE: 3000,
 };
 
+/**
+ * Reads (GET, HEAD) per minute, a separate budget. Opening one task in the app reads the
+ * task, subtasks, links and activity, so on FREE a shared 60 ran out after a few tasks.
+ */
+export const PLAN_READ_RATE_LIMITS: Record<TenantPlan, number> = {
+  FREE: 300,
+  PRO: 600,
+  ENTERPRISE: 3000,
+};
+
 /** Highest per-identity budget any plan grants; the outer limiters must not undercut it. */
-const MAX_PLAN_RATE_LIMIT = Math.max(...Object.values(PLAN_RATE_LIMITS));
+const MAX_PLAN_RATE_LIMIT = Math.max(
+  ...Object.values(PLAN_RATE_LIMITS),
+  ...Object.values(PLAN_READ_RATE_LIMITS),
+);
 
 /**
  * Pre-Auth Edge API Rate Limiter, per sanitized IP.
@@ -278,9 +292,23 @@ export function tierKeyGenerator(req: Request): string {
  * Enforces workspace subscription SLA (FREE: 60/min per workspace,
  * PRO: 600/min and ENTERPRISE: 3,000/min per identity within the workspace).
  */
-export const tieredRateLimiter = rateLimiter({
+const tieredWriteRateLimiter = rateLimiter({
   windowMs: 60 * 1000,
   limit: (req: Request) => PLAN_RATE_LIMITS[req.tenant?.plan ?? "FREE"],
   keyPrefix: "rl:tier",
   keyGenerator: tierKeyGenerator,
 });
+
+const tieredReadRateLimiter = rateLimiter({
+  windowMs: 60 * 1000,
+  limit: (req: Request) => PLAN_READ_RATE_LIMITS[req.tenant?.plan ?? "FREE"],
+  keyPrefix: "rl:tier:read",
+  keyGenerator: tierKeyGenerator,
+});
+
+/** Reads and writes draw on separate budgets, so neither can starve the other. */
+export function tieredRateLimiter(req: Request, res: Response, next: NextFunction) {
+  return req.method === "GET" || req.method === "HEAD"
+    ? tieredReadRateLimiter(req, res, next)
+    : tieredWriteRateLimiter(req, res, next);
+}

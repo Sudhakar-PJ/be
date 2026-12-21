@@ -5,11 +5,15 @@ on:
     branches: [main]
     paths:
       - "01-saas-api/frontend/**"
+      # The E2E job runs the backend too: a backend change can break a journey.
+      - "01-saas-api/backend/**"
       - ".github/workflows/01-saas-api-frontend-ci.yml"
   pull_request:
     branches: [main]
     paths:
       - "01-saas-api/frontend/**"
+      # The E2E job runs the backend too: a backend change can break a journey.
+      - "01-saas-api/backend/**"
       - ".github/workflows/01-saas-api-frontend-ci.yml"
 
 permissions:
@@ -54,3 +58,75 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  e2e:
+    name: End-to-end journeys (local stack)
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    defaults:
+      run:
+        working-directory: 01-saas-api/frontend
+
+    env:
+      # No collector in CI: don't try to send traces.
+      OTEL_TRACING_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            01-saas-api/frontend/package-lock.json
+            01-saas-api/backend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci --ignore-scripts
+
+      # Installed as the backend's own CI does.
+      - name: Install backend dependencies
+        working-directory: 01-saas-api/backend
+        run: npm ci
+
+      # The stack reads backend/.env.test locally; CI has none. The JWT keys are the only
+      # settings without a default (same step as the backend's CI).
+      - name: Generate ephemeral RS256 test keys
+        run: |
+          openssl genrsa -out /tmp/jwt_private.pem 2048
+          openssl rsa -in /tmp/jwt_private.pem -pubout -out /tmp/jwt_public.pem
+          {
+            echo "JWT_ACCESS_PRIVATE_KEY<<EOF"
+            cat /tmp/jwt_private.pem
+            echo "EOF"
+            echo "JWT_ACCESS_PUBLIC_KEY<<EOF"
+            cat /tmp/jwt_public.pem
+            echo "EOF"
+          } >> "$GITHUB_ENV"
+
+      - name: Install Chromium for Playwright
+        run: npx playwright install --with-deps chromium
+
+      # Postgres and Redis in Docker, then the API, worker, mail catcher and Vite
+      # (e2e/stack/run.mjs, started by Playwright's webServer).
+      - name: Run the journeys
+        run: npm run e2e:stack
+
+      - name: Upload traces and stack logs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: e2e-results
+          path: |
+            01-saas-api/frontend/test-results/
+            01-saas-api/frontend/e2e/stack/.logs/
+          retention-days: 7
+
+      - name: Remove the stack's containers
+        if: always()
+        run: npm run e2e:stack:down

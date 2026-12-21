@@ -27,6 +27,7 @@ export class PatService {
     tenantId: string,
     userId: string,
     input: CreatePatInput,
+    tenantRole: TenantRole,
   ): Promise<PatCreatedResponse> {
     // 1. Generate CSPRNG token, SHA-256 hash, and safe preview
     const { rawToken, tokenHash, tokenPreview } = generatePat();
@@ -36,6 +37,18 @@ export class PatService {
 
     // 3. Persist token hash and metadata under RLS transaction
     const record = await withTenantTransaction(tenantId, async (client) => {
+      if (tenantRole === "MEMBER" || tenantRole === "VIEWER") {
+        const policy = await client.query<{ members_can_create_tokens: boolean }>(
+          `SELECT members_can_create_tokens FROM tenants WHERE id = $1;`,
+          [tenantId],
+        );
+        if (policy.rows[0]?.members_can_create_tokens === false) {
+          throw new ForbiddenError(
+            "Owners of this workspace have limited access tokens to admins and owners.",
+            "MEMBER_TOKENS_DISABLED",
+          );
+        }
+      }
       const created = await this.patRepo.create(
         tenantId,
         {

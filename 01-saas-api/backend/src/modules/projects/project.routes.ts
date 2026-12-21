@@ -13,8 +13,8 @@ import {
   projectIdParamSchema,
   projectMemberParamsSchema,
   updateProjectSchema,
+  listProjectsSchema,
 } from "./project.schema";
-import { paginationQuerySchema } from "../../lib/pagination";
 
 const projectRouter = Router();
 
@@ -36,7 +36,7 @@ projectRouter.get(
   "/",
   requireRole("VIEWER"),
   requireScope("projects:read"),
-  validate(paginationQuerySchema),
+  validate(listProjectsSchema),
   asyncHandler((req, res) => projectController.listProjects(req, res)),
 );
 

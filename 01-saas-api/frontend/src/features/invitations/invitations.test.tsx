@@ -49,7 +49,7 @@ function signedIn(profile = userProfile()) {
     http.get("*/api/v1/tenants/:id", () =>
       HttpResponse.json({
         status: "success",
-        data: { tenant: { ...tenantRow(JOINED), member_count: 5, project_count: 0 } },
+        data: { tenant: { ...tenantRow(JOINED), memberCount: 5, projectCount: 0 } },
       }),
     ),
   );

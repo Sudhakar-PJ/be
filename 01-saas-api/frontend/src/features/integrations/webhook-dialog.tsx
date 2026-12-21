@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Controller, useForm } from "react-hook-form";
 import { z } from "zod";
@@ -52,9 +53,17 @@ const schema = z.object({
 type Values = z.infer<typeof schema>;
 
 const MESSAGES: CodeMessages<Values> = {
-  // The only 400 here: a private or internal address the client check didn't catch.
-  BAD_REQUEST: { field: "url", message: PUBLIC_URL },
+  // A private or internal address the client check didn't catch.
+  WEBHOOK_URL_NOT_PUBLIC: { field: "url", message: PUBLIC_URL },
+  INVALID_WEBHOOK_URL: {
+    field: "url",
+    message: "Enter a full address, like https://example.com/hook",
+  },
   NOT_FOUND: { root: "This webhook was deleted. Close this and refresh the list." },
+  // A retry after the reply was lost: the webhook exists, but its secret can't be sent again.
+  IDEMPOTENT_REPLAY_SECRET_WITHHELD: {
+    root: "The webhook was created, but the reply carrying its secret was lost. Close this, then rotate its secret from the list.",
+  },
 };
 
 const SPECIFIC = WEBHOOK_EVENTS.filter((e) => e !== "*");
@@ -133,6 +142,8 @@ function WebhookForm({
   const onError = (error: unknown) => {
     applyServerErrors(form, error, MESSAGES);
   };
+  // The form is mounted per opening: one key per attempt to create a webhook.
+  const [idempotencyKey] = useState(() => crypto.randomUUID());
   const create = useCreateWebhook(workspaceId, reveal, { onSuccess: onDone, onError });
   const update = useUpdateWebhook(workspaceId, {
     onSuccess: () => {
@@ -146,7 +157,7 @@ function WebhookForm({
   const onSubmit = form.handleSubmit((values) => {
     const input: WebhookInput = { url: values.url, events: values.events };
     if (!webhook) {
-      create.mutate(input);
+      create.mutate({ values: input, idempotencyKey });
       return;
     }
     const changes: WebhookChanges = {};

@@ -1,12 +1,12 @@
 import { type PoolClient } from "pg";
 import { withTenantTransaction } from "../../config/database";
-import { type ProjectResponse, type ProjectStatus, type ProjectVisibility } from "./project.schema";
 import {
-  buildKeysetPage,
-  resolveKeysetParams,
-  type KeysetOptions,
-  type PaginatedResult,
-} from "../../lib/pagination";
+  type ProjectListOptions,
+  type ProjectResponse,
+  type ProjectStatus,
+  type ProjectVisibility,
+} from "./project.schema";
+import { buildKeysetPage, resolveKeysetParams, type PaginatedResult } from "../../lib/pagination";
 
 export interface ProjectRecord {
   id: string;
@@ -112,7 +112,7 @@ export class ProjectRepository {
    */
   async findAllByTenant(
     tenantId: string,
-    options: KeysetOptions = {},
+    options: ProjectListOptions = {},
     client?: PoolClient,
   ): Promise<PaginatedResult<ProjectResponse>> {
     interface ProjectKeysetRow extends ProjectRecord {
@@ -125,6 +125,20 @@ export class ProjectRepository {
       const conditions = ["tenant_id = $1", "deleted_at IS NULL"];
       const values: unknown[] = [tenantId];
       let paramIndex = 2;
+
+      if (options.status) {
+        conditions.push(`status = $${paramIndex++}`);
+        values.push(options.status);
+      }
+
+      if (options.q) {
+        // A literal substring of the name or key: % and _ in the search aren't wildcards.
+        conditions.push(
+          `(name ILIKE $${paramIndex} ESCAPE '\\' OR key ILIKE $${paramIndex} ESCAPE '\\')`,
+        );
+        values.push(`%${options.q.replace(/[\\%_]/g, "\\$&")}%`);
+        paramIndex++;
+      }
 
       if (cursorPayload) {
         conditions.push(

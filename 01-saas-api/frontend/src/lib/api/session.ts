@@ -50,6 +50,11 @@ export interface Session {
   logout(): Promise<void>;
   /** The server ended the session: clear everything here and in other tabs. */
   endSession(): void;
+  /**
+   * Called with the `data` of every successful refresh in this tab (it carries the user's
+   * profile), before the refresh resolves. Returns the unsubscribe function.
+   */
+  onRefreshed(listener: (data: unknown) => void): () => void;
   /** Tests: stop timers and listeners. */
   dispose(): void;
 }
@@ -102,6 +107,7 @@ export function createSession(options: SessionOptions = {}): Session {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let state: SessionState = { status: "unknown", bootError: null };
   const listeners = new Set<() => void>();
+  const refreshedListeners = new Set<(data: unknown) => void>();
 
   function setState(next: SessionState) {
     state = next;
@@ -178,6 +184,8 @@ export function createSession(options: SessionOptions = {}): Session {
       const next = readAccessToken(body);
       if (!next) throw problemFromBody(response, null);
       setToken(next);
+      const data = (body as { data: unknown }).data;
+      for (const listener of refreshedListeners) listener(data);
       return next;
     }
 
@@ -270,6 +278,12 @@ export function createSession(options: SessionOptions = {}): Session {
       };
     },
     getAccessToken: () => token,
+    onRefreshed(listener) {
+      refreshedListeners.add(listener);
+      return () => {
+        refreshedListeners.delete(listener);
+      };
+    },
     setToken,
     refresh,
     boot,

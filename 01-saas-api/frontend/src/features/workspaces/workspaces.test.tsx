@@ -42,7 +42,7 @@ function signedInWith(initial: Row[]) {
       if (!row) return problem(403, "TENANT_ACCESS_DENIED");
       return HttpResponse.json({
         status: "success",
-        data: { tenant: { ...tenantRow(row), member_count: 4, project_count: 0 } },
+        data: { tenant: { ...tenantRow(row), memberCount: 4, projectCount: 0 } },
       });
     }),
   );
@@ -87,9 +87,11 @@ describe("create workspace", () => {
   it("creates it, with a short name from the name, and opens it", async () => {
     const state = signedInWith([]);
     const bodies: unknown[] = [];
+    const keys: (string | null)[] = [];
     server.use(
       http.post("*/api/v1/tenants", async ({ request }) => {
         bodies.push(await request.json());
+        keys.push(request.headers.get("Idempotency-Key"));
         const created = workspaceRow({ name: "Café Ops (EU)", slug: "cafe-ops-eu" });
         state.rows = [created];
         return HttpResponse.json(
@@ -109,6 +111,8 @@ describe("create workspace", () => {
     expect(app.location().pathname).toBe(`/w/${HARBOR.id}`);
     expect(screen.getByText("Owner", { selector: "[data-slot=badge]" })).toBeInTheDocument();
     expect(bodies).toEqual([{ name: "Café Ops (EU)", slug: "cafe-ops-eu" }]);
+    // A retry after a lost response can't make a second workspace.
+    expect(keys).toEqual([expect.stringMatching(/^[0-9a-f-]{36}$/)]);
   });
 
   it("stops following the name once the short name is edited", async () => {
@@ -141,9 +145,9 @@ describe("create workspace", () => {
     ).toBeInTheDocument();
   });
 
-  it("RESOURCE_CONFLICT: the short name is taken", async () => {
+  it("WORKSPACE_SLUG_TAKEN: the short name is taken", async () => {
     signedInWith([]);
-    server.use(http.post("*/api/v1/tenants", () => problem(409, "RESOURCE_CONFLICT")));
+    server.use(http.post("*/api/v1/tenants", () => problem(409, "WORKSPACE_SLUG_TAKEN")));
     const user = userEvent.setup();
     renderApp("/");
 
@@ -282,8 +286,8 @@ describe("wire format", () => {
       avatarUrl: null,
       enforce2fa: false,
       ssoRequired: false,
-      createdAt: HARBOR.created_at,
-      updatedAt: HARBOR.updated_at,
+      createdAt: HARBOR.createdAt,
+      updatedAt: HARBOR.updatedAt,
       role: "OWNER",
     };
     const fromRows = readBody(workspacesResponse, {

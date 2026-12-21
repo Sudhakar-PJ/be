@@ -11,6 +11,8 @@ export interface CursorPayload {
 export interface PageInfo {
   hasNextPage: boolean;
   endCursor: string | null;
+  /** Only when asked for (GET /tasks?includeTotal=true): the whole filtered list, ignoring the cursor. */
+  total?: number;
 }
 
 export interface PaginatedResult<T> {

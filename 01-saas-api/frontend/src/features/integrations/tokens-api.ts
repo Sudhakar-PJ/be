@@ -2,6 +2,7 @@ import { useInfiniteQuery, useMutation, type UseMutationOptions } from "@tanstac
 import { useRouteContext } from "@tanstack/react-router";
 
 import { unwrap } from "@/lib/api/client";
+import { retryIdempotentWrite } from "@/lib/api/retry";
 import type { ApiProblem } from "@/lib/api/problem";
 import { qk } from "@/lib/api/query-keys";
 import {
@@ -9,7 +10,7 @@ import {
   patsPageResponse,
   readBody,
   type Pat,
-  type PatScope,
+  type NewPatScope,
 } from "@/lib/api/responses";
 
 type Options<TData, TVars> = Omit<
@@ -48,28 +49,34 @@ export function usePats(workspaceId: string) {
 
 export interface NewPat {
   name: string;
-  scopes: PatScope[];
+  scopes: NewPatScope[];
   expiresAt: string | null;
 }
 
 /**
  * Creates a token and hands the raw token to `reveal`, outside the mutation's result: the
- * mutation cache keeps results for minutes after the dialog closes. No Idempotency-Key: the
- * API caches a keyed response, raw token included, for 24 hours.
+ * mutation cache keeps results for minutes after the dialog closes. One Idempotency-Key per
+ * dialog opening: a retry can't make a second token. The API keeps only the outcome, never
+ * the token, so a retry of a create that succeeded answers 409
+ * IDEMPOTENT_REPLAY_SECRET_WITHHELD.
  */
 export function useCreatePat(
   workspaceId: string,
   reveal: (rawToken: string) => void,
-  options: Options<Pat, NewPat>,
+  options: Options<Pat, { values: NewPat; idempotencyKey: string }>,
 ) {
   const { api, queryClient } = useRoot();
   return useMutation({
+    retry: retryIdempotentWrite,
     ...options,
-    mutationFn: async (body) => {
+    mutationFn: async ({ values, idempotencyKey }) => {
       const { rawToken, ...pat } = readBody(
         patCreatedResponse,
         await unwrap<unknown>(
-          api.POST("/api/v1/pats", { params: { header: tenant(workspaceId) }, body }),
+          api.POST("/api/v1/pats", {
+            params: { header: { ...tenant(workspaceId), "Idempotency-Key": idempotencyKey } },
+            body: values,
+          }),
         ),
       ).data.pat;
       reveal(rawToken);

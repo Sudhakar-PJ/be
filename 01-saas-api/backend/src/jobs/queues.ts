@@ -10,6 +10,8 @@ import {
   WelcomeEmailPayloadSchema,
   WebhookDeliveryPayload,
   WebhookDeliveryPayloadSchema,
+  type EmailChangeNoticePayload,
+  EmailChangeNoticePayloadSchema,
 } from "./contracts";
 import { bullmqJobsEnqueuedTotal } from "../metrics/queue.metrics";
 import {
@@ -141,6 +143,22 @@ export async function enqueuePasswordResetEmail(
 ): Promise<void> {
   const validated = AuthTokenEmailPayloadSchema.parse(payload);
   await notificationsQueue.add(JobName.PASSWORD_RESET, validated, options);
+}
+
+export async function enqueueEmailChangeConfirmEmail(
+  payload: AuthTokenEmailPayload,
+  options?: JobsOptions,
+): Promise<void> {
+  const validated = AuthTokenEmailPayloadSchema.parse(payload);
+  await notificationsQueue.add(JobName.EMAIL_CHANGE_CONFIRM, validated, options);
+}
+
+export async function enqueueEmailChangeNoticeEmail(
+  payload: EmailChangeNoticePayload,
+  options?: JobsOptions,
+): Promise<void> {
+  const validated = EmailChangeNoticePayloadSchema.parse(payload);
+  await notificationsQueue.add(JobName.EMAIL_CHANGE_NOTICE, validated, options);
 }
 
 export async function enqueueWebhookDelivery(

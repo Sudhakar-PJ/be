@@ -1,7 +1,10 @@
 import { type Request, type Response } from "express";
-import { type CreateProjectInput, type UpdateProjectInput } from "./project.schema";
+import {
+  type CreateProjectInput,
+  type ListProjectsQuery,
+  type UpdateProjectInput,
+} from "./project.schema";
 import { projectService, ProjectService } from "./project.service";
-import { type PaginationQuery } from "../../lib/pagination";
 
 export class ProjectController {
   constructor(private readonly service: ProjectService = projectService) {}
@@ -27,9 +30,9 @@ export class ProjectController {
    */
   async listProjects(req: Request, res: Response): Promise<void> {
     const tenantId = req.tenant!.id;
-    const { cursor, limit } = req.query as unknown as PaginationQuery;
+    const { cursor, limit, status, q } = req.query as unknown as ListProjectsQuery;
 
-    const result = await this.service.listProjects(tenantId, { cursor, limit });
+    const result = await this.service.listProjects(tenantId, { cursor, limit, status, q });
 
     res.status(200).json({
       status: "success",

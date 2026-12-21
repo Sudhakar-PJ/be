@@ -1,21 +1,18 @@
 import crypto from "crypto";
 import { type CookieOptions, type Request, type Response } from "express";
 import { env } from "../../config/env";
-import { BadRequestError, UnauthorizedError } from "../../lib/apiError";
-import { authService, type RequestMetadata } from "./auth.service";
+import { logger } from "../../config/logger";
+import { ApiError, BadRequestError, UnauthorizedError } from "../../lib/apiError";
+import { authService } from "./auth.service";
 import { mfaService } from "./mfa.service";
 import { oidcService } from "./oidc.service";
+import { emailChangeService } from "../users/email-change.service";
 import { assertRecentlyAuthenticated } from "./reauth";
-
-const REFRESH_COOKIE_NAME = "refreshToken";
-
-const COOKIE_OPTIONS: CookieOptions = {
-  httpOnly: true,
-  secure: env.NODE_ENV === "production",
-  sameSite: "strict",
-  maxAge: env.JWT_REFRESH_EXPIRES_IN_DAYS * 24 * 60 * 60 * 1000,
-  path: "/api/v1/auth", // Cookie is only sent to auth endpoints
-};
+import {
+  REFRESH_COOKIE_NAME,
+  REFRESH_COOKIE_OPTIONS,
+  extractRequestMetadata,
+} from "./refresh-cookie";
 
 /**
  * Binds the OIDC `state` to the browser that started the flow (login-CSRF defense):
@@ -38,13 +35,6 @@ function safeEqual(a: string, b: string): boolean {
   return ab.length === bb.length && crypto.timingSafeEqual(ab, bb);
 }
 
-function extractMetadata(req: Request): RequestMetadata {
-  return {
-    userAgent: (req.headers["user-agent"] as string) ?? null,
-    ipAddress: req.ip ?? req.socket.remoteAddress ?? null,
-  };
-}
-
 function extractRefreshToken(req: Request): string {
   // Check HttpOnly cookie first, then fall back to JSON body
   const token =
@@ -63,10 +53,10 @@ export class AuthController {
    * POST /api/v1/auth/signup
    */
   async signup(req: Request, res: Response): Promise<void> {
-    const meta = extractMetadata(req);
+    const meta = extractRequestMetadata(req);
     const result = await authService.signup(req.body, meta);
 
-    res.cookie(REFRESH_COOKIE_NAME, result.rawRefreshToken, COOKIE_OPTIONS);
+    res.cookie(REFRESH_COOKIE_NAME, result.rawRefreshToken, REFRESH_COOKIE_OPTIONS);
 
     res.status(201).json({
       status: "success",
@@ -81,7 +71,7 @@ export class AuthController {
    * POST /api/v1/auth/login
    */
   async login(req: Request, res: Response): Promise<void> {
-    const meta = extractMetadata(req);
+    const meta = extractRequestMetadata(req);
     const result = await authService.login(req.body, meta);
 
     if (result.mfaRequired) {
@@ -95,7 +85,7 @@ export class AuthController {
       return;
     }
 
-    res.cookie(REFRESH_COOKIE_NAME, result.rawRefreshToken, COOKIE_OPTIONS);
+    res.cookie(REFRESH_COOKIE_NAME, result.rawRefreshToken, REFRESH_COOKIE_OPTIONS);
 
     res.status(200).json({
       status: "success",
@@ -111,16 +101,17 @@ export class AuthController {
    */
   async refresh(req: Request, res: Response): Promise<void> {
     const rawToken = extractRefreshToken(req);
-    const meta = extractMetadata(req);
+    const meta = extractRequestMetadata(req);
     const result = await authService.refresh(rawToken, meta);
 
     // Set the newly rotated refresh token cookie
-    res.cookie(REFRESH_COOKIE_NAME, result.rawRefreshToken, COOKIE_OPTIONS);
+    res.cookie(REFRESH_COOKIE_NAME, result.rawRefreshToken, REFRESH_COOKIE_OPTIONS);
 
     res.status(200).json({
       status: "success",
       data: {
         accessToken: result.accessToken,
+        user: result.user,
       },
     });
   }
@@ -148,7 +139,7 @@ export class AuthController {
       await authService.denylistAccessToken(bearerToken);
     }
 
-    const { maxAge: _, ...clearCookieOptions } = COOKIE_OPTIONS;
+    const { maxAge: _, ...clearCookieOptions } = REFRESH_COOKIE_OPTIONS;
     res.clearCookie(REFRESH_COOKIE_NAME, clearCookieOptions);
 
     res.status(200).json({
@@ -172,6 +163,18 @@ export class AuthController {
   /**
    * POST /api/v1/auth/verify-email
    */
+  /**
+   * POST /api/v1/auth/email-change/confirm (public: the token is the proof)
+   */
+  async confirmEmailChange(req: Request, res: Response): Promise<void> {
+    const { token } = req.body as { token: string };
+    await emailChangeService.confirm(token);
+    res.status(200).json({
+      status: "success",
+      message: "Email address changed. Sign in with the new address from now on.",
+    });
+  }
+
   async verifyEmail(req: Request, res: Response): Promise<void> {
     const { token } = req.body as { token: string };
     await authService.verifyEmail(token);
@@ -199,7 +202,7 @@ export class AuthController {
   async resetPassword(req: Request, res: Response): Promise<void> {
     const { token, newPassword } = req.body as { token: string; newPassword: string };
     await authService.resetPassword(token, newPassword);
-    const { maxAge: _, ...clearCookieOptions } = COOKIE_OPTIONS;
+    const { maxAge: _, ...clearCookieOptions } = REFRESH_COOKIE_OPTIONS;
     res.clearCookie(REFRESH_COOKIE_NAME, clearCookieOptions);
     res.clearCookie(REFRESH_COOKIE_NAME, { path: "/api/v1/auth" });
     res.status(200).json({
@@ -241,10 +244,10 @@ export class AuthController {
       totpCode?: string;
       backupCode?: string;
     };
-    const meta = extractMetadata(req);
+    const meta = extractRequestMetadata(req);
     const result = await authService.verifyMfaLogin(mfaToken, { totpCode, backupCode }, meta);
 
-    res.cookie(REFRESH_COOKIE_NAME, result.rawRefreshToken, COOKIE_OPTIONS);
+    res.cookie(REFRESH_COOKIE_NAME, result.rawRefreshToken, REFRESH_COOKIE_OPTIONS);
     res.status(200).json({
       status: "success",
       data: {
@@ -265,6 +268,58 @@ export class AuthController {
   }
 
   async oidcCallback(req: Request, res: Response): Promise<void> {
+    if (!env.OIDC_CALLBACK_REDIRECT) {
+      await this.oidcCallbackJson(req, res);
+      return;
+    }
+
+    // Back to the app. The outcome goes in the fragment, which browsers never send to a
+    // server (so it stays out of access logs); the access token isn't in it at all: the app
+    // gets one from the refresh cookie set here, like on any page load.
+    const target = new URL("/sso/callback", env.APP_BASE_URL);
+    try {
+      const result = await this.completeOidcCallback(req, res);
+      if (result.mfaRequired) {
+        target.hash = new URLSearchParams({ mfaToken: result.mfaToken }).toString();
+      } else {
+        res.cookie(REFRESH_COOKIE_NAME, result.rawRefreshToken, REFRESH_COOKIE_OPTIONS);
+        target.hash = "status=signed-in";
+      }
+    } catch (err) {
+      if (!(err instanceof ApiError)) logger.error({ err }, "OIDC callback failed");
+      target.hash = new URLSearchParams({
+        error: err instanceof ApiError ? err.code : "OIDC_CALLBACK_FAILED",
+      }).toString();
+    }
+    res.setHeader("Cache-Control", "no-store");
+    // The callback URL carries the provider's code: don't hand it to the app as a referrer.
+    res.setHeader("Referrer-Policy", "no-referrer");
+    res.redirect(303, target.toString());
+  }
+
+  private async oidcCallbackJson(req: Request, res: Response): Promise<void> {
+    const result = await this.completeOidcCallback(req, res);
+
+    if (result.mfaRequired) {
+      res.status(200).json({
+        status: "success",
+        data: { mfaRequired: true, mfaToken: result.mfaToken },
+      });
+      return;
+    }
+
+    res.cookie(REFRESH_COOKIE_NAME, result.rawRefreshToken, REFRESH_COOKIE_OPTIONS);
+    res.status(200).json({
+      status: "success",
+      data: {
+        user: result.user,
+        accessToken: result.accessToken,
+      },
+    });
+  }
+
+  /** Checks the request against this browser's state cookie, then finishes with the IdP. */
+  private async completeOidcCallback(req: Request, res: Response) {
     const provider = req.params.provider as string;
     const code = req.query.code as string | undefined;
     const state = req.query.state as string | undefined;
@@ -286,25 +341,8 @@ export class AuthController {
       );
     }
 
-    const meta = extractMetadata(req);
-    const result = await oidcService.handleCallback(provider, { code, state }, meta);
-
-    if (result.mfaRequired) {
-      res.status(200).json({
-        status: "success",
-        data: { mfaRequired: true, mfaToken: result.mfaToken },
-      });
-      return;
-    }
-
-    res.cookie(REFRESH_COOKIE_NAME, result.rawRefreshToken, COOKIE_OPTIONS);
-    res.status(200).json({
-      status: "success",
-      data: {
-        user: result.user,
-        accessToken: result.accessToken,
-      },
-    });
+    const meta = extractRequestMetadata(req);
+    return oidcService.handleCallback(provider, { code, state }, meta);
   }
 }
 

@@ -51,7 +51,7 @@ function DeleteAccountDialog({ me, children }: { me: UserProfile; children: Reac
   const [typed, setTyped] = useState("");
   // Lives only in this dialog: dropped when it closes.
   const [password, setPassword] = useState("");
-  const askPassword = me.hasPassword !== false;
+  const askPassword = me.hasPassword;
   const remove = useDeleteAccount({
     onSuccess: async () => {
       await session.logout();

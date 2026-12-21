@@ -30,4 +30,13 @@ export interface TaskRelationResponse {
   relationType: RelationType;
   createdBy: string | null;
   createdAt: string;
+  /** In lists: the task at the other end, so a link can be shown without fetching it. */
+  otherTask?: {
+    id: string;
+    number: number;
+    title: string;
+    status: string;
+    projectId: string;
+    projectKey: string;
+  };
 }

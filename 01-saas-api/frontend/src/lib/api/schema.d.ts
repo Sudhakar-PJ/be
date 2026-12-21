@@ -26,7 +26,17 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "healthy";
+              /**
+               * Format: date-time
+               * @example 2026-12-12T10:00:00.000Z
+               */
+              timestamp: string;
+            };
+          };
         };
         /** @description Rate limit exceeded; see the Retry-After header */
         429: {
@@ -69,7 +79,9 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": components["schemas"]["Liveness"];
+          };
         };
         /** @description Rate limit exceeded; see the Retry-After header */
         429: {
@@ -112,7 +124,9 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": components["schemas"]["Readiness"];
+          };
         };
         /** @description Rate limit exceeded; see the Retry-After header */
         429: {
@@ -164,7 +178,9 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": components["schemas"]["Readiness"];
+          };
         };
         /** @description Rate limit exceeded; see the Retry-After header */
         429: {
@@ -216,7 +232,9 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": components["schemas"]["Jwks"];
+          };
         };
         /** @description Rate limit exceeded; see the Retry-After header */
         429: {
@@ -316,7 +334,14 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: components["schemas"]["AuthSession"];
+            };
+          };
         };
         /** @description Email already registered */
         409: {
@@ -388,7 +413,14 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: components["schemas"]["AuthSession"] | components["schemas"]["MfaChallenge"];
+            };
+          };
         };
         /** @description Invalid email or password */
         401: {
@@ -452,7 +484,14 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: components["schemas"]["RefreshedSession"];
+            };
+          };
         };
         /** @description Missing, invalid, expired or reused refresh token */
         401: {
@@ -504,7 +543,13 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message: string;
+            };
+          };
         };
         /** @description Rate limit exceeded; see the Retry-After header */
         429: {
@@ -557,7 +602,13 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message: string;
+            };
+          };
         };
         /** @description Request validation failed (VALIDATION_ERROR) */
         422: {
@@ -615,10 +666,101 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message: string;
+            };
+          };
         };
         /** @description Token invalid or expired */
         400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+        /** @description Request validation failed (VALIDATION_ERROR) */
+        422: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+        /** @description Rate limit exceeded; see the Retry-After header */
+        429: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/auth/email-change/confirm": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Finish an email change with the token from the link sent to the new address
+     * @description Public: the token is the proof. Marks the new address verified and retires the user's access tokens (sessions refresh into new ones).
+     */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: {
+        content: {
+          "application/json": {
+            token: string;
+          };
+        };
+      };
+      responses: {
+        /** @description Email changed */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message: string;
+            };
+          };
+        };
+        /** @description INVALID_EMAIL_CHANGE_TOKEN */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+        /** @description EMAIL_ALREADY_IN_USE */
+        409: {
           headers: {
             [name: string]: unknown;
           };
@@ -686,7 +828,13 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message: string;
+            };
+          };
         };
         /** @description Request validation failed (VALIDATION_ERROR) */
         422: {
@@ -748,7 +896,13 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message: string;
+            };
+          };
         };
         /** @description Token invalid or expired */
         400: {
@@ -817,7 +971,14 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: components["schemas"]["AuthSession"];
+            };
+          };
         };
         /** @description Invalid or expired challenge, or wrong code */
         401: {
@@ -889,7 +1050,17 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                secret: string;
+                otpauthUri: string;
+              };
+            };
+          };
         };
         /** @description Missing, invalid or expired credentials */
         401: {
@@ -969,7 +1140,13 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message: string;
+            };
+          };
         };
         /** @description MFA_NOT_SETUP or MFA_ALREADY_ENABLED */
         400: {
@@ -1058,7 +1235,13 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message: string;
+            };
+          };
         };
         /** @description Missing, invalid or expired credentials */
         401: {
@@ -1139,7 +1322,16 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                backupCodes: string[];
+              };
+            };
+          };
         };
         /** @description Missing, invalid or expired credentials */
         401: {
@@ -1212,7 +1404,18 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                /** Format: uri */
+                authorizationUrl: string;
+                state: string;
+              };
+            };
+          };
         };
         /** @description OIDC_PROVIDER_NOT_CONFIGURED */
         400: {
@@ -1267,7 +1470,10 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** OpenID Connect callback: links or creates the account and signs in */
+    /**
+     * OpenID Connect callback: links or creates the account and signs in
+     * @description With OIDC_CALLBACK_REDIRECT=true the callback sets the refresh cookie and answers 303 to APP_BASE_URL/sso/callback, with the outcome in the fragment: #status=signed-in, #mfaToken=<token> (finish with POST /auth/mfa/verify), or #error=<code>. Otherwise it answers with the JSON below.
+     */
     get: {
       parameters: {
         query?: never;
@@ -1284,7 +1490,14 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: components["schemas"]["AuthSession"] | components["schemas"]["MfaChallenge"];
+            };
+          };
         };
         /** @description OIDC_PROVIDER_NOT_CONFIGURED */
         400: {
@@ -1375,7 +1588,16 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                user: components["schemas"]["UserProfile"];
+              };
+            };
+          };
         };
         /** @description Missing, invalid or expired credentials */
         401: {
@@ -1430,7 +1652,16 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                user: components["schemas"]["UserProfile"];
+              };
+            };
+          };
         };
         /** @description Missing, invalid or expired credentials */
         401: {
@@ -1461,6 +1692,117 @@ export interface paths {
         };
       };
     };
+    trace?: never;
+  };
+  "/api/v1/users/me/email": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Start changing the sign-in email: a confirmation link goes to the new address
+     * @description Needs the current password (or, for SSO-only accounts, a sign-in in the last 10 minutes). The current address gets a notice; nothing changes until the link is used (POST /auth/email-change/confirm). A new request cancels the previous link.
+     *
+     *     Requires a user session (JWT); PATs are rejected.
+     */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: {
+        content: {
+          "application/json": {
+            /** Format: email */
+            newEmail: string;
+            currentPassword?: string;
+          };
+        };
+      };
+      responses: {
+        /** @description Link sent; data.pendingEmail */
+        202: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                /** Format: email */
+                pendingEmail: string;
+              };
+            };
+          };
+        };
+        /** @description EMAIL_UNCHANGED */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+        /** @description Current password is incorrect */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+        /** @description REAUTH_REQUIRED */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+        /** @description EMAIL_ALREADY_IN_USE */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+        /** @description Request validation failed (VALIDATION_ERROR) */
+        422: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+        /** @description Rate limit exceeded; see the Retry-After header */
+        429: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
     trace?: never;
   };
   "/api/v1/users/me/change-password": {
@@ -1499,7 +1841,16 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                accessToken: string;
+              };
+            };
+          };
         };
         /** @description Current password is incorrect */
         401: {
@@ -1561,7 +1912,16 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                sessions: components["schemas"]["Session"][];
+              };
+            };
+          };
         };
         /** @description Missing, invalid or expired credentials */
         401: {
@@ -1621,7 +1981,17 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                events: components["schemas"]["SecurityEvent"][];
+                pageInfo: components["schemas"]["PageInfo"];
+              };
+            };
+          };
         };
         /** @description Missing, invalid or expired credentials */
         401: {
@@ -1694,7 +2064,16 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                revokedCount: number;
+              };
+            };
+          };
         };
         /** @description Missing, invalid or expired credentials */
         401: {
@@ -1849,7 +2228,13 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message: string;
+            };
+          };
         };
         /** @description Missing, invalid or expired credentials */
         401: {
@@ -1929,7 +2314,16 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                tenants: components["schemas"]["WorkspaceWithRole"][];
+              };
+            };
+          };
         };
         /** @description Missing, invalid or expired credentials */
         401: {
@@ -1959,7 +2353,9 @@ export interface paths {
     post: {
       parameters: {
         query?: never;
-        header?: never;
+        header?: {
+          "Idempotency-Key"?: string;
+        };
         path?: never;
         cookie?: never;
       };
@@ -1979,7 +2375,16 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                tenant: components["schemas"]["Workspace"];
+              };
+            };
+          };
         };
         /** @description Missing, invalid or expired credentials */
         401: {
@@ -1990,7 +2395,7 @@ export interface paths {
             "application/problem+json": components["schemas"]["ProblemDetails"];
           };
         };
-        /** @description Slug already taken */
+        /** @description WORKSPACE_SLUG_TAKEN */
         409: {
           headers: {
             [name: string]: unknown;
@@ -2052,7 +2457,16 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                tenant: components["schemas"]["WorkspaceSummary"];
+              };
+            };
+          };
         };
         /** @description Missing, invalid or expired credentials */
         401: {
@@ -2135,7 +2549,16 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                tenant: components["schemas"]["Workspace"];
+              };
+            };
+          };
         };
         /** @description Missing, invalid or expired credentials */
         401: {
@@ -2297,7 +2720,16 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                invitations: components["schemas"]["Invitation"][];
+              };
+            };
+          };
         };
         /** @description Missing, invalid or expired credentials */
         401: {
@@ -2381,7 +2813,17 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                invitation: components["schemas"]["Invitation"];
+                inviteToken: string;
+              };
+            };
+          };
         };
         /** @description Missing, invalid or expired credentials */
         401: {
@@ -2412,6 +2854,101 @@ export interface paths {
         };
         /** @description A pending invitation for this email already exists */
         409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+        /** @description Request validation failed (VALIDATION_ERROR) */
+        422: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+        /** @description Rate limit exceeded; see the Retry-After header */
+        429: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/tenants/{id}/invitations/{inviteId}/resend": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Send a pending invitation again (new link, fresh expiry; the old link stops working)
+     * @description Requires a user session (JWT); PATs are rejected. Minimum workspace role: **ADMIN**.
+     */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          id: string;
+          inviteId: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Invitation sent again */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                invitation: components["schemas"]["Invitation"];
+                inviteToken: string;
+              };
+            };
+          };
+        };
+        /** @description Missing, invalid or expired credentials */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+        /** @description Not a member of the workspace, role too low, or PAT scope missing */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+        /** @description INVITATION_NOT_FOUND */
+        404: {
           headers: {
             [name: string]: unknown;
           };
@@ -2539,7 +3076,7 @@ export interface paths {
     };
     /**
      * List workspace members and their roles
-     * @description Requires a user session (JWT); PATs are rejected.
+     * @description Requires a user session (JWT); PATs are rejected. PAT scope: `members:read`.
      */
     get: {
       parameters: {
@@ -2557,7 +3094,16 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                members: components["schemas"]["Member"][];
+              };
+            };
+          };
         };
         /** @description Missing, invalid or expired credentials */
         401: {
@@ -2614,6 +3160,222 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/tenants/{id}/audit-logs": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * The workspace's audit trail, newest first (keyset pages)
+     * @description Filter by action (exact, or a prefix ending in a dot such as `task.`), actorId, resourceType and resourceId.
+     *
+     *     Requires a user session (JWT); PATs are rejected. Minimum workspace role: **ADMIN**.
+     */
+    get: {
+      parameters: {
+        query?: {
+          cursor?: string;
+          limit?: number;
+          action?: string;
+          actorId?: string;
+          resourceType?: string;
+          resourceId?: string;
+        };
+        header?: never;
+        path: {
+          id: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description items and pageInfo */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                items: components["schemas"]["AuditLogEntry"][];
+                pageInfo: components["schemas"]["PageInfo"];
+              };
+            };
+          };
+        };
+        /** @description Missing, invalid or expired credentials */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+        /** @description Not a member of the workspace, role too low, or PAT scope missing */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+        /** @description Resource not found (or not visible to this workspace) */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+        /** @description Request validation failed (VALIDATION_ERROR) */
+        422: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+        /** @description Rate limit exceeded; see the Retry-After header */
+        429: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/tenants/{id}/security": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /**
+     * Change the workspace's security policy (required 2FA, required SSO, allowed SSO domains, whether members can create access tokens)
+     * @description Refused with POLICY_WOULD_LOCK_YOU_OUT when the result would shut out the owner making the change from this session.
+     *
+     *     Requires a user session (JWT); PATs are rejected. Minimum workspace role: **OWNER**.
+     */
+    patch: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          id: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: {
+        content: {
+          "application/json": {
+            enforce2fa?: boolean;
+            ssoRequired?: boolean;
+            allowedSsoDomains?: string[];
+            membersCanCreateTokens?: boolean;
+          };
+        };
+      };
+      responses: {
+        /** @description Workspace with its new policy */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                tenant: components["schemas"]["Workspace"];
+              };
+            };
+          };
+        };
+        /** @description Missing, invalid or expired credentials */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+        /** @description Not a member of the workspace, role too low, or PAT scope missing */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+        /** @description Resource not found (or not visible to this workspace) */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+        /** @description POLICY_WOULD_LOCK_YOU_OUT */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+        /** @description Request validation failed (VALIDATION_ERROR) */
+        422: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+        /** @description Rate limit exceeded; see the Retry-After header */
+        429: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+      };
+    };
+    trace?: never;
+  };
   "/api/v1/tenants/{id}/members/{userId}": {
     parameters: {
       query?: never;
@@ -2625,8 +3387,10 @@ export interface paths {
     put?: never;
     post?: never;
     /**
-     * Remove a member
-     * @description Requires a user session (JWT); PATs are rejected. Minimum workspace role: **OWNER**.
+     * Remove a member, or leave the workspace (yourself, any role)
+     * @description Owners remove anyone; everyone else can only remove themselves.
+     *
+     *     Requires a user session (JWT); PATs are rejected. Minimum workspace role: **VIEWER**.
      */
     delete: {
       parameters: {
@@ -2733,7 +3497,13 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message: string;
+            };
+          };
         };
         /** @description Missing, invalid or expired credentials */
         401: {
@@ -2829,7 +3599,13 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message: string;
+            };
+          };
         };
         /** @description INVALID_TRANSFER (cannot transfer to yourself) */
         400: {
@@ -2917,7 +3693,26 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                invitation: {
+                  tenantName: string;
+                  /** @enum {string} */
+                  role: "OWNER" | "ADMIN" | "MEMBER" | "VIEWER";
+                  inviterName: string | null;
+                  /**
+                   * Format: date-time
+                   * @example 2026-12-12T10:00:00.000Z
+                   */
+                  expiresAt: string;
+                };
+              };
+            };
+          };
         };
         /** @description INVALID_INVITATION (unknown, revoked or expired) */
         404: {
@@ -2987,7 +3782,20 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                /** Format: uuid */
+                tenantId: string;
+                tenantName: string;
+                /** @enum {string} */
+                role: "OWNER" | "ADMIN" | "MEMBER" | "VIEWER";
+              };
+            };
+          };
         };
         /** @description INVALID_INVITATION (revoked or expired) */
         400: {
@@ -3068,7 +3876,7 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * List projects (keyset pagination)
+     * List projects (keyset pagination), optionally by status or a name/key search
      * @description Minimum workspace role: **VIEWER**. PAT scope: `projects:read`.
      */
     get: {
@@ -3076,6 +3884,8 @@ export interface paths {
         query?: {
           cursor?: string;
           limit?: number;
+          status?: "ACTIVE" | "ARCHIVED";
+          q?: string;
         };
         header: {
           "X-Tenant-ID": string;
@@ -3090,7 +3900,17 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                projects: components["schemas"]["Project"][];
+                pageInfo: components["schemas"]["PageInfo"];
+              };
+            };
+          };
         };
         /** @description Missing X-Tenant-ID header */
         400: {
@@ -3176,7 +3996,16 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                project: components["schemas"]["Project"];
+              };
+            };
+          };
         };
         /** @description Missing X-Tenant-ID header */
         400: {
@@ -3269,7 +4098,16 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                project: components["schemas"]["Project"];
+              };
+            };
+          };
         };
         /** @description Missing X-Tenant-ID header */
         400: {
@@ -3444,7 +4282,16 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                project: components["schemas"]["Project"];
+              };
+            };
+          };
         };
         /** @description Missing X-Tenant-ID header */
         400: {
@@ -3535,7 +4382,16 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                project: components["schemas"]["Project"];
+              };
+            };
+          };
         };
         /** @description Missing X-Tenant-ID header */
         400: {
@@ -3630,7 +4486,16 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                project: components["schemas"]["Project"];
+              };
+            };
+          };
         };
         /** @description Missing X-Tenant-ID header */
         400: {
@@ -3723,7 +4588,16 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                members: components["schemas"]["Member"][];
+              };
+            };
+          };
         };
         /** @description Missing X-Tenant-ID header */
         400: {
@@ -3816,7 +4690,13 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message: string;
+            };
+          };
         };
         /** @description INVALID_PROJECT_MEMBER (user is not in this workspace) */
         400: {
@@ -3985,15 +4865,19 @@ export interface paths {
     };
     /**
      * List tasks with keyset pagination, FTS, and custom-field GIN filtering
-     * @description Minimum workspace role: **VIEWER**. PAT scope: `tasks:read`.
+     * @description status, priority and issueType take one value or a comma-separated list. sort orders the pages (newest, oldest, priority, dueDate with undated last, updated); a cursor only continues its own sort. includeTotal=true adds pageInfo.total, the size of the whole filtered list.
+     *
+     *     Minimum workspace role: **VIEWER**. PAT scope: `tasks:read`.
      */
     get: {
       parameters: {
         query?: {
           projectId?: string;
-          status?: "BACKLOG" | "TODO" | "IN_PROGRESS" | "IN_REVIEW" | "DONE" | "CANCELED";
-          priority?: "URGENT" | "HIGH" | "MEDIUM" | "LOW";
-          issueType?: "EPIC" | "TASK" | "BUG" | "SUBTASK";
+          status?: string | string[];
+          priority?: string | string[];
+          issueType?: string | string[];
+          sort?: "newest" | "oldest" | "priority" | "dueDate" | "updated" | "board";
+          includeTotal?: "true" | "false";
           parentTaskId?: string;
           assignee?: string;
           reporter?: string;
@@ -4017,7 +4901,17 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                items: components["schemas"]["Task"][];
+                pageInfo: components["schemas"]["PageInfo"];
+              };
+            };
+          };
         };
         /** @description Missing X-Tenant-ID header */
         400: {
@@ -4124,7 +5018,16 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                task: components["schemas"]["Task"];
+              };
+            };
+          };
         };
         /** @description Custom-field value invalid or parent in another project */
         400: {
@@ -4179,6 +5082,127 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/tasks/board": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * A project's board: the first page of every status column, in board order, with totals
+     * @description Takes the task list's filters except status, sort and cursor. Continue a column with GET /tasks?projectId=&status=<column>&sort=board&cursor=<its endCursor>.
+     *
+     *     Minimum workspace role: **VIEWER**. PAT scope: `tasks:read`.
+     */
+    get: {
+      parameters: {
+        query: {
+          priority?: string | string[];
+          issueType?: string | string[];
+          parentTaskId?: string;
+          assignee?: string;
+          reporter?: string;
+          dueBefore?: string;
+          dueAfter?: string;
+          search?: string;
+          customField?: string;
+          projectId: string;
+          limit?: number;
+        };
+        header: {
+          "X-Tenant-ID": string;
+        };
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description columns: [{ status, items, pageInfo }] */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                columns: {
+                  /** @enum {string} */
+                  status: "BACKLOG" | "TODO" | "IN_PROGRESS" | "IN_REVIEW" | "DONE" | "CANCELED";
+                  items: components["schemas"]["Task"][];
+                  pageInfo: components["schemas"]["PageInfo"];
+                }[];
+              };
+            };
+          };
+        };
+        /** @description Missing X-Tenant-ID header */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+        /** @description Missing, invalid or expired credentials */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+        /** @description Not a member of the workspace, role too low, or PAT scope missing */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+        /** @description PROJECT_NOT_FOUND */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+        /** @description Request validation failed (VALIDATION_ERROR) */
+        422: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+        /** @description Rate limit exceeded; see the Retry-After header */
+        429: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/tasks/{id}": {
     parameters: {
       query?: never;
@@ -4208,7 +5232,16 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                task: components["schemas"]["Task"];
+              };
+            };
+          };
         };
         /** @description Missing X-Tenant-ID header */
         400: {
@@ -4352,7 +5385,9 @@ export interface paths {
     head?: never;
     /**
      * Update a task with Optimistic Concurrency Control (version or If-Match ETag)
-     * @description Minimum workspace role: **MEMBER**. PAT scope: `tasks:write`.
+     * @description boardPlacement puts the card right after `above` and/or right before `below` in its board column, in the same write as a status change. A status change without it puts the card at the top of its new column.
+     *
+     *     Minimum workspace role: **MEMBER**. PAT scope: `tasks:write`.
      */
     patch: {
       parameters: {
@@ -4390,6 +5425,12 @@ export interface paths {
             customFieldValues?: {
               [key: string]: unknown;
             };
+            boardPlacement?: {
+              /** Format: uuid */
+              above?: string | null;
+              /** Format: uuid */
+              below?: string | null;
+            };
           };
         };
       };
@@ -4399,7 +5440,16 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                task: components["schemas"]["Task"];
+              };
+            };
+          };
         };
         /** @description Missing X-Tenant-ID header */
         400: {
@@ -4437,7 +5487,7 @@ export interface paths {
             "application/problem+json": components["schemas"]["ProblemDetails"];
           };
         };
-        /** @description Version conflict, circular hierarchy, or open subtasks exist */
+        /** @description Version conflict, circular hierarchy, open subtasks exist, or BOARD_ORDER_CHANGED (the neighbours moved) */
         409: {
           headers: {
             [name: string]: unknown;
@@ -4506,7 +5556,24 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                /** Format: uuid */
+                parentId: string;
+                progress: {
+                  total: number;
+                  done: number;
+                  canceled: number;
+                  percentComplete: number;
+                };
+                items: components["schemas"]["Task"][];
+              };
+            };
+          };
         };
         /** @description Missing X-Tenant-ID header */
         400: {
@@ -4604,7 +5671,17 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                items: components["schemas"]["TaskActivity"][];
+                pageInfo: components["schemas"]["PageInfo"];
+              };
+            };
+          };
         };
         /** @description Missing X-Tenant-ID header */
         400: {
@@ -4699,7 +5776,16 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                relations: components["schemas"]["TaskRelation"][];
+              };
+            };
+          };
         };
         /** @description Missing X-Tenant-ID header */
         400: {
@@ -4789,7 +5875,16 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                relation: components["schemas"]["TaskRelation"];
+              };
+            };
+          };
         };
         /** @description CIRCULAR_DEPENDENCY_DETECTED */
         400: {
@@ -4987,7 +6082,16 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                customFields: components["schemas"]["CustomField"][];
+              };
+            };
+          };
         };
         /** @description Missing X-Tenant-ID header */
         400: {
@@ -5071,7 +6175,16 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                customField: components["schemas"]["CustomField"];
+              };
+            };
+          };
         };
         /** @description Missing X-Tenant-ID header */
         400: {
@@ -5227,7 +6340,114 @@ export interface paths {
     };
     options?: never;
     head?: never;
-    patch?: never;
+    /**
+     * Edit a custom field's name, options or required flag
+     * @description The key, type and scope can't change: tasks' stored values depend on them. Removing a dropdown option that live tasks still use is refused.
+     *
+     *     Minimum workspace role: **ADMIN**. PAT scope: `projects:write`.
+     */
+    patch: {
+      parameters: {
+        query?: never;
+        header: {
+          "X-Tenant-ID": string;
+        };
+        path: {
+          id: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: {
+        content: {
+          "application/json": {
+            name?: string;
+            options?: string[];
+            isRequired?: boolean;
+          };
+        };
+      };
+      responses: {
+        /** @description Custom field updated */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                customField: components["schemas"]["CustomField"];
+              };
+            };
+          };
+        };
+        /** @description Missing X-Tenant-ID header */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+        /** @description Missing, invalid or expired credentials */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+        /** @description Not a member of the workspace, role too low, or PAT scope missing */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+        /** @description CUSTOM_FIELD_NOT_FOUND */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+        /** @description CUSTOM_FIELD_OPTION_IN_USE */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+        /** @description Request validation failed (VALIDATION_ERROR) */
+        422: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+        /** @description Rate limit exceeded; see the Retry-After header */
+        429: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+      };
+    };
     trace?: never;
   };
   "/api/v1/pats": {
@@ -5262,7 +6482,17 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                pats: components["schemas"]["PersonalAccessToken"][];
+                pageInfo: components["schemas"]["PageInfo"];
+              };
+            };
+          };
         };
         /** @description Missing X-Tenant-ID header */
         400: {
@@ -5341,7 +6571,6 @@ export interface paths {
               | "projects:read"
               | "projects:write"
               | "members:read"
-              | "members:write"
               | "webhooks:read"
               | "webhooks:write"
               | "webhooks:admin"
@@ -5359,7 +6588,16 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                pat: components["schemas"]["AccessTokenCreated"];
+              };
+            };
+          };
         };
         /** @description Missing X-Tenant-ID header */
         400: {
@@ -5445,7 +6683,16 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                pat: components["schemas"]["PersonalAccessToken"];
+              };
+            };
+          };
         };
         /** @description Missing X-Tenant-ID header */
         400: {
@@ -5507,9 +6754,9 @@ export interface paths {
     post?: never;
     /**
      * Revoke a token (takes effect immediately)
-     * @description Managing PATs requires a user session (JWT), not a PAT.
+     * @description Managing PATs requires a user session (JWT), not a PAT. The token's owner can revoke it whatever their role; owners and admins can revoke anyone's.
      *
-     *     Minimum workspace role: **MEMBER**.
+     *     Minimum workspace role: **VIEWER**.
      */
     delete: {
       parameters: {
@@ -5622,7 +6869,17 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                subscriptions: components["schemas"]["Webhook"][];
+                pageInfo: components["schemas"]["PageInfo"];
+              };
+            };
+          };
         };
         /** @description Missing X-Tenant-ID header */
         400: {
@@ -5711,7 +6968,16 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                subscription: components["schemas"]["WebhookWithSecret"];
+              };
+            };
+          };
         };
         /** @description URL not allowed (private or internal destination) */
         400: {
@@ -5795,7 +7061,16 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                subscription: components["schemas"]["Webhook"];
+              };
+            };
+          };
         };
         /** @description Missing X-Tenant-ID header */
         400: {
@@ -5976,7 +7251,16 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                subscription: components["schemas"]["Webhook"];
+              };
+            };
+          };
         };
         /** @description URL not allowed (private or internal destination) */
         400: {
@@ -6067,7 +7351,16 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                subscription: components["schemas"]["WebhookWithSecret"];
+              };
+            };
+          };
         };
         /** @description Missing X-Tenant-ID header */
         400: {
@@ -6163,7 +7456,17 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                deliveries: components["schemas"]["WebhookDelivery"][];
+                pageInfo: components["schemas"]["PageInfo"];
+              };
+            };
+          };
         };
         /** @description Missing X-Tenant-ID header */
         400: {
@@ -6238,11 +7541,16 @@ export interface paths {
     };
     /**
      * List soft-deleted projects and tasks within the 30-day restore window
-     * @description Minimum workspace role: **ADMIN**. PAT scope: `projects:read`.
+     * @description Newest deletion first, in keyset pages (cursor, limit). Each item names its project (key and name) and, for a task, its number and parent.
+     *
+     *     Minimum workspace role: **ADMIN**. PAT scope: `projects:read`.
      */
     get: {
       parameters: {
-        query?: never;
+        query?: {
+          cursor?: string;
+          limit?: number;
+        };
         header: {
           "X-Tenant-ID": string;
         };
@@ -6251,12 +7559,22 @@ export interface paths {
       };
       requestBody?: never;
       responses: {
-        /** @description Trash items */
+        /** @description items and pageInfo */
         200: {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                items: components["schemas"]["TrashItem"][];
+                pageInfo: components["schemas"]["PageInfo"];
+              };
+            };
+          };
         };
         /** @description Missing X-Tenant-ID header */
         400: {
@@ -6278,6 +7596,15 @@ export interface paths {
         };
         /** @description Not a member of the workspace, role too low, or PAT scope missing */
         403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+        /** @description Request validation failed (VALIDATION_ERROR) */
+        422: {
           headers: {
             [name: string]: unknown;
           };
@@ -6315,7 +7642,9 @@ export interface paths {
     put?: never;
     /**
      * Restore a soft-deleted project or task
-     * @description Minimum workspace role: **ADMIN**. PAT scope: `projects:write`.
+     * @description A project whose key another project took since can be restored under a new key: send `{ key }`.
+     *
+     *     Minimum workspace role: **ADMIN**. PAT scope: `projects:write`.
      */
     post: {
       parameters: {
@@ -6328,14 +7657,34 @@ export interface paths {
         };
         cookie?: never;
       };
-      requestBody?: never;
+      requestBody?: {
+        content: {
+          "application/json": {
+            key?: string;
+          };
+        };
+      };
       responses: {
         /** @description Item restored */
         200: {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                restored: {
+                  /** Format: uuid */
+                  id: string;
+                  /** @enum {string} */
+                  entityType: "PROJECT" | "TASK";
+                };
+              };
+            };
+          };
         };
         /** @description Missing X-Tenant-ID header */
         400: {
@@ -6426,6 +7775,479 @@ export interface components {
         field: string;
         message: string;
       }[];
+    };
+    Liveness: Record<string, never>;
+    Readiness: {
+      /** @enum {string} */
+      status: "ready";
+      eventLoopLagMs: number;
+      checks: {
+        /** @enum {string} */
+        database: "connected" | "disconnected";
+        /** @enum {string} */
+        redis: "connected" | "disconnected";
+      };
+      details: {
+        database: {
+          /** @enum {string} */
+          status: "up" | "down";
+          latencyMs: number;
+          error?: string;
+        };
+        redis: {
+          /** @enum {string} */
+          status: "up" | "down";
+          latencyMs: number;
+          error?: string;
+        };
+      };
+      /**
+       * Format: date-time
+       * @example 2026-12-12T10:00:00.000Z
+       */
+      timestamp: string;
+    };
+    Jwks: {
+      keys: {
+        /** @enum {string} */
+        kty: "RSA";
+        n: string;
+        e: string;
+        kid: string;
+        /** @enum {string} */
+        use: "sig";
+        /** @enum {string} */
+        alg: "RS256";
+      }[];
+    };
+    AuthUser: {
+      /** Format: uuid */
+      id: string;
+      /** Format: email */
+      email: string;
+      fullName: string;
+      isVerified: boolean;
+      /**
+       * Format: date-time
+       * @example 2026-12-12T10:00:00.000Z
+       */
+      createdAt: string;
+    };
+    AuthSession: {
+      user: components["schemas"]["AuthUser"];
+      accessToken: string;
+    };
+    MfaChallenge: {
+      /** @enum {boolean} */
+      mfaRequired: true;
+      mfaToken: string;
+    };
+    UserProfile: {
+      /** Format: uuid */
+      id: string;
+      /** Format: email */
+      email: string;
+      fullName: string;
+      isVerified: boolean;
+      timezone: string;
+      locale: string;
+      avatarUrl: string | null;
+      /**
+       * Format: date-time
+       * @example 2026-12-12T10:00:00.000Z
+       */
+      createdAt: string;
+      hasPassword: boolean;
+      mfaEnabled: boolean;
+    };
+    RefreshedSession: {
+      accessToken: string;
+      user: components["schemas"]["UserProfile"];
+    };
+    Session: {
+      /** Format: uuid */
+      id: string;
+      userAgent: string | null;
+      ipAddress: string | null;
+      deviceName: string | null;
+      /**
+       * Format: date-time
+       * @example 2026-12-12T10:00:00.000Z
+       */
+      lastActiveAt: string;
+      /**
+       * Format: date-time
+       * @example 2026-12-12T10:00:00.000Z
+       */
+      createdAt: string;
+      /**
+       * Format: date-time
+       * @example 2026-12-12T10:00:00.000Z
+       */
+      expiresAt: string;
+      current: boolean;
+    };
+    SecurityEvent: {
+      /** Format: uuid */
+      id: string;
+      eventType: string;
+      ipAddress: string | null;
+      userAgent: string | null;
+      metadata: {
+        [key: string]: unknown;
+      };
+      /**
+       * Format: date-time
+       * @example 2026-12-12T10:00:00.000Z
+       */
+      createdAt: string;
+    };
+    PageInfo: {
+      hasNextPage: boolean;
+      endCursor: string | null;
+      total?: number;
+    };
+    Workspace: {
+      /** Format: uuid */
+      id: string;
+      name: string;
+      slug: string;
+      avatarUrl: string | null;
+      enforce2fa: boolean;
+      ssoRequired: boolean;
+      allowedSsoDomains: string[];
+      membersCanCreateTokens: boolean;
+      /**
+       * Format: date-time
+       * @example 2026-12-12T10:00:00.000Z
+       */
+      createdAt: string;
+      /**
+       * Format: date-time
+       * @example 2026-12-12T10:00:00.000Z
+       */
+      updatedAt: string;
+    };
+    WorkspaceWithRole: components["schemas"]["Workspace"] & {
+      /** @enum {string} */
+      role: "OWNER" | "ADMIN" | "MEMBER" | "VIEWER";
+    };
+    WorkspaceSummary: components["schemas"]["Workspace"] & {
+      memberCount: number;
+      projectCount: number;
+    };
+    Invitation: {
+      /** Format: uuid */
+      id: string;
+      email: string;
+      /** @enum {string} */
+      role: "OWNER" | "ADMIN" | "MEMBER" | "VIEWER";
+      /** @enum {string} */
+      status: "PENDING" | "ACCEPTED" | "REVOKED" | "EXPIRED";
+      /** Format: uuid */
+      invitedBy: string | null;
+      /**
+       * Format: date-time
+       * @example 2026-12-12T10:00:00.000Z
+       */
+      expiresAt: string;
+      /**
+       * Format: date-time
+       * @example 2026-12-12T10:00:00.000Z
+       */
+      createdAt: string;
+    };
+    Member: {
+      /** Format: uuid */
+      userId: string;
+      email: string;
+      fullName: string;
+      role: string;
+      /**
+       * Format: date-time
+       * @example 2026-12-12T10:00:00.000Z
+       */
+      createdAt: string;
+    };
+    AuditLogEntry: {
+      /** Format: uuid */
+      id: string;
+      seq: number;
+      action: string;
+      actorType: string;
+      actor: {
+        /** Format: uuid */
+        id: string;
+        fullName: string;
+        email: string;
+      } | null;
+      resourceType: string;
+      resourceId: string | null;
+      payload: {
+        [key: string]: unknown;
+      };
+      ipAddress: string | null;
+      /**
+       * Format: date-time
+       * @example 2026-12-12T10:00:00.000Z
+       */
+      createdAt: string;
+    };
+    Project: {
+      /** Format: uuid */
+      id: string;
+      /** Format: uuid */
+      tenantId: string;
+      name: string;
+      key: string;
+      description: string | null;
+      /** Format: uuid */
+      leadId: string | null;
+      /** @enum {string} */
+      status: "ACTIVE" | "ARCHIVED";
+      /** @enum {string} */
+      visibility: "WORKSPACE" | "PRIVATE";
+      /** Format: uuid */
+      createdBy: string;
+      /**
+       * Format: date-time
+       * @example 2026-12-12T10:00:00.000Z
+       */
+      createdAt: string;
+      /**
+       * Format: date-time
+       * @example 2026-12-12T10:00:00.000Z
+       */
+      updatedAt: string;
+    };
+    Task: {
+      /** Format: uuid */
+      id: string;
+      /** Format: uuid */
+      tenantId: string;
+      /** Format: uuid */
+      projectId: string;
+      number: number;
+      title: string;
+      description: string | null;
+      /** @enum {string} */
+      status: "BACKLOG" | "TODO" | "IN_PROGRESS" | "IN_REVIEW" | "DONE" | "CANCELED";
+      /** @enum {string} */
+      priority: "URGENT" | "HIGH" | "MEDIUM" | "LOW";
+      /** @enum {string} */
+      issueType: "EPIC" | "TASK" | "BUG" | "SUBTASK";
+      /** Format: uuid */
+      parentTaskId: string | null;
+      /** Format: uuid */
+      assigneeId: string | null;
+      /** Format: uuid */
+      createdBy: string;
+      customFieldValues: {
+        [key: string]: unknown;
+      };
+      /**
+       * Format: date-time
+       * @example 2026-12-12T10:00:00.000Z
+       */
+      startDate: string | null;
+      /**
+       * Format: date-time
+       * @example 2026-12-12T10:00:00.000Z
+       */
+      dueDate: string | null;
+      estimatedHours: number | null;
+      loggedHours: number;
+      version: number;
+      /**
+       * Format: date-time
+       * @example 2026-12-12T10:00:00.000Z
+       */
+      createdAt: string;
+      /**
+       * Format: date-time
+       * @example 2026-12-12T10:00:00.000Z
+       */
+      updatedAt: string;
+    };
+    TaskActivity: {
+      /** Format: uuid */
+      id: string;
+      /** Format: uuid */
+      tenantId: string;
+      /** Format: uuid */
+      taskId: string;
+      /** Format: uuid */
+      actorId: string | null;
+      action: string;
+      fieldName: string | null;
+      oldValue: string | null;
+      newValue: string | null;
+      metadata: {
+        [key: string]: unknown;
+      };
+      /**
+       * Format: date-time
+       * @example 2026-12-12T10:00:00.000Z
+       */
+      createdAt: string;
+    };
+    TaskRelation: {
+      /** Format: uuid */
+      id: string;
+      /** Format: uuid */
+      tenantId: string;
+      /** Format: uuid */
+      sourceTaskId: string;
+      /** Format: uuid */
+      targetTaskId: string;
+      /** @enum {string} */
+      relationType: "BLOCKS" | "BLOCKED_BY" | "RELATES_TO" | "DUPLICATES";
+      /** Format: uuid */
+      createdBy: string | null;
+      /**
+       * Format: date-time
+       * @example 2026-12-12T10:00:00.000Z
+       */
+      createdAt: string;
+      otherTask?: {
+        /** Format: uuid */
+        id: string;
+        number: number;
+        title: string;
+        /** @enum {string} */
+        status: "BACKLOG" | "TODO" | "IN_PROGRESS" | "IN_REVIEW" | "DONE" | "CANCELED";
+        /** Format: uuid */
+        projectId: string;
+        projectKey: string;
+      };
+    };
+    CustomField: {
+      /** Format: uuid */
+      id: string;
+      /** Format: uuid */
+      tenantId: string;
+      /** Format: uuid */
+      projectId: string | null;
+      name: string;
+      fieldKey: string;
+      /** @enum {string} */
+      fieldType: "TEXT" | "NUMBER" | "DROPDOWN" | "DATE" | "MULTI_SELECT";
+      options: string[] | null;
+      isRequired: boolean;
+      /**
+       * Format: date-time
+       * @example 2026-12-12T10:00:00.000Z
+       */
+      createdAt: string;
+    };
+    PersonalAccessToken: {
+      /** Format: uuid */
+      id: string;
+      /** Format: uuid */
+      tenantId: string;
+      /** Format: uuid */
+      userId: string;
+      name: string;
+      tokenPreview: string;
+      scopes: string[];
+      /**
+       * Format: date-time
+       * @example 2026-12-12T10:00:00.000Z
+       */
+      expiresAt: string | null;
+      /**
+       * Format: date-time
+       * @example 2026-12-12T10:00:00.000Z
+       */
+      lastUsedAt: string | null;
+      /**
+       * Format: date-time
+       * @example 2026-12-12T10:00:00.000Z
+       */
+      revokedAt: string | null;
+      /**
+       * Format: date-time
+       * @example 2026-12-12T10:00:00.000Z
+       */
+      createdAt: string;
+    };
+    AccessTokenCreated: components["schemas"]["PersonalAccessToken"] & {
+      rawToken: string;
+    };
+    Webhook: {
+      /** Format: uuid */
+      id: string;
+      /** Format: uuid */
+      tenantId: string;
+      /** Format: uuid */
+      createdBy: string;
+      /** Format: uri */
+      url: string;
+      events: string[];
+      isActive: boolean;
+      consecutiveFailures: number;
+      /**
+       * Format: date-time
+       * @example 2026-12-12T10:00:00.000Z
+       */
+      createdAt: string;
+      /**
+       * Format: date-time
+       * @example 2026-12-12T10:00:00.000Z
+       */
+      updatedAt: string;
+    };
+    WebhookWithSecret: components["schemas"]["Webhook"] & {
+      secret: string;
+    };
+    WebhookDelivery: {
+      /** Format: uuid */
+      id: string;
+      /** Format: uuid */
+      tenantId: string;
+      /** Format: uuid */
+      subscriptionId: string;
+      event: string;
+      payload: {
+        [key: string]: unknown;
+      };
+      requestHeaders: {
+        [key: string]: string;
+      };
+      responseStatus: number | null;
+      responseBody: string | null;
+      errorMessage: string | null;
+      durationMs: number;
+      attemptNumber: number;
+      /**
+       * Format: date-time
+       * @example 2026-12-12T10:00:00.000Z
+       */
+      deliveredAt: string;
+    };
+    TrashItem: {
+      /** Format: uuid */
+      id: string;
+      /** @enum {string} */
+      entityType: "PROJECT" | "TASK";
+      title: string;
+      /** Format: uuid */
+      projectId: string;
+      projectKey: string;
+      projectName: string;
+      taskNumber: number | null;
+      /** Format: uuid */
+      parentTaskId: string | null;
+      /**
+       * Format: date-time
+       * @example 2026-12-12T10:00:00.000Z
+       */
+      deletedAt: string;
+      /**
+       * Format: date-time
+       * @example 2026-12-12T10:00:00.000Z
+       */
+      expiresAt: string;
     };
   };
   responses: never;

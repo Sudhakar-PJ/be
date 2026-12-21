@@ -104,6 +104,72 @@ export class CustomFieldRepository {
     return client ? run(client) : withTenantTransaction(tenantId, run);
   }
 
+  async findByIdForUpdate(
+    tenantId: string,
+    id: string,
+    client: PoolClient,
+  ): Promise<CustomFieldDefinitionRecord | null> {
+    const result = await client.query<CustomFieldDefinitionRecord>(
+      `SELECT id, tenant_id, project_id, name, field_key, field_type, options_json, is_required, created_at
+       FROM custom_field_definitions
+       WHERE tenant_id = $1 AND id = $2
+       FOR UPDATE;`,
+      [tenantId, id],
+    );
+    return result.rows[0] ?? null;
+  }
+
+  /** Which of `options` live tasks in the field's scope still hold (as a value or in a list). */
+  async optionsInUse(
+    definition: CustomFieldDefinitionRecord,
+    options: string[],
+    client: PoolClient,
+  ): Promise<string[]> {
+    const result = await client.query<{ option: string }>(
+      `SELECT opt AS option
+       FROM unnest($4::text[]) AS opt
+       WHERE EXISTS (
+         SELECT 1 FROM tasks
+         WHERE tenant_id = $1
+           AND deleted_at IS NULL
+           AND ($2::uuid IS NULL OR project_id = $2::uuid)
+           AND (custom_field_values -> $3) ? opt
+       );`,
+      [definition.tenant_id, definition.project_id, definition.field_key, options],
+    );
+    return result.rows.map((row) => row.option);
+  }
+
+  async update(
+    tenantId: string,
+    id: string,
+    changes: {
+      name?: string | undefined;
+      options?: string[] | undefined;
+      isRequired?: boolean | undefined;
+    },
+    client: PoolClient,
+  ): Promise<CustomFieldDefinitionRecord> {
+    const result = await client.query<CustomFieldDefinitionRecord>(
+      `UPDATE custom_field_definitions
+       SET name = COALESCE($3, name),
+           options_json = COALESCE($4::jsonb, options_json),
+           is_required = COALESCE($5, is_required)
+       WHERE tenant_id = $1 AND id = $2
+       RETURNING id, tenant_id, project_id, name, field_key, field_type, options_json, is_required, created_at;`,
+      [
+        tenantId,
+        id,
+        changes.name ?? null,
+        changes.options ? JSON.stringify(changes.options) : null,
+        changes.isRequired ?? null,
+      ],
+    );
+    const row = result.rows[0];
+    if (!row) throw new Error("Custom field definition vanished during update");
+    return row;
+  }
+
   async delete(tenantId: string, id: string, client?: PoolClient): Promise<boolean> {
     const run = async (c: PoolClient): Promise<boolean> => {
       const sql = `

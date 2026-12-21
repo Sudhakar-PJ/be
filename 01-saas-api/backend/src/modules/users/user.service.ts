@@ -8,7 +8,17 @@ import {
   purgeUserTenantDataAcrossTenants,
 } from "../../services/user-access.service";
 import { authTokenRepository } from "../auth/auth-token.repository";
-import { hashPassword, hashToken, verifyPassword } from "../../lib/crypto";
+import { mfaRepository } from "../auth/mfa.repository";
+import {
+  generateOpaqueToken,
+  hashPassword,
+  hashToken,
+  signAccessToken,
+  verifyPassword,
+} from "../../lib/crypto";
+import { env } from "../../config/env";
+import { uuidv7 } from "uuidv7";
+import { type RequestMetadata } from "../auth/auth.service";
 import { sessionRepository, type SessionRecord } from "../auth/session.repository";
 import { userRepository, type UserRecord } from "./user.repository";
 import {
@@ -18,7 +28,7 @@ import {
   type UserProfileResponse,
 } from "./user.schema";
 
-function toUserProfileResponse(user: UserRecord): UserProfileResponse {
+export function toUserProfileResponse(user: UserRecord, mfaEnabled: boolean): UserProfileResponse {
   return {
     id: user.id,
     email: user.email,
@@ -28,10 +38,16 @@ function toUserProfileResponse(user: UserRecord): UserProfileResponse {
     locale: user.locale,
     avatarUrl: user.avatar_url,
     createdAt: user.created_at,
+    // Whether a password exists, never the hash itself.
+    hasPassword: user.password_hash !== null,
+    mfaEnabled,
   };
 }
 
-function toSessionSummary(session: SessionRecord): SessionSummaryResponse {
+function toSessionSummary(
+  session: SessionRecord,
+  currentFamilyId: string | undefined,
+): SessionSummaryResponse {
   return {
     id: session.id,
     userAgent: session.user_agent,
@@ -40,6 +56,7 @@ function toSessionSummary(session: SessionRecord): SessionSummaryResponse {
     lastActiveAt: session.last_active_at,
     createdAt: session.created_at,
     expiresAt: session.expires_at,
+    current: currentFamilyId !== undefined && session.family_id === currentFamilyId,
   };
 }
 
@@ -49,7 +66,7 @@ export class UserService {
     if (!user) {
       throw new NotFoundError("User not found", "USER_NOT_FOUND");
     }
-    return toUserProfileResponse(user);
+    return toUserProfileResponse(user, await mfaRepository.isTotpEnabled(userId));
   }
 
   async updateProfile(userId: string, input: UpdateProfileInput): Promise<UserProfileResponse> {
@@ -62,10 +79,19 @@ export class UserService {
     if (!updated) {
       throw new NotFoundError("User not found", "USER_NOT_FOUND");
     }
-    return toUserProfileResponse(updated);
+    return toUserProfileResponse(updated, await mfaRepository.isTotpEnabled(userId));
   }
 
-  async changePassword(userId: string, input: ChangePasswordInput): Promise<void> {
+  /**
+   * Changes the password, signs out every session and access token, and gives the
+   * browser that made the change a fresh session (new family, new refresh token, new
+   * access token) so the person who just proved the password isn't signed out too.
+   */
+  async changePassword(
+    userId: string,
+    input: ChangePasswordInput,
+    current: { mfaVerified: boolean; meta: RequestMetadata },
+  ): Promise<{ accessToken: string; rawRefreshToken: string }> {
     const user = await userRepository.findById(userId);
     if (!user || !user.password_hash) {
       throw new NotFoundError("User not found", "USER_NOT_FOUND");
@@ -78,9 +104,32 @@ export class UserService {
 
     const newHash = await hashPassword(input.newPassword);
 
+    const familyId = uuidv7();
+    const { rawToken, tokenHash } = generateOpaqueToken();
+    const authenticatedAt = new Date();
+
     await withTransaction(async (client) => {
       await userRepository.updatePasswordHash(userId, newHash, client);
       await sessionRepository.revokeAllForUser(userId, client);
+      // This browser's replacement session. Re-entering the password is a fresh
+      // authentication; the MFA state carries over from the session that asked.
+      await sessionRepository.create(
+        {
+          id: uuidv7(),
+          userId,
+          tokenHash,
+          familyId,
+          expiresAt: new Date(
+            authenticatedAt.getTime() + env.JWT_REFRESH_EXPIRES_IN_DAYS * 24 * 60 * 60 * 1000,
+          ),
+          userAgent: current.meta.userAgent ?? null,
+          ipAddress: current.meta.ipAddress ?? null,
+          authMethod: "password",
+          mfaVerified: current.mfaVerified,
+          authenticatedAt,
+        },
+        client,
+      );
       // Outstanding reset links must not survive a password change.
       await authTokenRepository.invalidateActiveForUser(userId, "PASSWORD_RESET", client);
       await securityEventService.recordInTransaction(client, {
@@ -89,13 +138,30 @@ export class UserService {
       });
     });
 
-    await revokeAllAccessTokensForUser(userId);
-    logger.info({ userId }, "Password changed; all sessions and JWTs revoked");
+    // Every access token issued up to now dies, the caller's included. The marker
+    // rejects tokens issued at or before its millisecond, so the replacement is minted
+    // strictly after it.
+    const revokedBeforeMs = Date.now();
+    await revokeAllAccessTokensForUser(userId, revokedBeforeMs);
+    while (Date.now() <= revokedBeforeMs) {
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    }
+    const accessToken = signAccessToken({
+      sub: user.id,
+      email: user.email,
+      authMethod: "password",
+      mfa: current.mfaVerified,
+      authTime: authenticatedAt.getTime(),
+      sid: familyId,
+    });
+
+    logger.info({ userId }, "Password changed; other sessions and JWTs revoked");
+    return { accessToken, rawRefreshToken: rawToken };
   }
 
-  async listSessions(userId: string): Promise<SessionSummaryResponse[]> {
+  async listSessions(userId: string, currentFamilyId?: string): Promise<SessionSummaryResponse[]> {
     const sessions = await sessionRepository.listActiveForUser(userId);
-    return sessions.map(toSessionSummary);
+    return sessions.map((session) => toSessionSummary(session, currentFamilyId));
   }
 
   async revokeSession(userId: string, sessionId: string): Promise<void> {
@@ -110,9 +176,14 @@ export class UserService {
     });
   }
 
-  async revokeOtherSessions(userId: string, currentRefreshToken?: string): Promise<number> {
-    const currentHash = currentRefreshToken ? hashToken(currentRefreshToken) : undefined;
-    const revoked = await sessionRepository.revokeOtherForUser(userId, currentHash);
+  async revokeOtherSessions(
+    userId: string,
+    current: { familyId?: string | undefined; refreshToken?: string | undefined },
+  ): Promise<number> {
+    const revoked = await sessionRepository.revokeOtherForUser(userId, {
+      ...(current.familyId ? { familyId: current.familyId } : {}),
+      ...(current.refreshToken ? { tokenHash: hashToken(current.refreshToken) } : {}),
+    });
     await securityEventService.record({
       userId,
       eventType: "auth.other_sessions_revoked",

@@ -153,6 +153,20 @@ describe("Sprint 14: Streaming Export, Recycle Bin & GDPR Erasure", { timeout: 3
 
     expect(lines.some((l) => l.type === "project" && l.data.id === projectId)).toBe(true);
     expect(lines.some((l) => l.type === "task" && l.data.id === taskId)).toBe(true);
+
+    // Ends with a marker that counts every line before it.
+    const end = lines[lines.length - 1] as unknown as {
+      type: string;
+      counts: Record<string, number>;
+    };
+    expect(end.type).toBe("end");
+    const body = lines.slice(0, -1);
+    expect(end.counts).toEqual({
+      project: body.filter((l) => l.type === "project").length,
+      task: body.filter((l) => l.type === "task").length,
+      audit_log: body.filter((l) => l.type === "audit_log").length,
+    });
+    expect(ownerExport.headers["content-disposition"]).toMatch(/export\.ndjson"$/);
   });
 
   it("3. Enforces sole-OWNER guard, anonymizes PII, revokes JWTs, and preserves audit hash chain", async () => {

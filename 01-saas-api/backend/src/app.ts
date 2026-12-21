@@ -64,6 +64,8 @@ app.use(
       "RateLimit-Remaining",
       "RateLimit-Reset",
       "Retry-After",
+      // HIT-IDEMPOTENT on a replayed create: lets a client tell a replay from a fresh 2xx.
+      "X-Cache-Lookup",
     ],
   }),
 );

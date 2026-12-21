@@ -1,9 +1,9 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useNavigate, useRouteContext } from "@tanstack/react-router";
 import { Controller, useForm } from "react-hook-form";
 import { z } from "zod";
 
 import { FormRootError } from "@/components/forms/form-root-error";
+import { showToast } from "@/components/states/notify-problem";
 import { PasswordInput } from "@/components/forms/password-input";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -28,24 +28,21 @@ const MESSAGES: CodeMessages<Values> = {
 };
 
 export function ChangePassword({ me }: { me: UserProfile }) {
-  const { session } = useRouteContext({ from: "__root__" });
-  const navigate = useNavigate();
   const form = useForm<Values>({
     resolver: zodResolver(schema),
     defaultValues: { currentPassword: "", newPassword: "" },
   });
   const change = useChangePassword({
-    onSuccess: async () => {
-      // The API has already signed out every session, this one included.
-      await session.logout();
-      await navigate({ to: "/login", search: { reason: "password-reset" }, replace: true });
+    onSuccess: () => {
+      form.reset();
+      showToast((toast) => toast.success("Password changed. Your other devices were signed out."));
     },
     onError: (error) => {
       applyServerErrors(form, error, MESSAGES);
     },
   });
 
-  if (me.hasPassword === false) {
+  if (!me.hasPassword) {
     return (
       <section aria-labelledby="password-heading" className="flex flex-col gap-3">
         <h2 id="password-heading" className="text-base font-semibold">
@@ -58,7 +55,7 @@ export function ChangePassword({ me }: { me: UserProfile }) {
     );
   }
 
-  const busy = change.isPending || change.isSuccess;
+  const busy = change.isPending;
   return (
     <section aria-labelledby="password-heading" className="flex flex-col gap-3">
       <div>
@@ -66,7 +63,7 @@ export function ChangePassword({ me }: { me: UserProfile }) {
           Password
         </h2>
         <p className="text-sm text-muted-foreground">
-          Changing it signs you out everywhere, here too. Then sign in with the new one.
+          Changing it signs you out on every other device. You stay signed in here.
         </p>
       </div>
       <form

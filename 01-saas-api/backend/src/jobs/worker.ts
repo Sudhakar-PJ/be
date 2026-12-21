@@ -23,6 +23,7 @@ import { bullmqJobDurationSeconds } from "../metrics/queue.metrics";
 import {
   AuthTokenEmailPayload,
   AuthTokenEmailPayloadSchema,
+  EmailChangeNoticePayloadSchema,
   WorkspaceInvitationPayload,
   WorkspaceInvitationPayloadSchema,
 } from "./contracts";
@@ -78,6 +79,18 @@ export async function processNotificationJob(job: Job): Promise<void> {
         case JobName.PASSWORD_RESET: {
           const payload: AuthTokenEmailPayload = AuthTokenEmailPayloadSchema.parse(job.data);
           await emailService.sendPasswordResetEmail(payload, sendOptions);
+          break;
+        }
+
+        case JobName.EMAIL_CHANGE_CONFIRM: {
+          const payload = AuthTokenEmailPayloadSchema.parse(job.data);
+          await emailService.sendEmailChangeConfirmEmail(payload, sendOptions);
+          break;
+        }
+
+        case JobName.EMAIL_CHANGE_NOTICE: {
+          const payload = EmailChangeNoticePayloadSchema.parse(job.data);
+          await emailService.sendEmailChangeNoticeEmail(payload, sendOptions);
           break;
         }
 
