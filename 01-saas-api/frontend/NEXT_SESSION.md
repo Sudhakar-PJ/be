@@ -6,8 +6,9 @@ memory from earlier sessions may not exist on a new machine; everything it held 
 
 ## Start here (the first thing to do in a new session)
 
-1. Run `git status` and `git log -3` in the repo. Everything up to M13 was committed in
-   `a8d9936`; anything changed since is someone's newer work, so ask PJ before touching it.
+1. Run `git status` and `git log -3` in the repo. Everything up to M15 part 1 was committed
+   in `dad529c`; anything changed since is someone's newer work, so ask PJ before touching
+   it.
 2. M13 was approved on 2026-12-21. The same day: the members' "Access tokens" tab (PJ's
    choice) and **M14 (trash, export)** were built, uncommitted, awaiting PJ's review. See
    M13's and M14's status in `FRONTEND_PLAN.md`.
@@ -38,7 +39,9 @@ memory from earlier sessions may not exist on a new machine; everything it held 
 ## Commit state
 
 - Committed: M0–M9 (`4a6e280`), then M10–M13 with the docs and `BACKEND_GAPS.md`
-  (`a8d9936 upto M13 and found backend holes`, 2026-12-18). The tree was clean after it.
+  (`a8d9936 upto M13 and found backend holes`, 2026-12-18), then the members' tokens tab,
+  M14 and M15 part 1 (`dad529c upto m15 part 1`, 2026-12-21, pushed). The tree was clean
+  after it.
 - PJ commits to `main` himself; never commit for him.
 
 ## What was done on 2026-12-21
@@ -141,7 +144,6 @@ The customer app still needs M14–M16: workspace admin (M14), account (M15) and
 
 ## Open items on PJ's side
 
-- Commit the 2026-12-21 work (members' tokens tab, M14, M15 part 1, docs).
 - Type backend fixes 1–3 (fix 1 is written out in `BACKEND_GAPS.md`).
 - Type batch 1 of `BACKEND_RESPONSE_SCHEMAS.md` into the backend. Until it lands, responses
   are checked with temporary zod schemas in `src/lib/api/responses.ts`.
