@@ -33,12 +33,24 @@ test.describe("Task list", () => {
     await expect(rows.nth(1)).toContainText("Export streams NDJSON");
     await expect(page.getByRole("status")).toHaveText("3 tasks");
 
-    // 2. A status filter goes into the URL and narrows the list
-    await page.getByRole("combobox", { name: "Status" }).click();
-    await page.getByRole("option", { name: "In progress" }).click();
+    // 2. A status filter goes into the URL and narrows the list; it takes several values
+    await page.getByRole("button", { name: /^Status:/ }).click();
+    await page.getByRole("menuitemcheckbox", { name: "In progress" }).click();
     await expect(page).toHaveURL(/status=IN_PROGRESS/);
     await expect(page.getByText("Webhook retries forever on 410")).toBeHidden();
     await expect(page.getByRole("status")).toHaveText("2 tasks");
+    await page.getByRole("menuitemcheckbox", { name: "To do" }).click();
+    await expect(page).toHaveURL(/status=TODO(,|%2C)IN_PROGRESS/);
+    await expect(page.getByRole("status")).toHaveText("3 tasks");
+    await page.getByRole("menuitemcheckbox", { name: "To do" }).click();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("status")).toHaveText("2 tasks");
+
+    // A sort goes into the URL too: priority puts the urgent one first
+    await page.getByRole("combobox", { name: "Sort" }).click();
+    await page.getByRole("option", { name: "Priority" }).click();
+    await expect(page).toHaveURL(/sort=priority/);
+    await expect(rows.nth(1)).toContainText("Rotate JWT signing keys");
 
     // 3. It survives a reload…
     await page.reload();
@@ -61,9 +73,12 @@ test.describe("Task list", () => {
     await expect(page.getByText("Export streams NDJSON")).toBeHidden();
     await expect(page.getByText("Rotate JWT signing keys")).toBeVisible();
 
-    // 6. Clear all brings everything back
+    // 6. Clear all brings everything back (the order stays: it isn't a filter)
     await page.getByRole("button", { name: "Clear all" }).click();
     await expect(page.getByRole("status")).toHaveText("3 tasks");
+    await expect(page).toHaveURL(new RegExp(`/projects/${projectId}\\?sort=priority$`));
+    await page.getByRole("combobox", { name: "Sort" }).click();
+    await page.getByRole("option", { name: "Newest first" }).click();
     await expect(page).toHaveURL(new RegExp(`/projects/${projectId}$`));
 
     // 7. New task, double-clicked: one task, at the top of the list

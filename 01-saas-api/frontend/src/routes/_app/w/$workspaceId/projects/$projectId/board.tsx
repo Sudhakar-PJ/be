@@ -20,8 +20,12 @@ import type { Project } from "@/lib/api/responses";
 
 export const Route = createFileRoute("/_app/w/$workspaceId/projects/$projectId/board")({
   staticData: { title: "Board" },
-  // The list's filters, less status: the columns are the statuses.
-  validateSearch: (raw): TaskSearch => ({ ...parseTaskSearch(raw), status: undefined }),
+  // The list's filters, less status (the columns are the statuses) and sort (board order).
+  validateSearch: (raw): TaskSearch => ({
+    ...parseTaskSearch(raw),
+    status: undefined,
+    sort: undefined,
+  }),
   component: BoardPage,
 });
 
@@ -38,7 +42,7 @@ function Board({ workspaceId, project }: { workspaceId: string; project: Project
   const navigate = Route.useNavigate();
   const workspace = useCurrentWorkspace();
   const members = useWorkspaceMembers(workspaceId);
-  const { fields, multiSelectKeys, ready } = useFilterFields(workspaceId, project.id, search);
+  const fields = useFilterFields(workspaceId, project.id);
   const archived = project.status === "ARCHIVED";
   const canEdit = !!workspace?.can.edit && !archived;
 
@@ -62,6 +66,7 @@ function Board({ workspaceId, project }: { workspaceId: string; project: Project
             members={members.data}
             customFields={fields}
             status={false}
+            sort={false}
           />
         </div>
         {canEdit && (
@@ -85,8 +90,6 @@ function Board({ workspaceId, project }: { workspaceId: string; project: Project
         projectId={project.id}
         projectKey={project.key}
         search={search}
-        multiSelectKeys={multiSelectKeys}
-        ready={ready}
         members={members.data}
         canMove={canEdit}
         filtered={hasFilters(search)}

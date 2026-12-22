@@ -1,8 +1,15 @@
-import { ListFilterIcon, SearchIcon, XIcon } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { ChevronDownIcon, ListFilterIcon, XIcon } from "lucide-react";
+import { useId, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   Select,
   SelectContent,
@@ -14,10 +21,33 @@ import { useMediaQuery } from "@/hooks/use-media-query";
 import type { CustomField, WorkspaceMember } from "@/lib/api/responses";
 import { PRIORITY_LABEL, STATUS_LABEL, TYPE_LABEL } from "@/lib/task-labels";
 
-import { hasFilters, SEARCH_MAX, type TaskSearch } from "./search";
+import { SearchBox } from "./search-box";
+import {
+  ASSIGNEE_MAX,
+  canSortByBoard,
+  CF_FIELDS_MAX,
+  CF_OPTIONS_MAX,
+  hasFilters,
+  joinList,
+  listOf,
+  PRIORITIES,
+  SEARCH_MAX,
+  STATUSES,
+  TYPES,
+  type TaskSearch,
+  type TaskSort,
+} from "./search";
+
+const SORT_LABEL: Record<TaskSort, string> = {
+  newest: "Newest first",
+  oldest: "Oldest first",
+  priority: "Priority",
+  dueDate: "Due date",
+  updated: "Recently updated",
+  board: "Board order",
+};
 
 const ANY = "__any";
-const SEARCH_DEBOUNCE_MS = 300;
 
 /**
  * Search and filters for the task list. Every change goes to the URL (through `onChange`),
@@ -29,23 +59,56 @@ export function TaskFilters({
   members,
   customFields,
   status = true,
+  sort = true,
 }: {
   search: TaskSearch;
   onChange: (next: TaskSearch) => void;
   /** The board leaves out the status filter: its columns are the statuses. */
   status?: boolean;
+  /** The board leaves out the sort too: it's in board order. */
+  sort?: boolean;
   members: WorkspaceMember[] | undefined;
   customFields: CustomField[];
 }) {
   const set = <K extends keyof TaskSearch>(key: K, value: TaskSearch[K] | undefined) => {
-    onChange(without({ ...search, [key]: value }));
+    const next = { ...search, [key]: value };
+    // Board order is offered for one status only: it goes when that no longer holds.
+    if (next.sort === "board" && !canSortByBoard(next)) next.sort = undefined;
+    onChange(without(next));
   };
-  const setField = (fieldKey: string, option: string | undefined) => {
-    const cf = without<Record<string, string | undefined>>({
-      ...search.cf,
-      [fieldKey]: option,
-    }) as Record<string, string>;
+  /** Adds or takes one value out of a multi-value filter. */
+  const toggle = (key: "status" | "priority" | "type", value: string, on: boolean) => {
+    const values = listOf(search[key]).filter((v) => v !== value);
+    const all: readonly string[] =
+      key === "status" ? STATUSES : key === "priority" ? PRIORITIES : TYPES;
+    const chosen = new Set(on ? [...values, value] : values);
+    set(key, joinList(all.filter((v) => chosen.has(v))));
+  };
+  /** Adds or takes one person out of the assignee filter (kept in the order picked). */
+  const toggleAssignee = (value: string, on: boolean) => {
+    const values = listOf(search.assignee).filter((v) => v !== value);
+    set("assignee", joinList((on ? [...values, value] : values).slice(0, ASSIGNEE_MAX)));
+  };
+  /** Sets a custom field's chosen options; none removes its filter. */
+  const setField = (fieldKey: string, options: string[]) => {
+    const cf = Object.fromEntries(
+      Object.entries({ ...search.cf, [fieldKey]: options.slice(0, CF_OPTIONS_MAX) }).filter(
+        ([, chosen]) => chosen.length > 0,
+      ),
+    );
     set("cf", Object.keys(cf).length > 0 ? cf : undefined);
+  };
+  /** Adds or takes one option out of a custom field filter. */
+  const toggleOption = (field: CustomField, option: string, on: boolean) => {
+    const chosen = new Set(search.cf?.[field.fieldKey] ?? []);
+    if (on) chosen.add(option);
+    else chosen.delete(option);
+    // In the field's own order, like the other filters.
+    const known = field.options ?? [];
+    setField(field.fieldKey, [
+      ...known.filter((o) => chosen.has(o)),
+      ...[...chosen].filter((o) => !known.includes(o)),
+    ]);
   };
 
   const memberName = (id: string) =>
@@ -53,9 +116,13 @@ export function TaskFilters({
       ? "Me"
       : id === "unassigned"
         ? "Unassigned"
-        : (members?.find((m) => m.userId === id)?.fullName ?? "Former member");
+        : // Until the members load, a name isn't known yet: not a former member.
+          members
+          ? (members.find((m) => m.userId === id)?.fullName ?? "Former member")
+          : "…";
 
-  const chips: { label: string; remove: () => void }[] = [];
+  /** `id` when the label may repeat (two former members). */
+  const chips: { label: string; id?: string; remove: () => void }[] = [];
   if (search.q)
     chips.push({
       label: `“${search.q.length > 60 ? `${search.q.slice(0, 60)}…` : search.q}”`,
@@ -63,43 +130,51 @@ export function TaskFilters({
         set("q", undefined);
       },
     });
-  if (search.status)
+  const multi: [
+    key: "status" | "priority" | "type",
+    name: string,
+    labels: Record<string, string>,
+  ][] = [
+    ["status", "Status", STATUS_LABEL],
+    ["priority", "Priority", PRIORITY_LABEL],
+    ["type", "Type", TYPE_LABEL],
+  ];
+  for (const [key, name, labels] of multi) {
+    for (const value of listOf(search[key])) {
+      chips.push({
+        label: `${name}: ${labels[value] ?? value}`,
+        remove: () => {
+          toggle(key, value, false);
+        },
+      });
+    }
+  }
+  for (const id of listOf(search.assignee)) {
     chips.push({
-      label: `Status: ${STATUS_LABEL[search.status]}`,
+      label: `Assignee: ${memberName(id)}`,
+      id: `assignee:${id}`,
       remove: () => {
-        set("status", undefined);
-      },
-    });
-  if (search.priority)
-    chips.push({
-      label: `Priority: ${PRIORITY_LABEL[search.priority]}`,
-      remove: () => {
-        set("priority", undefined);
-      },
-    });
-  if (search.type)
-    chips.push({
-      label: `Type: ${TYPE_LABEL[search.type]}`,
-      remove: () => {
-        set("type", undefined);
-      },
-    });
-  if (search.assignee)
-    chips.push({
-      label: `Assignee: ${memberName(search.assignee)}`,
-      remove: () => {
-        set("assignee", undefined);
-      },
-    });
-  for (const [key, option] of Object.entries(search.cf ?? {})) {
-    const name = customFields.find((f) => f.fieldKey === key)?.name ?? key;
-    chips.push({
-      label: `${name}: ${option}`,
-      remove: () => {
-        setField(key, undefined);
+        toggleAssignee(id, false);
       },
     });
   }
+  for (const [key, options] of Object.entries(search.cf ?? {})) {
+    const name = customFields.find((f) => f.fieldKey === key)?.name ?? key;
+    for (const option of options) {
+      chips.push({
+        label: `${name}: ${option}`,
+        remove: () => {
+          setField(
+            key,
+            options.filter((o) => o !== option),
+          );
+        },
+      });
+    }
+  }
+  const assignees = listOf(search.assignee);
+  // A custom field filter can only be added up to the API's limit of fields.
+  const cfFull = Object.keys(search.cf ?? {}).length >= CF_FIELDS_MAX;
 
   const phone = useMediaQuery("(max-width: 639px)");
   const [open, setOpen] = useState(false);
@@ -122,6 +197,9 @@ export function TaskFilters({
     <div ref={rootRef} className="flex flex-col gap-2">
       <div role="search" className="flex flex-wrap items-center gap-2">
         <SearchBox
+          label="Search tasks"
+          placeholder="Search tasks…"
+          maxLength={SEARCH_MAX}
           value={search.q ?? ""}
           onSearch={(q) => {
             set("q", q || undefined);
@@ -148,61 +226,99 @@ export function TaskFilters({
           className={phone ? "flex w-full flex-wrap gap-2" : "contents"}
         >
           {status && (
-            <FilterSelect
+            <MultiFilter
               label="Status"
-              value={search.status}
-              options={Object.entries(STATUS_LABEL)}
-              onChange={(v) => {
-                set("status", v as TaskSearch["status"]);
+              values={listOf(search.status)}
+              options={STATUSES.map((v) => [v, STATUS_LABEL[v]])}
+              onToggle={(v, on) => {
+                toggle("status", v, on);
+              }}
+              onClear={() => {
+                set("status", undefined);
               }}
             />
           )}
-          <FilterSelect
+          <MultiFilter
             label="Priority"
-            value={search.priority}
-            options={Object.entries(PRIORITY_LABEL)}
-            onChange={(v) => {
-              set("priority", v as TaskSearch["priority"]);
+            values={listOf(search.priority)}
+            options={PRIORITIES.map((v) => [v, PRIORITY_LABEL[v]])}
+            onToggle={(v, on) => {
+              toggle("priority", v, on);
+            }}
+            onClear={() => {
+              set("priority", undefined);
             }}
           />
-          <FilterSelect
+          <MultiFilter
             label="Type"
-            value={search.type}
-            options={Object.entries(TYPE_LABEL)}
-            onChange={(v) => {
-              set("type", v as TaskSearch["type"]);
+            values={listOf(search.type)}
+            options={TYPES.map((v) => [v, TYPE_LABEL[v]])}
+            onToggle={(v, on) => {
+              toggle("type", v, on);
+            }}
+            onClear={() => {
+              set("type", undefined);
             }}
           />
-          <FilterSelect
+          <MultiFilter
             label="Assignee"
-            value={search.assignee}
+            values={assignees}
             options={[
               ["me", "Me"],
               ["unassigned", "Unassigned"],
               ...(members ?? []).map((m): [string, string] => [m.userId, m.fullName]),
               // A former member in a shared link still shows as chosen.
-              ...(search.assignee &&
-              search.assignee !== "me" &&
-              search.assignee !== "unassigned" &&
-              !members?.some((m) => m.userId === search.assignee)
-                ? [[search.assignee, memberName(search.assignee)] as [string, string]]
-                : []),
+              ...assignees
+                .filter(
+                  (id) =>
+                    id !== "me" && id !== "unassigned" && !members?.some((m) => m.userId === id),
+                )
+                .map((id): [string, string] => [id, memberName(id)]),
             ]}
-            onChange={(v) => {
-              set("assignee", v);
+            // The names follow the order they were picked in.
+            order="values"
+            onToggle={(v, on) => {
+              toggleAssignee(v, on);
+            }}
+            onClear={() => {
+              set("assignee", undefined);
             }}
           />
-          {customFields.map((field) => (
+          {customFields.map((field) => {
+            const chosen = search.cf?.[field.fieldKey] ?? [];
+            return (
+              <MultiFilter
+                key={field.id}
+                label={field.name}
+                values={chosen}
+                options={[
+                  ...(field.options ?? []),
+                  // An option removed since, from a shared link, still shows as chosen.
+                  ...chosen.filter((o) => !field.options?.includes(o)),
+                ].map((o): [string, string] => [o, o])}
+                disabled={cfFull && chosen.length === 0}
+                onToggle={(v, on) => {
+                  toggleOption(field, v, on);
+                }}
+                onClear={() => {
+                  setField(field.fieldKey, []);
+                }}
+              />
+            );
+          })}
+          {sort && (
             <FilterSelect
-              key={field.id}
-              label={field.name}
-              value={search.cf?.[field.fieldKey]}
-              options={(field.options ?? []).map((o): [string, string] => [o, o])}
+              label="Sort"
+              value={search.sort ?? "newest"}
+              options={(Object.keys(SORT_LABEL) as TaskSort[])
+                .filter((v) => v !== "board" || canSortByBoard(search))
+                .map((v) => [v, SORT_LABEL[v]])}
+              any={false}
               onChange={(v) => {
-                setField(field.fieldKey, v);
+                set("sort", v === "newest" ? undefined : (v as TaskSearch["sort"]));
               }}
             />
-          ))}
+          )}
         </div>
       </div>
       {hasFilters(search) && (
@@ -213,7 +329,7 @@ export function TaskFilters({
         >
           {chips.map((chip, index) => (
             <span
-              key={chip.label}
+              key={chip.id ?? chip.label}
               className="inline-flex h-7 max-w-full min-w-0 items-center gap-1 rounded-md border bg-muted/50 pr-0.5 pl-2 text-xs pointer-coarse:h-11"
             >
               <span className="truncate">{chip.label}</span>
@@ -235,7 +351,8 @@ export function TaskFilters({
             variant="ghost"
             size="xs"
             onClick={() => {
-              onChange({});
+              // The order stays: it isn't a filter.
+              onChange(search.sort ? { sort: search.sort } : {});
               refocus(0);
             }}
           >
@@ -252,16 +369,93 @@ function without<T extends object>(value: T): T {
   return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as T;
 }
 
+/**
+ * A filter that takes several values: a menu of checkboxes that stays open while they're
+ * ticked. The button says what's chosen.
+ */
+function MultiFilter({
+  label,
+  values,
+  options,
+  onToggle,
+  onClear,
+  order = "options",
+  disabled = false,
+}: {
+  label: string;
+  values: string[];
+  options: [value: string, label: string][];
+  onToggle: (value: string, on: boolean) => void;
+  onClear: () => void;
+  /** Whether the button names the chosen in the menu's order or in the order picked. */
+  order?: "options" | "values";
+  disabled?: boolean;
+}) {
+  const names =
+    order === "values"
+      ? values.flatMap((v) => options.filter(([o]) => o === v).map(([, text]) => text))
+      : options.filter(([v]) => values.includes(v)).map(([, text]) => text);
+  const chosen =
+    names.length === 0
+      ? "Any"
+      : names.length <= 2
+        ? names.join(", ")
+        : `${String(names.length)} chosen`;
+  return (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="outline"
+          size="sm"
+          className="max-w-64 min-w-0 font-normal"
+          disabled={disabled}
+          title={disabled ? `Up to ${String(CF_FIELDS_MAX)} custom fields at once` : undefined}
+        >
+          <span className="min-w-0 truncate text-muted-foreground">{label}:</span>{" "}
+          <span className="min-w-0 truncate">{chosen}</span>
+          <ChevronDownIcon data-icon="inline-end" className="text-muted-foreground" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="min-w-44">
+        {options.map(([v, text]) => (
+          <DropdownMenuCheckboxItem
+            key={v}
+            checked={values.includes(v)}
+            // Stays open: several can be ticked in one go.
+            onSelect={(event) => {
+              event.preventDefault();
+            }}
+            onCheckedChange={(on) => {
+              onToggle(v, on);
+            }}
+          >
+            {text}
+          </DropdownMenuCheckboxItem>
+        ))}
+        {values.length > 0 && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={onClear}>Any {label.toLowerCase()}</DropdownMenuItem>
+          </>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 function FilterSelect({
   label,
   value,
   options,
   onChange,
+  any = true,
 }: {
   label: string;
   value: string | undefined;
   options: [value: string, label: string][];
   onChange: (value: string | undefined) => void;
+  /** Offers "Any" (no filter). Off for the sort, which always has a value. */
+  any?: boolean;
 }) {
   const id = useId();
   return (
@@ -284,7 +478,7 @@ function FilterSelect({
           </span>
         </SelectTrigger>
         <SelectContent>
-          <SelectItem value={ANY}>Any</SelectItem>
+          {any && <SelectItem value={ANY}>Any</SelectItem>}
           {options.map(([v, text]) => (
             <SelectItem key={v} value={v}>
               {text}
@@ -292,56 +486,6 @@ function FilterSelect({
           ))}
         </SelectContent>
       </Select>
-    </div>
-  );
-}
-
-function SearchBox({ value, onSearch }: { value: string; onSearch: (q: string) => void }) {
-  const [text, setText] = useState(value);
-  const sent = useRef(value);
-  // The latest callback, so a re-render (rows arriving) doesn't restart the pause.
-  const onSearchRef = useRef(onSearch);
-  useEffect(() => {
-    onSearchRef.current = onSearch;
-  });
-  // The URL changed without us (back button, "Clear all"): show what it says.
-  useEffect(() => {
-    if (value !== sent.current) {
-      sent.current = value;
-      setText(value);
-    }
-  }, [value]);
-  // Waits for a pause in typing: one request per search, not one per keystroke.
-  useEffect(() => {
-    const q = text.trim();
-    if (q === sent.current) return;
-    const timer = window.setTimeout(() => {
-      sent.current = q;
-      onSearchRef.current(q);
-    }, SEARCH_DEBOUNCE_MS);
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [text]);
-
-  return (
-    <div className="relative min-w-0 flex-1 sm:w-64 sm:flex-none">
-      <SearchIcon
-        aria-hidden
-        className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
-      />
-      <Input
-        type="search"
-        aria-label="Search tasks"
-        placeholder="Search tasks…"
-        spellCheck={false}
-        value={text}
-        maxLength={SEARCH_MAX}
-        onChange={(event) => {
-          setText(event.target.value);
-        }}
-        className="h-8 pl-8"
-      />
     </div>
   );
 }

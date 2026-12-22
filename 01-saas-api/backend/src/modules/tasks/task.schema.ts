@@ -165,7 +165,8 @@ export const taskIdParamSchema = z.object({
 
 // 4. Keyset Query Parameter Schema (Multi-Dimensional Filtering)
 /**
- * One value or several: `status=TODO,IN_PROGRESS` (or the parameter repeated). Order and
+ * One value or several: `status=TODO,IN_PROGRESS` (a repeated parameter keeps only its last
+ * value: hpp). Order and
  * duplicates don't matter.
  */
 function enumList<const T extends readonly [string, ...string[]]>(values: T) {
@@ -180,6 +181,77 @@ function enumList<const T extends readonly [string, ...string[]]>(values: T) {
     .pipe(z.array(z.enum(values)).min(1).max(values.length))
     .transform((list) => [...new Set(list)]);
 }
+
+/** At most this many assignees in one filter. */
+export const ASSIGNEE_FILTER_MAX = 50;
+
+/**
+ * Who the task is assigned to, one or several: `me`, `unassigned` or a member's user ID, as a
+ * comma list. A task matches when its assignee is any of them. (An array is accepted too, but
+ * hpp keeps only the last of a repeated parameter, so the comma list is the documented form.)
+ */
+const assigneeList = z
+  .union([z.string(), z.array(z.string())])
+  .transform((raw) =>
+    (Array.isArray(raw) ? raw : [raw])
+      .flatMap((part) => part.split(","))
+      .map((part) => part.trim())
+      .filter((part) => part.length > 0),
+  )
+  .pipe(
+    z
+      .array(
+        z
+          .string()
+          .refine(
+            (val) => val === "me" || val === "unassigned" || uuidRegex.test(val),
+            "assignee must be 'me', 'unassigned', or a valid UUID",
+          ),
+      )
+      .min(1, "assignee cannot be empty")
+      .max(ASSIGNEE_FILTER_MAX, `assignee takes at most ${ASSIGNEE_FILTER_MAX} values`),
+  )
+  .transform((list) => [...new Set(list.map((v) => (uuidRegex.test(v) ? v.toLowerCase() : v)))]);
+
+/** Limits of the `customFieldAny` filter: fields, options per field, characters. */
+export const CUSTOM_FIELD_ANY_MAX_FIELDS = 10;
+export const CUSTOM_FIELD_ANY_MAX_OPTIONS = 20;
+
+const customFieldOption = z.union([z.string().min(1).max(200), z.number().finite(), z.boolean()]);
+
+/**
+ * `customFieldAny={"size":["S","M"],"team":["web"]}`: a task matches when, for every field
+ * named, its value is any of the options listed (OR within a field, AND across fields). A
+ * multi-select value matches when its array holds any of them. ANDed with `customField`.
+ */
+const customFieldAnySchema = z
+  .string()
+  .trim()
+  .max(2000, "customFieldAny cannot exceed 2,000 characters")
+  .transform((val, ctx) => {
+    try {
+      return JSON.parse(val) as unknown;
+    } catch {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "customFieldAny must be valid JSON" });
+      return z.NEVER;
+    }
+  })
+  .pipe(
+    z
+      .record(
+        z.string().min(1).max(64),
+        z.array(customFieldOption).min(1).max(CUSTOM_FIELD_ANY_MAX_OPTIONS),
+        {
+          invalid_type_error:
+            "customFieldAny must be a JSON object of field keys to arrays of options",
+        },
+      )
+      .refine((obj) => Object.keys(obj).length > 0, "customFieldAny needs at least one field")
+      .refine(
+        (obj) => Object.keys(obj).length <= CUSTOM_FIELD_ANY_MAX_FIELDS,
+        `customFieldAny takes at most ${CUSTOM_FIELD_ANY_MAX_FIELDS} fields`,
+      ),
+  );
 
 /** How GET /tasks orders its pages. Each has its own cursor. */
 export const TASK_SORTS = ["newest", "oldest", "priority", "dueDate", "updated", "board"] as const;
@@ -197,14 +269,7 @@ export const listTasksQuerySchema = z.object({
       .transform((v) => v === "true")
       .default("false"),
     parentTaskId: z.string().uuid("Invalid parent task ID").optional(),
-    assignee: z
-      .string()
-      .trim()
-      .refine(
-        (val) => val === "me" || val === "unassigned" || uuidRegex.test(val),
-        "assignee must be 'me', 'unassigned', or a valid UUID",
-      )
-      .optional(),
+    assignee: assigneeList.optional(),
     reporter: z.string().uuid("Invalid reporter ID").optional(),
     dueBefore: z.string().datetime({ offset: true }).optional(),
     dueAfter: z.string().datetime({ offset: true }).optional(),
@@ -224,6 +289,7 @@ export const listTasksQuerySchema = z.object({
         }
       }, "customField must be a valid JSON object")
       .optional(),
+    customFieldAny: customFieldAnySchema.optional(),
   }),
 });
 

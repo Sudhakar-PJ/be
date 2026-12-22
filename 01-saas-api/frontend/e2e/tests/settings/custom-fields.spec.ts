@@ -29,6 +29,10 @@ test.describe("Workspace settings", () => {
     await expect(dialog.getByLabel("Key", { exact: true })).toHaveValue("environment");
     await dialog.getByRole("combobox", { name: "Type" }).click();
     await page.getByRole("option", { name: "Dropdown" }).click();
+    await dialog.getByRole("combobox", { name: "Applies to" }).click();
+    await page.getByRole("combobox", { name: "Find a project" }).fill("platf");
+    await page.getByRole("option", { name: /^Platform API/ }).click();
+    await expect(dialog.getByRole("combobox", { name: "Applies to" })).toHaveText("Platform API");
     await dialog.getByLabel("Options").fill("staging\nproduction");
     await dialog.getByRole("checkbox", { name: "Required" }).click();
     await dialog.getByRole("button", { name: "Create field" }).click();
@@ -43,14 +47,23 @@ test.describe("Workspace settings", () => {
     await expect(form.getByText("Environment", { exact: true })).toBeVisible();
     await form.getByRole("button", { name: "Cancel" }).click();
 
-    // 4. Back in Custom fields, Delete field Environment, confirm.
+    // 4. Back in Custom fields, the owner renames it and adds an option.
     await page.goto(`/w/${workspaceId}/settings/fields`);
-    await page.getByRole("button", { name: "Delete field Environment" }).click();
+    await page.getByRole("button", { name: "Edit field Environment" }).click();
+    const edit = page.getByRole("dialog", { name: "Edit “Environment”" });
+    await edit.getByLabel("Name", { exact: true }).fill("Stage");
+    await edit.getByLabel("Options").fill("staging\nproduction\npreview");
+    await edit.getByRole("button", { name: "Save field" }).click();
+    await expect(page.getByText("Field “Stage” saved")).toBeVisible();
+    await expect(page.getByText("Dropdown: staging, production, preview")).toBeVisible();
+
+    // 5. Delete field Stage, confirm.
+    await page.getByRole("button", { name: "Delete field Stage" }).click();
     await page
-      .getByRole("alertdialog", { name: "Delete “Environment”?" })
+      .getByRole("alertdialog", { name: "Delete “Stage”?" })
       .getByRole("button", { name: "Delete field" })
       .click();
-    await expect(page.getByText("Field “Environment” deleted")).toBeVisible();
+    await expect(page.getByText("Field “Stage” deleted")).toBeVisible();
     await expect(page.getByText("No custom fields yet")).toBeVisible();
   });
 });

@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as AppRouteImport } from './routes/_app'
 import { Route as PublicRouteImport } from './routes/_public'
+import { Route as ConfirmEmailChangeRouteImport } from './routes/confirm-email-change'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as VerifyEmailRouteImport } from './routes/verify-email'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
@@ -21,6 +22,7 @@ import { Route as PublicLoginRouteImport } from './routes/_public/login'
 import { Route as PublicSignupRouteImport } from './routes/_public/signup'
 import { Route as DevUiRouteImport } from './routes/dev/ui'
 import { Route as InvitationsTokenRouteImport } from './routes/invitations/$token'
+import { Route as SsoCallbackRouteImport } from './routes/sso/callback'
 import { Route as AppAccountIndexRouteImport } from './routes/_app/account/index'
 import { Route as AppAccountActivityRouteImport } from './routes/_app/account/activity'
 import { Route as AppAccountProfileRouteImport } from './routes/_app/account/profile'
@@ -33,6 +35,7 @@ import { Route as AppProjectsProjectIdTasksTaskIdRouteImport } from './routes/_a
 import { Route as AppWWorkspaceIdProjectsIndexRouteImport } from './routes/_app/w/$workspaceId/projects/index'
 import { Route as AppWWorkspaceIdProjectsProjectIdRouteImport } from './routes/_app/w/$workspaceId/projects/$projectId'
 import { Route as AppWWorkspaceIdSettingsIndexRouteImport } from './routes/_app/w/$workspaceId/settings/index'
+import { Route as AppWWorkspaceIdSettingsAuditRouteImport } from './routes/_app/w/$workspaceId/settings/audit'
 import { Route as AppWWorkspaceIdSettingsExportRouteImport } from './routes/_app/w/$workspaceId/settings/export'
 import { Route as AppWWorkspaceIdSettingsFieldsRouteImport } from './routes/_app/w/$workspaceId/settings/fields'
 import { Route as AppWWorkspaceIdSettingsGeneralRouteImport } from './routes/_app/w/$workspaceId/settings/general'
@@ -51,6 +54,11 @@ const AppRoute = AppRouteImport.update({
 } as any)
 const PublicRoute = PublicRouteImport.update({
   id: '/_public',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ConfirmEmailChangeRoute = ConfirmEmailChangeRouteImport.update({
+  id: '/confirm-email-change',
+  path: '/confirm-email-change',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ResetPasswordRoute = ResetPasswordRouteImport.update({
@@ -101,6 +109,11 @@ const DevUiRoute = DevUiRouteImport.update({
 const InvitationsTokenRoute = InvitationsTokenRouteImport.update({
   id: '/invitations/$token',
   path: '/invitations/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SsoCallbackRoute = SsoCallbackRouteImport.update({
+  id: '/sso/callback',
+  path: '/sso/callback',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AppAccountIndexRoute = AppAccountIndexRouteImport.update({
@@ -165,6 +178,12 @@ const AppWWorkspaceIdSettingsIndexRoute =
   AppWWorkspaceIdSettingsIndexRouteImport.update({
     id: '/',
     path: '/',
+    getParentRoute: () => AppWWorkspaceIdSettingsRoute,
+  } as any)
+const AppWWorkspaceIdSettingsAuditRoute =
+  AppWWorkspaceIdSettingsAuditRouteImport.update({
+    id: '/audit',
+    path: '/audit',
     getParentRoute: () => AppWWorkspaceIdSettingsRoute,
   } as any)
 const AppWWorkspaceIdSettingsExportRoute =
@@ -236,6 +255,7 @@ const AppWWorkspaceIdProjectsProjectIdTasksTaskIdRoute =
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
+  '/confirm-email-change': typeof ConfirmEmailChangeRoute
   '/reset-password': typeof ResetPasswordRoute
   '/verify-email': typeof VerifyEmailRoute
   '/account': typeof AppAccountRouteWithChildren
@@ -245,6 +265,7 @@ export interface FileRoutesByFullPath {
   '/signup': typeof PublicSignupRoute
   '/dev/ui': typeof DevUiRoute
   '/invitations/$token': typeof InvitationsTokenRoute
+  '/sso/callback': typeof SsoCallbackRoute
   '/account/activity': typeof AppAccountActivityRoute
   '/account/profile': typeof AppAccountProfileRoute
   '/account/security': typeof AppAccountSecurityRoute
@@ -255,6 +276,7 @@ export interface FileRoutesByFullPath {
   '/w/$workspaceId/': typeof AppWWorkspaceIdIndexRoute
   '/projects/$projectId/tasks/$taskId': typeof AppProjectsProjectIdTasksTaskIdRoute
   '/w/$workspaceId/projects/$projectId': typeof AppWWorkspaceIdProjectsProjectIdRouteWithChildren
+  '/w/$workspaceId/settings/audit': typeof AppWWorkspaceIdSettingsAuditRoute
   '/w/$workspaceId/settings/export': typeof AppWWorkspaceIdSettingsExportRoute
   '/w/$workspaceId/settings/fields': typeof AppWWorkspaceIdSettingsFieldsRoute
   '/w/$workspaceId/settings/general': typeof AppWWorkspaceIdSettingsGeneralRoute
@@ -271,6 +293,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof AppIndexRoute
+  '/confirm-email-change': typeof ConfirmEmailChangeRoute
   '/reset-password': typeof ResetPasswordRoute
   '/verify-email': typeof VerifyEmailRoute
   '/blocked': typeof AppBlockedRoute
@@ -279,6 +302,7 @@ export interface FileRoutesByTo {
   '/signup': typeof PublicSignupRoute
   '/dev/ui': typeof DevUiRoute
   '/invitations/$token': typeof InvitationsTokenRoute
+  '/sso/callback': typeof SsoCallbackRoute
   '/account/activity': typeof AppAccountActivityRoute
   '/account/profile': typeof AppAccountProfileRoute
   '/account/security': typeof AppAccountSecurityRoute
@@ -286,6 +310,7 @@ export interface FileRoutesByTo {
   '/account': typeof AppAccountIndexRoute
   '/w/$workspaceId': typeof AppWWorkspaceIdIndexRoute
   '/projects/$projectId/tasks/$taskId': typeof AppProjectsProjectIdTasksTaskIdRoute
+  '/w/$workspaceId/settings/audit': typeof AppWWorkspaceIdSettingsAuditRoute
   '/w/$workspaceId/settings/export': typeof AppWWorkspaceIdSettingsExportRoute
   '/w/$workspaceId/settings/fields': typeof AppWWorkspaceIdSettingsFieldsRoute
   '/w/$workspaceId/settings/general': typeof AppWWorkspaceIdSettingsGeneralRoute
@@ -304,6 +329,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_app': typeof AppRouteWithChildren
   '/_public': typeof PublicRouteWithChildren
+  '/confirm-email-change': typeof ConfirmEmailChangeRoute
   '/reset-password': typeof ResetPasswordRoute
   '/verify-email': typeof VerifyEmailRoute
   '/_app/account': typeof AppAccountRouteWithChildren
@@ -313,6 +339,7 @@ export interface FileRoutesById {
   '/_public/signup': typeof PublicSignupRoute
   '/dev/ui': typeof DevUiRoute
   '/invitations/$token': typeof InvitationsTokenRoute
+  '/sso/callback': typeof SsoCallbackRoute
   '/_app/': typeof AppIndexRoute
   '/_app/account/activity': typeof AppAccountActivityRoute
   '/_app/account/profile': typeof AppAccountProfileRoute
@@ -324,6 +351,7 @@ export interface FileRoutesById {
   '/_app/w/$workspaceId/': typeof AppWWorkspaceIdIndexRoute
   '/_app/projects/$projectId/tasks/$taskId': typeof AppProjectsProjectIdTasksTaskIdRoute
   '/_app/w/$workspaceId/projects/$projectId': typeof AppWWorkspaceIdProjectsProjectIdRouteWithChildren
+  '/_app/w/$workspaceId/settings/audit': typeof AppWWorkspaceIdSettingsAuditRoute
   '/_app/w/$workspaceId/settings/export': typeof AppWWorkspaceIdSettingsExportRoute
   '/_app/w/$workspaceId/settings/fields': typeof AppWWorkspaceIdSettingsFieldsRoute
   '/_app/w/$workspaceId/settings/general': typeof AppWWorkspaceIdSettingsGeneralRoute
@@ -342,6 +370,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/confirm-email-change'
     | '/reset-password'
     | '/verify-email'
     | '/account'
@@ -351,6 +380,7 @@ export interface FileRouteTypes {
     | '/signup'
     | '/dev/ui'
     | '/invitations/$token'
+    | '/sso/callback'
     | '/account/activity'
     | '/account/profile'
     | '/account/security'
@@ -361,6 +391,7 @@ export interface FileRouteTypes {
     | '/w/$workspaceId/'
     | '/projects/$projectId/tasks/$taskId'
     | '/w/$workspaceId/projects/$projectId'
+    | '/w/$workspaceId/settings/audit'
     | '/w/$workspaceId/settings/export'
     | '/w/$workspaceId/settings/fields'
     | '/w/$workspaceId/settings/general'
@@ -377,6 +408,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/confirm-email-change'
     | '/reset-password'
     | '/verify-email'
     | '/blocked'
@@ -385,6 +417,7 @@ export interface FileRouteTypes {
     | '/signup'
     | '/dev/ui'
     | '/invitations/$token'
+    | '/sso/callback'
     | '/account/activity'
     | '/account/profile'
     | '/account/security'
@@ -392,6 +425,7 @@ export interface FileRouteTypes {
     | '/account'
     | '/w/$workspaceId'
     | '/projects/$projectId/tasks/$taskId'
+    | '/w/$workspaceId/settings/audit'
     | '/w/$workspaceId/settings/export'
     | '/w/$workspaceId/settings/fields'
     | '/w/$workspaceId/settings/general'
@@ -409,6 +443,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/_app'
     | '/_public'
+    | '/confirm-email-change'
     | '/reset-password'
     | '/verify-email'
     | '/_app/account'
@@ -418,6 +453,7 @@ export interface FileRouteTypes {
     | '/_public/signup'
     | '/dev/ui'
     | '/invitations/$token'
+    | '/sso/callback'
     | '/_app/'
     | '/_app/account/activity'
     | '/_app/account/profile'
@@ -429,6 +465,7 @@ export interface FileRouteTypes {
     | '/_app/w/$workspaceId/'
     | '/_app/projects/$projectId/tasks/$taskId'
     | '/_app/w/$workspaceId/projects/$projectId'
+    | '/_app/w/$workspaceId/settings/audit'
     | '/_app/w/$workspaceId/settings/export'
     | '/_app/w/$workspaceId/settings/fields'
     | '/_app/w/$workspaceId/settings/general'
@@ -447,10 +484,12 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren
   PublicRoute: typeof PublicRouteWithChildren
+  ConfirmEmailChangeRoute: typeof ConfirmEmailChangeRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
   VerifyEmailRoute: typeof VerifyEmailRoute
   DevUiRoute: typeof DevUiRoute
   InvitationsTokenRoute: typeof InvitationsTokenRoute
+  SsoCallbackRoute: typeof SsoCallbackRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -467,6 +506,13 @@ declare module '@tanstack/react-router' {
       path: ''
       fullPath: '/'
       preLoaderRoute: typeof PublicRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/confirm-email-change': {
+      id: '/confirm-email-change'
+      path: '/confirm-email-change'
+      fullPath: '/confirm-email-change'
+      preLoaderRoute: typeof ConfirmEmailChangeRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/reset-password': {
@@ -537,6 +583,13 @@ declare module '@tanstack/react-router' {
       path: '/invitations/$token'
       fullPath: '/invitations/$token'
       preLoaderRoute: typeof InvitationsTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/sso/callback': {
+      id: '/sso/callback'
+      path: '/sso/callback'
+      fullPath: '/sso/callback'
+      preLoaderRoute: typeof SsoCallbackRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_app/account/': {
@@ -621,6 +674,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/w/$workspaceId/settings/'
       preLoaderRoute: typeof AppWWorkspaceIdSettingsIndexRouteImport
+      parentRoute: typeof AppWWorkspaceIdSettingsRoute
+    }
+    '/_app/w/$workspaceId/settings/audit': {
+      id: '/_app/w/$workspaceId/settings/audit'
+      path: '/audit'
+      fullPath: '/w/$workspaceId/settings/audit'
+      preLoaderRoute: typeof AppWWorkspaceIdSettingsAuditRouteImport
       parentRoute: typeof AppWWorkspaceIdSettingsRoute
     }
     '/_app/w/$workspaceId/settings/export': {
@@ -722,6 +782,7 @@ const AppAccountRouteWithChildren = AppAccountRoute._addFileChildren(
 )
 
 interface AppWWorkspaceIdSettingsRouteChildren {
+  AppWWorkspaceIdSettingsAuditRoute: typeof AppWWorkspaceIdSettingsAuditRoute
   AppWWorkspaceIdSettingsExportRoute: typeof AppWWorkspaceIdSettingsExportRoute
   AppWWorkspaceIdSettingsFieldsRoute: typeof AppWWorkspaceIdSettingsFieldsRoute
   AppWWorkspaceIdSettingsGeneralRoute: typeof AppWWorkspaceIdSettingsGeneralRoute
@@ -734,6 +795,7 @@ interface AppWWorkspaceIdSettingsRouteChildren {
 
 const AppWWorkspaceIdSettingsRouteChildren: AppWWorkspaceIdSettingsRouteChildren =
   {
+    AppWWorkspaceIdSettingsAuditRoute: AppWWorkspaceIdSettingsAuditRoute,
     AppWWorkspaceIdSettingsExportRoute: AppWWorkspaceIdSettingsExportRoute,
     AppWWorkspaceIdSettingsFieldsRoute: AppWWorkspaceIdSettingsFieldsRoute,
     AppWWorkspaceIdSettingsGeneralRoute: AppWWorkspaceIdSettingsGeneralRoute,
@@ -830,10 +892,12 @@ const PublicRouteWithChildren =
 const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRouteWithChildren,
   PublicRoute: PublicRouteWithChildren,
+  ConfirmEmailChangeRoute: ConfirmEmailChangeRoute,
   ResetPasswordRoute: ResetPasswordRoute,
   VerifyEmailRoute: VerifyEmailRoute,
   DevUiRoute: DevUiRoute,
   InvitationsTokenRoute: InvitationsTokenRoute,
+  SsoCallbackRoute: SsoCallbackRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

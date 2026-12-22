@@ -16,6 +16,7 @@ interface ApiProblemInit {
   correlationId?: string | undefined;
   errors?: FieldError[] | undefined;
   retryAfterSeconds?: number | undefined;
+  extensions?: Readonly<Record<string, unknown>> | undefined;
   cause?: unknown;
 }
 
@@ -29,6 +30,11 @@ export class ApiProblem extends Error {
   readonly errors: readonly FieldError[];
   /** From the Retry-After header (429, 503, 409 TRANSACTION_CONFLICT). */
   readonly retryAfterSeconds: number | undefined;
+  /**
+   * The body's other members (RFC 9457 extensions), e.g. `reason` on
+   * POLICY_WOULD_LOCK_YOU_OUT. Unknown shape: read each one defensively.
+   */
+  readonly extensions: Readonly<Record<string, unknown>>;
 
   constructor(init: ApiProblemInit) {
     super(init.detail ?? init.title, { cause: init.cause });
@@ -40,6 +46,7 @@ export class ApiProblem extends Error {
     this.correlationId = init.correlationId;
     this.errors = init.errors ?? [];
     this.retryAfterSeconds = init.retryAfterSeconds;
+    this.extensions = init.extensions ?? {};
   }
 }
 
@@ -58,6 +65,22 @@ export function readRetryAfter(headers: Headers, now = Date.now()): number | und
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
+}
+
+const STANDARD_MEMBERS = new Set([
+  "type",
+  "title",
+  "status",
+  "detail",
+  "instance",
+  "code",
+  "correlationId",
+  "errors",
+  "stack",
+]);
+
+function readExtensions(body: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(body).filter(([key]) => !STANDARD_MEMBERS.has(key)));
 }
 
 function readFieldErrors(value: unknown): FieldError[] | undefined {
@@ -85,6 +108,7 @@ export function problemFromBody(response: Response, body: unknown): ApiProblem {
       correlationId: typeof body.correlationId === "string" ? body.correlationId : headerId,
       errors: readFieldErrors(body.errors),
       retryAfterSeconds,
+      extensions: readExtensions(body),
     });
   }
   return new ApiProblem({

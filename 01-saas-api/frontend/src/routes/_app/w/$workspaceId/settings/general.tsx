@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { SecurityPolicies, WorkspaceName } from "@/features/settings/workspace-general";
+import { SecurityPolicies } from "@/features/settings/security-policies";
+import { WorkspaceName } from "@/features/settings/workspace-general";
 import { useCurrentWorkspace } from "@/features/workspaces/use-current-workspace";
 
 export const Route = createFileRoute("/_app/w/$workspaceId/settings/general")({

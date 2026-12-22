@@ -47,9 +47,11 @@ export function Webhooks({ workspaceId }: { workspaceId: string }) {
   const [inspecting, setInspecting] = useState<Webhook | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   // Where focus goes back after a dialog: the button or menu that opened it, if it's still there.
+  // After a delete the opener's row is on its way out (the refetched list reaches React a tick
+  // later), so the caller says so and focus goes to the heading instead.
   const opener = useRef<string | null>(null);
-  const restoreFocus = () => {
-    const target = opener.current ? document.getElementById(opener.current) : null;
+  const restoreFocus = ({ openerGone = false }: { openerGone?: boolean } = {}) => {
+    const target = opener.current && !openerGone ? document.getElementById(opener.current) : null;
     (target ?? heading.current)?.focus();
   };
 
@@ -292,10 +294,11 @@ function ConfirmDialog({
   confirm: Confirm | null;
   reveal: (secret: string) => void;
   onClose: () => void;
-  restoreFocus: () => void;
+  restoreFocus: (options?: { openerGone?: boolean }) => void;
 }) {
   // After a rotate, the secret dialog takes focus; it restores it when it closes.
   const handedOff = useRef(false);
+  const deleted = useRef(false);
   const rotate = useRotateSecret(workspaceId, reveal, {
     onSuccess: () => {
       handedOff.current = true;
@@ -304,6 +307,7 @@ function ConfirmDialog({
   });
   const remove = useDeleteWebhook(workspaceId, {
     onSuccess: () => {
+      deleted.current = true;
       onClose();
       showToast((toast) => toast.success("Webhook deleted"));
     },
@@ -336,7 +340,8 @@ function ConfirmDialog({
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           if (handedOff.current) handedOff.current = false;
-          else restoreFocus();
+          else restoreFocus({ openerGone: deleted.current });
+          deleted.current = false;
         }}
       >
         {confirm && (

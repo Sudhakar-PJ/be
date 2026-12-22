@@ -6,6 +6,9 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { AuthPage } from "@/features/auth/auth-page";
 import { LoginForm } from "@/features/auth/login-form";
 import { MfaForm } from "@/features/auth/mfa-form";
+import { passwordRestartMessage } from "@/features/auth/mfa-restart";
+import { isProblemCode, ssoErrorMessage } from "@/features/auth/sso";
+import { SsoButtons } from "@/features/auth/sso-buttons";
 import { TextLink } from "@/features/auth/text-link";
 
 export type LoginReason = "session-ended" | "password-reset" | "account-deleted";
@@ -13,6 +16,8 @@ export type LoginReason = "session-ended" | "password-reset" | "account-deleted"
 interface LoginSearch {
   returnTo?: string | undefined;
   reason?: LoginReason | undefined;
+  /** Single sign-on came back with this problem code (from /sso/callback). */
+  ssoError?: string | undefined;
 }
 
 const REASONS: Record<LoginReason, { title: string; body: string }> = {
@@ -39,6 +44,7 @@ export const Route = createFileRoute("/_public/login")({
       typeof search.reason === "string" && search.reason in REASONS
         ? (search.reason as LoginReason)
         : undefined,
+    ssoError: isProblemCode(search.ssoError) ? search.ssoError : undefined,
   }),
   component: Login,
 });
@@ -49,7 +55,7 @@ interface Challenge {
 }
 
 function Login() {
-  const { reason, returnTo } = Route.useSearch();
+  const { reason, returnTo, ssoError } = Route.useSearch();
   // The MFA challenge lives only here: not in the URL, storage or the Query cache.
   const [challenge, setChallenge] = useState<Challenge | null>(null);
   const [email, setEmail] = useState("");
@@ -67,8 +73,8 @@ function Login() {
       >
         <MfaForm
           mfaToken={challenge.mfaToken}
-          onRestart={(message) => {
-            setRestartMessage(message);
+          onRestart={(code) => {
+            setRestartMessage(code === null ? null : passwordRestartMessage(code));
             setChallenge(null);
           }}
         />
@@ -77,6 +83,8 @@ function Login() {
   }
 
   const notice = reason ? REASONS[reason] : null;
+  // The newest problem wins: a failed second step here, else what single sign-on reported.
+  const problem = restartMessage ?? (ssoError ? ssoErrorMessage(ssoError) : null);
   return (
     <AuthPage
       title="Sign in to Docket"
@@ -89,10 +97,10 @@ function Login() {
         </>
       }
     >
-      {restartMessage ? (
+      {problem ? (
         <Alert variant="destructive">
           <CircleAlertIcon />
-          <AlertDescription>{restartMessage}</AlertDescription>
+          <AlertDescription>{problem}</AlertDescription>
         </Alert>
       ) : (
         notice && (
@@ -112,6 +120,7 @@ function Login() {
           setChallenge(next);
         }}
       />
+      <SsoButtons returnTo={returnTo} />
     </AuthPage>
   );
 }

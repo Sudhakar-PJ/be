@@ -1,5 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { FolderKanbanIcon, LockIcon, PlusIcon } from "lucide-react";
+import { useCallback } from "react";
 
 import { ErrorState } from "@/components/states/error-state";
 import { Badge } from "@/components/ui/badge";
@@ -24,12 +25,20 @@ import {
 } from "@/components/ui/table";
 import { useProjects, useWorkspaceMembers } from "@/features/projects/api";
 import { CreateProjectDialog } from "@/features/projects/create-project-dialog";
+import { ProjectFilters } from "@/features/projects/project-filters";
+import {
+  hasProjectFilters,
+  parseProjectSearch,
+  toProjectFilters,
+  type ProjectSearch,
+} from "@/features/projects/search";
 import { useCurrentWorkspace } from "@/features/workspaces/use-current-workspace";
 import type { Project, WorkspaceMember } from "@/lib/api/responses";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_app/w/$workspaceId/projects/")({
   staticData: { title: "Projects" },
+  validateSearch: parseProjectSearch,
   component: Projects,
 });
 
@@ -38,31 +47,68 @@ const created = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
 function Projects() {
   const { workspaceId } = Route.useParams();
+  const search = Route.useSearch();
+  const navigate = Route.useNavigate();
   const workspace = useCurrentWorkspace();
-  const projects = useProjects(workspaceId);
+  const projects = useProjects(workspaceId, toProjectFilters(search));
   const members = useWorkspaceMembers(workspaceId);
   const canCreate = !!workspace?.can.edit;
+  const filtered = hasProjectFilters(search);
 
-  if (projects.isError) {
-    return <ErrorState error={projects.error} onRetry={() => void projects.refetch()} />;
-  }
+  const setSearch = useCallback(
+    (next: ProjectSearch) => {
+      // Replaces the history entry: Back leaves the page, not the last keystroke.
+      void navigate({ search: next, replace: true });
+    },
+    [navigate],
+  );
+
   const rows = projects.data?.pages.flatMap((page) => page.projects);
 
   return (
     <div className="flex flex-col gap-4">
-      {/* The page title ("Projects") is the header's h1; this row only holds the action. */}
-      <div className="flex min-h-9 flex-wrap items-center justify-end gap-2">
+      {/* The page title ("Projects") is the header's h1; this row holds the filters and the
+          action. Phones: New project above the search, so the search keeps the full width. */}
+      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <ProjectFilters search={search} onChange={setSearch} />
         {canCreate && (
-          <CreateProjectDialog workspaceId={workspaceId}>
-            <Button>
-              <PlusIcon data-icon="inline-start" />
-              New project
-            </Button>
-          </CreateProjectDialog>
+          <div className="self-end sm:self-auto">
+            <CreateProjectDialog workspaceId={workspaceId}>
+              <Button>
+                <PlusIcon data-icon="inline-start" />
+                New project
+              </Button>
+            </CreateProjectDialog>
+          </div>
         )}
       </div>
 
-      {rows?.length === 0 ? (
+      {projects.isError ? (
+        <ErrorState error={projects.error} onRetry={() => void projects.refetch()} />
+      ) : rows?.length === 0 && filtered ? (
+        <Empty className="border border-dashed">
+          <EmptyHeader>
+            <EmptyTitle>No projects match</EmptyTitle>
+            <EmptyDescription>
+              {search.q
+                ? "Try another name or key, or a different status."
+                : search.status === "archived"
+                  ? "No project in this workspace is archived."
+                  : "Every project in this workspace is archived."}
+            </EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setSearch({});
+              }}
+            >
+              Show all projects
+            </Button>
+          </EmptyContent>
+        </Empty>
+      ) : rows?.length === 0 ? (
         <Empty className="border border-dashed">
           <EmptyHeader>
             <EmptyMedia variant="icon">

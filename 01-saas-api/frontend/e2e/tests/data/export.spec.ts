@@ -29,6 +29,8 @@ test.describe("Trash and export", () => {
     const file = await download;
     expect(file.suggestedFilename()).toMatch(/-export-\d{4}-\d{2}-\d{2}\.ndjson$/);
     await expect(page.getByText(/^Saved .*-export-\d{4}-\d{2}-\d{2}\.ndjson/)).toBeVisible();
+    // The end line's counts.
+    await expect(page.getByText(/: 1 project, 1 task, \d+ audit log entr(y|ies)\.$/)).toBeVisible();
 
     // 2. The file.
     const text = await readFile(await file.path(), "utf8");
@@ -37,5 +39,7 @@ test.describe("Trash and export", () => {
     expect(rows.length).toBeGreaterThan(2);
     expect(text).toContain("Platform API");
     expect(text).toContain("Fix the login bug");
+    // The last line says the file is whole.
+    expect(rows.at(-1)).toMatchObject({ type: "end", counts: { project: 1, task: 1 } });
   });
 });

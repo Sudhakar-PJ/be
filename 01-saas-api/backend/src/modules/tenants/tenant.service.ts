@@ -160,6 +160,7 @@ export class TenantService {
           throw new ConflictError(
             "Turn on two-step verification for your account and sign in with it before requiring it for everyone.",
             "POLICY_WOULD_LOCK_YOU_OUT",
+            { reason: "2fa" },
           );
         }
         if (after.sso_required) {
@@ -167,6 +168,7 @@ export class TenantService {
             throw new ConflictError(
               "Sign in with single sign-on before requiring it for everyone.",
               "POLICY_WOULD_LOCK_YOU_OUT",
+              { reason: "sso" },
             );
           }
           const domain = actor.email.split("@")[1]?.toLowerCase();
@@ -177,6 +179,7 @@ export class TenantService {
             throw new ConflictError(
               `The allowed domains must include your own (${domain ?? "unknown"}).`,
               "POLICY_WOULD_LOCK_YOU_OUT",
+              { reason: "domain" },
             );
           }
         }

@@ -5,9 +5,16 @@ import { isAbortError, isApiProblem, networkProblem, problemFromBody } from "./p
 import type { paths } from "./schema";
 import { session as appSession, type Session } from "./session";
 
-/** 401 codes that mean "this access token is no good": refresh, then retry once. */
+/**
+ * 401 codes that mean "this access token is no good": refresh, then retry once.
+ * TOKEN_REVOKED is here too: an email change retires every access token of the account but
+ * keeps the sessions, so a refresh brings the device back. When the session itself is gone
+ * (password changed, signed out elsewhere, account erased), the refresh is refused and that
+ * ends the session.
+ */
 const REFRESHABLE = new Set([
   "TOKEN_EXPIRED",
+  "TOKEN_REVOKED",
   "INVALID_TOKEN", // also a rotated signing key
   "MISSING_TOKEN",
   "AUTH_REQUIRED",
@@ -47,10 +54,6 @@ function authMiddleware(session: Session): Middleware {
       if (!original) return response;
 
       const code = await peekCode(response);
-      if (code === "TOKEN_REVOKED") {
-        session.endSession(); // password changed, signed out elsewhere, account erased
-        return response;
-      }
       // INVALID_CREDENTIALS (wrong password in re-auth), MFA_*: the caller's business.
       if (!code || !REFRESHABLE.has(code)) return response;
 
@@ -62,7 +65,7 @@ function authMiddleware(session: Session): Middleware {
       const second = await globalThis.fetch(original.retry);
       if (second.status === 401) {
         const secondCode = await peekCode(second);
-        if (secondCode === "TOKEN_REVOKED" || (secondCode && REFRESHABLE.has(secondCode))) {
+        if (secondCode && REFRESHABLE.has(secondCode)) {
           session.endSession();
         }
       }

@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { XIcon } from "lucide-react";
 import { useId, useRef, useState } from "react";
 
@@ -15,6 +16,7 @@ import { isApiProblem, type ApiProblem } from "@/lib/api/problem";
 import type { RelationType, Task, TaskRelation } from "@/lib/api/responses";
 
 import { useAddRelation, useRelations, useRemoveRelation, useTask } from "./detail-api";
+import type { ListedRelation } from "./schemas";
 import { TaskPicker } from "./task-picker";
 import type { TaskLinkComponent } from "./task-subtasks";
 import { SectionError } from "./section-error";
@@ -101,13 +103,22 @@ export function TaskRelations({
                   {relationLabel(relation, task.id)}
                 </span>
                 <span id={`link-${relation.id}-task`} className="flex min-w-0">
-                  <RelatedTask
-                    workspaceId={workspaceId}
-                    taskId={otherId}
-                    projectKey={projectKey}
-                    projectId={task.projectId}
-                    TaskLink={TaskLink}
-                  />
+                  {relation.otherTask ? (
+                    <LinkedTask
+                      workspaceId={workspaceId}
+                      other={relation.otherTask}
+                      projectId={task.projectId}
+                      TaskLink={TaskLink}
+                    />
+                  ) : (
+                    <RelatedTask
+                      workspaceId={workspaceId}
+                      taskId={otherId}
+                      projectKey={projectKey}
+                      projectId={task.projectId}
+                      TaskLink={TaskLink}
+                    />
+                  )}
                 </span>
                 {canEdit && (
                   <Button
@@ -145,7 +156,49 @@ export function TaskRelations({
   );
 }
 
-/** A linked task's ID and title. It may be in another project, or no longer visible. */
+/**
+ * A linked task's ID and title, as the relation list brings them. One in another project
+ * opens on its own page; one in this project opens like any other task here.
+ */
+function LinkedTask({
+  workspaceId,
+  other,
+  projectId,
+  TaskLink,
+}: {
+  workspaceId: string;
+  other: NonNullable<ListedRelation["otherTask"]>;
+  projectId: string;
+  TaskLink: TaskLinkComponent;
+}) {
+  const sameProject = other.projectId === projectId;
+  return (
+    <span className="flex min-w-0 items-center gap-2">
+      <span className="shrink-0 font-mono text-xs text-muted-foreground">
+        {other.projectKey}-{other.number}
+      </span>
+      {sameProject ? (
+        <TaskLink taskId={other.id} className="min-w-0 truncate hover:underline">
+          {other.title}
+        </TaskLink>
+      ) : (
+        <Link
+          to="/w/$workspaceId/projects/$projectId/tasks/$taskId"
+          params={{ workspaceId, projectId: other.projectId, taskId: other.id }}
+          className="min-w-0 truncate hover:underline"
+          title="In another project"
+        >
+          {other.title}
+        </Link>
+      )}
+    </span>
+  );
+}
+
+/**
+ * A linked task fetched on its own: only when the list didn't bring it (an older API). It
+ * may be in another project, or no longer visible.
+ */
 function RelatedTask({
   workspaceId,
   taskId,

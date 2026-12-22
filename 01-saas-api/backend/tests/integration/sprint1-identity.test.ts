@@ -4,6 +4,7 @@ import { app } from "../../src/app";
 import { pool } from "../../src/config/database";
 import { redis } from "../../src/config/redis";
 import { notificationWorker } from "../../src/jobs/worker";
+import { hashToken } from "../../src/lib/crypto";
 import { emailService } from "../../src/services/email.service";
 import { outboxRelayService } from "../../src/services/outbox-relay.service";
 
@@ -76,20 +77,38 @@ describe(
       const resendRes = await request(app).post("/api/v1/auth/resend-verification").send({ email });
       expect(resendRes.status).toBe(200);
 
-      // Signup already sent one verification email; the resend sends a second one and
-      // invalidates the first token.
-      const verificationEmails = () =>
+      // Each resend issues a new token and invalidates the earlier ones. The worker delivers
+      // emails in no fixed order, and the signup email may arrive before or after
+      // beforeEach clears the outbox, so never pick a token by its position. Wait for the
+      // first resend's email before sending the second, then ask the database which token
+      // is the active one.
+      const verificationTokens = () =>
         emailService
           .getSentEmails()
-          .filter((e) => e.template === "email-verification" && e.to === email);
+          .filter((e) => e.template === "email-verification" && e.to === email)
+          .map((e) => e.payload.token as string);
       await outboxRelayService.processBatch();
-      await waitFor(() => verificationEmails().length >= 2);
+      await waitFor(() => verificationTokens().length >= 1);
 
-      const sent = verificationEmails();
-      const signupToken = sent[0]!.payload.token as string;
-      const rawToken = sent[sent.length - 1]!.payload.token as string;
+      const secondResend = await request(app)
+        .post("/api/v1/auth/resend-verification")
+        .send({ email });
+      expect(secondResend.status).toBe(200);
+      await outboxRelayService.processBatch();
+
+      const active = await pool.query<{ token_hash: string }>(
+        `SELECT token_hash FROM auth_tokens
+         WHERE user_id = $1 AND type = 'EMAIL_VERIFICATION' AND used_at IS NULL`,
+        [userId],
+      );
+      expect(active.rows).toHaveLength(1);
+      const activeHash = active.rows[0]!.token_hash;
+      await waitFor(() => verificationTokens().some((t) => hashToken(t) === activeHash));
+      const tokens = [...new Set(verificationTokens())];
+      const rawToken = tokens.find((t) => hashToken(t) === activeHash)!;
+      const signupToken = tokens.find((t) => hashToken(t) !== activeHash)!;
       expect(rawToken).toBeTruthy();
-      expect(rawToken).not.toBe(signupToken);
+      expect(signupToken).toBeTruthy();
 
       const staleRes = await request(app)
         .post("/api/v1/auth/verify-email")

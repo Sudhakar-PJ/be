@@ -37,11 +37,23 @@ function tenant(workspaceId: string) {
   return { "X-Tenant-ID": workspaceId };
 }
 
-/** Newest first, 50 a page (keyset cursors). */
-export function useProjects(workspaceId: string) {
+/** What `GET /projects` can narrow the list by. Neither: every project, any status. */
+export interface ProjectFilters {
+  status?: "ACTIVE" | "ARCHIVED" | undefined;
+  /** Part of a name or key (1–100 characters). */
+  q?: string | undefined;
+}
+
+/** Newest first, 50 a page (keyset cursors), optionally one status and a search. */
+export function useProjects(workspaceId: string, filters: ProjectFilters = {}) {
   const api = useApi();
+  const query = {
+    ...(filters.status ? { status: filters.status } : {}),
+    ...(filters.q ? { q: filters.q } : {}),
+  };
   return useInfiniteQuery({
-    queryKey: qk.projects(workspaceId),
+    // No filters: the same key as before, so every caller without them shares one list.
+    queryKey: qk.projects(workspaceId, Object.keys(query).length > 0 ? query : undefined),
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ pageParam, signal }) =>
       readBody(
@@ -50,7 +62,7 @@ export function useProjects(workspaceId: string) {
           api.GET("/api/v1/projects", {
             params: {
               header: tenant(workspaceId),
-              query: { limit: PAGE_SIZE, ...(pageParam ? { cursor: pageParam } : {}) },
+              query: { ...query, limit: PAGE_SIZE, ...(pageParam ? { cursor: pageParam } : {}) },
             },
             signal,
           }),

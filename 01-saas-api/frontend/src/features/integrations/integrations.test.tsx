@@ -63,6 +63,10 @@ interface Backend {
   webhooks: Webhook[];
   deliveries: WebhookDelivery[];
   calls: Call[];
+  /** The workspace's policy, as GET /tenants reports it. */
+  membersCanCreateTokens: boolean;
+  /** GET /pats requests: a list refetch shows up here. */
+  patLists: number;
   fail?: ((method: string, path: string) => Response | undefined) | undefined;
 }
 
@@ -71,8 +75,16 @@ function backend({
   webhooks = [],
   deliveries = [],
   role = "OWNER",
-}: Partial<Backend> & { role?: WorkspaceRole } = {}): Backend {
-  const state: Backend = { pats, webhooks, deliveries, calls: [] };
+  membersCanCreateTokens = true,
+}: Partial<Backend> & { role?: WorkspaceRole; membersCanCreateTokens?: boolean } = {}): Backend {
+  const state: Backend = {
+    pats,
+    webhooks,
+    deliveries,
+    calls: [],
+    membersCanCreateTokens,
+    patLists: 0,
+  };
   const record = async (request: Request, path: string) => {
     const body: unknown = await request
       .clone()
@@ -92,7 +104,9 @@ function backend({
   server.use(
     http.post("*/api/v1/auth/refresh", () => tokenResponse(makeJwt())),
     meHandler(),
-    http.get("*/api/v1/tenants", () => ok({ tenants: [{ ...WS, role }] })),
+    http.get("*/api/v1/tenants", () =>
+      ok({ tenants: [{ ...WS, role, membersCanCreateTokens: state.membersCanCreateTokens }] }),
+    ),
     http.get("*/api/v1/tenants/:id/members", () =>
       ok({
         members: [
@@ -101,7 +115,10 @@ function backend({
         ],
       }),
     ),
-    http.get("*/api/v1/pats", () => ok({ pats: state.pats, pageInfo: page })),
+    http.get("*/api/v1/pats", () => {
+      state.patLists++;
+      return ok({ pats: state.pats, pageInfo: page });
+    }),
     http.post("*/api/v1/pats", async ({ request }) => {
       const failed = await record(request, "pats");
       if (failed) return failed;
@@ -191,10 +208,13 @@ async function choose(user: User, label: string, option: string) {
   await user.click(await screen.findByRole("option", { name: option }));
 }
 
+/** The create flows type and pick a lot: under a loaded machine they pass 5 seconds. */
+const SLOW = 15_000;
+
 const tokensPath = `/w/${W}/settings/tokens`;
 const webhooksPath = `/w/${W}/settings/webhooks`;
 
-describe("access tokens", () => {
+describe("access tokens", { timeout: SLOW }, () => {
   it("creates a token, shows it once and keeps it out of every cache", async () => {
     const state = backend();
     const user = userEvent.setup();
@@ -228,7 +248,9 @@ describe("access tokens", () => {
     expect(screen.getByRole("button", { name: "New token" })).toHaveFocus();
     const list = within(screen.getByRole("list", { name: "Access tokens" }));
     expect(list.getByText("pat_live_0123...")).toBeVisible();
-    expect(list.getByText(/Tasks: read and write · Members: read · Webhooks: read · made by you/)).toBeVisible();
+    expect(
+      list.getByText(/Tasks: read and write · Members: read · Webhooks: read · made by you/),
+    ).toBeVisible();
     expectNotCached(app, RAW_TOKEN);
   });
 
@@ -296,6 +318,31 @@ describe("access tokens", () => {
   });
 });
 
+describe("access tokens (lost reply)", () => {
+  it("explains a retried create whose token the API won't send again", async () => {
+    const state = backend();
+    state.fail = (method) =>
+      method === "POST" ? problem(409, "IDEMPOTENT_REPLAY_SECRET_WITHHELD") : undefined;
+    const user = userEvent.setup();
+    renderApp(tokensPath);
+
+    await user.click(await screen.findByRole("button", { name: "New token" }));
+    const form = within(await screen.findByRole("dialog", { name: "New access token" }));
+    await user.type(form.getByLabelText("Name"), "CI deploy");
+    const lists = state.patLists;
+    await user.click(form.getByRole("button", { name: "Create token" }));
+    expect(await form.findByText(/can't be shown again/)).toBeVisible();
+    expect(form.getByText(/revoke it in the list, then create another/)).toBeVisible();
+    // Sent once, with a key; the list refetches so the token can be found and revoked.
+    expect(state.calls).toHaveLength(1);
+    expect(state.calls[0]?.idempotencyKey).toMatch(/^[0-9a-f-]{36}$/);
+    await waitFor(() => {
+      expect(state.patLists).toBeGreaterThan(lists);
+    });
+    expect(screen.queryByRole("dialog", { name: /Copy your new token/ })).toBeNull();
+  });
+});
+
 describe("access tokens (members)", () => {
   it("members open settings for their own tokens only", async () => {
     const mine = pat({ name: "My script", scopes: ["tasks:write"] });
@@ -353,6 +400,48 @@ describe("access tokens (members)", () => {
     expect(state.calls.map((call) => call.path)).toEqual([`pats/${old.id}`]);
   });
 
+  it("hides New token from members when the owners keep tokens to admins", async () => {
+    const mine = pat({ name: "My script" });
+    backend({ role: "MEMBER", pats: [mine], membersCanCreateTokens: false });
+    renderApp(tokensPath);
+
+    const list = within(await screen.findByRole("list", { name: "Access tokens" }));
+    expect(screen.queryByRole("button", { name: "New token" })).toBeNull();
+    expect(screen.getByText(/allow only owners and admins to make access tokens/)).toBeVisible();
+    expect(list.getByRole("button", { name: "Revoke My script" })).toBeVisible();
+  });
+
+  it("explains a create the policy refused, then hides New token", async () => {
+    const state = backend({ role: "MEMBER" });
+    state.fail = (method) => {
+      if (method !== "POST") return undefined;
+      // The owners changed the policy after the page loaded.
+      state.membersCanCreateTokens = false;
+      return problem(403, "MEMBER_TOKENS_DISABLED");
+    };
+    const user = userEvent.setup();
+    renderApp(tokensPath);
+
+    await user.click(await screen.findByRole("button", { name: "New token" }));
+    const form = within(await screen.findByRole("dialog", { name: "New access token" }));
+    await user.type(form.getByLabelText("Name"), "CI deploy");
+    await user.click(form.getByRole("button", { name: "Create token" }));
+    expect(
+      await form.findByText(/allow only owners and admins to make access tokens/),
+    ).toBeVisible();
+    // No "permission" toast on top: the dialog says why.
+    expect(screen.queryByText("You don't have permission to do that")).toBeNull();
+
+    await user.click(form.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(screen.queryByRole("button", { name: "New token" })).toBeNull();
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Access tokens", level: 2 })).toHaveFocus();
+    });
+  });
+
   it("keeps members out of the owners' and admins' settings pages", async () => {
     backend({ role: "MEMBER" });
     renderApp(webhooksPath);
@@ -361,7 +450,7 @@ describe("access tokens (members)", () => {
   });
 });
 
-describe("webhooks", () => {
+describe("webhooks", { timeout: SLOW }, () => {
   it("checks the URL, creates a webhook and shows its secret once", async () => {
     const state = backend();
     const user = userEvent.setup();
@@ -436,6 +525,21 @@ describe("webhooks", () => {
     await user.click(form.getByRole("button", { name: "Create webhook" }));
     expect(await form.findByText(/Use a public address/)).toBeVisible();
     expect(form.getByLabelText("URL")).toHaveFocus();
+  });
+
+  it("puts the server's invalid-URL refusal on the URL", async () => {
+    const state = backend();
+    state.fail = () => problem(400, "INVALID_WEBHOOK_URL");
+    const user = userEvent.setup();
+    renderApp(webhooksPath);
+
+    await user.click(await screen.findByRole("button", { name: "New webhook" }));
+    const form = within(await screen.findByRole("dialog"));
+    await user.type(form.getByLabelText("URL"), "https://hooks.example.com/docket");
+    await user.click(form.getByRole("button", { name: "Create webhook" }));
+    expect(await form.findByText(/Enter a full address/)).toBeVisible();
+    expect(form.getByLabelText("URL")).toHaveFocus();
+    expect(form.getByLabelText("URL")).toHaveAttribute("aria-invalid", "true");
   });
 
   it("edits only what changed, and pauses and resumes", async () => {

@@ -80,6 +80,10 @@ export const userProfileSchema = obj({
   createdAt: isoDateTime,
   hasPassword: z.boolean(),
   mfaEnabled: z.boolean(),
+  /** Unused backup codes; null while two-step verification is off. */
+  backupCodesRemaining: z.number().int().nonnegative().nullable(),
+  /** Address waiting for its email-change link to be used (unexpired); null when none. */
+  pendingEmail: z.string().email().nullable(),
 }).openapi("UserProfile");
 
 export const authSessionData = obj({ user: authUserSchema, accessToken: z.string() }).openapi(
@@ -95,6 +99,7 @@ export const refreshData = obj({ accessToken: z.string(), user: userProfileSchem
 export const totpSetupData = obj({ secret: z.string(), otpauthUri: z.string() });
 export const backupCodesData = obj({ backupCodes: z.array(z.string()) });
 export const oidcStartData = obj({ authorizationUrl: z.string().url(), state: z.string() });
+export const oidcProvidersData = obj({ providers: z.array(z.string()) });
 
 export const sessionSchema = obj({
   id: uuid,
@@ -377,10 +382,19 @@ export const trashItemSchema = obj({
   projectName: z.string(),
   taskNumber: z.number().int().nullable(),
   parentTaskId: uuid.nullable(),
+  parentTaskNumber: z.number().int().nullable(),
+  parentTaskTitle: z.string().nullable(),
   deletedAt: isoDateTime,
   expiresAt: isoDateTime,
 }).openapi("TrashItem");
 export const trashData = obj({ items: z.array(trashItemSchema), pageInfo: pageInfoSchema });
 export const restoredData = obj({
-  restored: obj({ id: uuid, entityType: z.enum(["PROJECT", "TASK"]) }),
+  restored: obj({
+    id: uuid,
+    entityType: z.enum(["PROJECT", "TASK"]),
+    title: z.string(),
+    projectKey: z.string(),
+    taskNumber: z.number().int().nullable(),
+    taskKey: z.string().nullable(),
+  }),
 });

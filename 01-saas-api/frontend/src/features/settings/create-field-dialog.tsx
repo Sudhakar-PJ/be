@@ -35,23 +35,16 @@ import {
 } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
-import { useProjects } from "@/features/projects/api";
 import { CUSTOM_FIELD_TYPES, type CustomField } from "@/lib/api/responses";
 import { applyServerErrors, type CodeMessages } from "@/lib/forms";
 
 import { useCreateCustomField } from "./api";
+import { optionLines, optionsProblem } from "./field-options";
 import { FIELD_TYPE_LABEL } from "./labels";
+import { ALL_PROJECTS, ProjectPicker } from "./project-picker";
 
-const ALL = "all";
+const ALL = ALL_PROJECTS;
 const KEY = /^[a-z][a-z0-9_]*$/;
-
-/** Non-empty lines, trimmed. */
-function optionLines(text: string): string[] {
-  return text
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean);
-}
 
 const schema = z
   .object({
@@ -69,17 +62,7 @@ const schema = z
   })
   .superRefine((values, ctx) => {
     if (values.fieldType !== "DROPDOWN" && values.fieldType !== "MULTI_SELECT") return;
-    const lines = optionLines(values.options);
-    const problem =
-      lines.length === 0
-        ? "Add at least one option"
-        : lines.length > 100
-          ? "Use 100 options or fewer"
-          : lines.some((line) => line.length > 100)
-            ? "Keep each option to 100 characters"
-            : new Set(lines.map((line) => line.toLowerCase())).size < lines.length
-              ? "List each option once"
-              : null;
+    const problem = optionsProblem(optionLines(values.options));
     if (problem) ctx.addIssue({ code: "custom", path: ["options"], message: problem });
   });
 type Values = z.infer<typeof schema>;
@@ -103,10 +86,10 @@ function toKey(name: string): string {
 }
 
 /**
- * Two fields with one key on the same tasks would read and write the same value. The API
- * only stops a clash within one scope, so the form checks across scopes too: a
- * workspace-wide key against every field, a project's key against workspace-wide ones and
- * that project's.
+ * Two fields with one key on the same tasks would read and write the same value, so a
+ * workspace-wide key clashes with every field and a project's key with workspace-wide ones
+ * and that project's. The API refuses a clash (CUSTOM_FIELD_KEY_TAKEN); checking here first
+ * saves a round trip.
  */
 function keyTaken(existing: readonly CustomField[], key: string, projectId: string | null) {
   return existing.some(
@@ -139,7 +122,8 @@ export function CreateFieldDialog({
         <DialogHeader>
           <DialogTitle>New custom field</DialogTitle>
           <DialogDescription>
-            A field can't be changed once it's made, only deleted, so check the type and options.
+            The key, type and where it applies can't be changed later. The name, options and whether
+            it's required can.
           </DialogDescription>
         </DialogHeader>
         {open && (
@@ -319,8 +303,6 @@ function CreateFieldForm({
 }
 
 function TypeAndScope({ form, workspaceId }: { form: UseFormReturn<Values>; workspaceId: string }) {
-  const projects = useProjects(workspaceId);
-  const list = projects.data?.pages.flatMap((page) => page.projects) ?? [];
   return (
     <div className="grid gap-4 sm:grid-cols-2">
       <Controller
@@ -350,21 +332,13 @@ function TypeAndScope({ form, workspaceId }: { form: UseFormReturn<Values>; work
         render={({ field, fieldState }) => (
           <Field data-invalid={fieldState.invalid || undefined}>
             <FieldLabel htmlFor="field-scope">Applies to</FieldLabel>
-            <Select value={field.value} onValueChange={field.onChange}>
-              <SelectTrigger id="field-scope" className="w-full" aria-invalid={fieldState.invalid}>
-                <SelectValue />
-              </SelectTrigger>
-              {/* No wider than the field: a long project name wraps. */}
-              <SelectContent position="popper" className="max-w-(--radix-select-trigger-width)">
-                <SelectItem value={ALL}>All projects</SelectItem>
-                {list.map((project) => (
-                  // The name wraps: two projects can share the start of a long name.
-                  <SelectItem key={project.id} value={project.id} className="*:[span]:last:min-w-0">
-                    <span className="break-words">{project.name}</span>
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <ProjectPicker
+              id="field-scope"
+              workspaceId={workspaceId}
+              value={field.value}
+              onChange={field.onChange}
+              invalid={fieldState.invalid}
+            />
             <FieldError errors={[fieldState.error]} />
           </Field>
         )}

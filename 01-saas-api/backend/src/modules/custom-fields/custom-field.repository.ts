@@ -170,14 +170,21 @@ export class CustomFieldRepository {
     return row;
   }
 
-  async delete(tenantId: string, id: string, client?: PoolClient): Promise<boolean> {
-    const run = async (c: PoolClient): Promise<boolean> => {
+  /** Deletes the definition; answers its name and key (for the audit entry), or null. */
+  async delete(
+    tenantId: string,
+    id: string,
+    client?: PoolClient,
+  ): Promise<{ name: string; fieldKey: string } | null> {
+    const run = async (c: PoolClient) => {
       const sql = `
         DELETE FROM custom_field_definitions
-        WHERE tenant_id = $1 AND id = $2;
+        WHERE tenant_id = $1 AND id = $2
+        RETURNING name, field_key;
       `;
-      const result = await c.query(sql, [tenantId, id]);
-      return (result.rowCount ?? 0) > 0;
+      const result = await c.query<{ name: string; field_key: string }>(sql, [tenantId, id]);
+      const row = result.rows[0];
+      return row ? { name: row.name, fieldKey: row.field_key } : null;
     };
 
     return client ? run(client) : withTenantTransaction(tenantId, run);

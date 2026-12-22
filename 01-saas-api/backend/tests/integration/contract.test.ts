@@ -93,6 +93,7 @@ describe("Documented success bodies", { timeout: 60000 }, () => {
       await request(app).get("/.well-known/jwks.json"),
     );
     expectDocumented("GET /openapi.json", await request(app).get("/openapi.json"));
+    expectDocumented("GET /auth/oidc", await request(app).get("/api/v1/auth/oidc"));
   });
 
   it("verifying, signing in, refreshing, resetting the password", async () => {

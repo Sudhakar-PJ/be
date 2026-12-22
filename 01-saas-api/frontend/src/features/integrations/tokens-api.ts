@@ -86,6 +86,13 @@ export function useCreatePat(
       await queryClient.invalidateQueries({ queryKey: qk.pats(workspaceId) });
       await options.onSuccess?.(...args);
     },
+    onError: async (...args) => {
+      // It was created: list it, so it can be found (and revoked or rotated).
+      if (args[0].code === "IDEMPOTENT_REPLAY_SECRET_WITHHELD") {
+        await queryClient.invalidateQueries({ queryKey: qk.pats(workspaceId) });
+      }
+      await options.onError?.(...args);
+    },
   });
 }
 

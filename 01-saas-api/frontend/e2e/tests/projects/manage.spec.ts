@@ -67,7 +67,25 @@ test.describe("Projects", () => {
     await page.getByRole("button", { name: "Undo" }).click();
     await expect(page.getByRole("button", { name: "Archive" })).toBeVisible();
 
-    // 5. Delete, typing the key: back on the list, which no longer has it
+    // 5. Archived for real: the list's status filter and search find it; it takes no new
+    // tasks; then unarchive it again
+    await page.getByRole("button", { name: "Archive" }).click();
+    await expect(page.getByRole("button", { name: "Unarchive" })).toBeVisible();
+    await page.goto(`/w/${workspaceId}/projects?status=archived`);
+    await expect(page.getByRole("link", { name: "Payments Core" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Platform API" })).toHaveCount(0);
+    await page.getByRole("searchbox", { name: "Search projects" }).pressSequentially("plat");
+    await expect(page.getByText("No projects match")).toBeVisible();
+    await page.getByRole("button", { name: "Show all projects" }).click();
+    await expect(page).toHaveURL(new RegExp(`/w/${workspaceId}/projects$`));
+    await page.getByRole("link", { name: "Payments Core" }).click();
+    await expect(page.getByText(/This project is archived/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "New task" })).toHaveCount(0);
+    await page.getByRole("link", { name: "About" }).click();
+    await page.getByRole("button", { name: "Unarchive" }).click();
+    await expect(page.getByRole("button", { name: "Archive" })).toBeVisible();
+
+    // 6. Delete, typing the key: back on the list, which no longer has it
     await page.getByRole("button", { name: "Delete" }).click();
     const confirm = page.getByRole("alertdialog");
     await confirm.getByLabel("Project key").fill("pay");

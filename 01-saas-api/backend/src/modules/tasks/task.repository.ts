@@ -71,7 +71,14 @@ export interface UpdateTaskRepoInput {
   boardPosition?: string | undefined;
 }
 
-export type AssigneeFilter = { mode: "unassigned" } | { mode: "user"; userId: string };
+/** Tasks assigned to any of `userIds`, or (with `unassigned`) to no one. */
+export interface AssigneeFilter {
+  userIds: string[];
+  unassigned: boolean;
+}
+
+/** A custom-field option: matched exactly. */
+export type CustomFieldOption = string | number | boolean;
 
 export interface ListTasksFilter {
   projectId?: string | undefined;
@@ -84,6 +91,8 @@ export interface ListTasksFilter {
   assigneeFilter?: AssigneeFilter | undefined;
   reporterId?: string | undefined;
   customFieldFilter?: Record<string, unknown> | undefined;
+  /** Field key → options: any of them per field, every field. */
+  customFieldAnyFilter?: Record<string, CustomFieldOption[]> | undefined;
   dueBefore?: string | undefined;
   dueAfter?: string | undefined;
   search?: string | undefined;
@@ -504,12 +513,14 @@ export class TaskRepository {
       }
 
       if (filter.assigneeFilter) {
-        if (filter.assigneeFilter.mode === "unassigned") {
-          conditions.push(`assignee_id IS NULL`);
-        } else {
-          conditions.push(`assignee_id = $${paramIndex++}`);
-          values.push(filter.assigneeFilter.userId);
+        const { userIds, unassigned } = filter.assigneeFilter;
+        const either: string[] = [];
+        if (userIds.length > 0) {
+          either.push(`assignee_id = ANY($${paramIndex++}::uuid[])`);
+          values.push(userIds);
         }
+        if (unassigned) either.push(`assignee_id IS NULL`);
+        if (either.length > 0) conditions.push(`(${either.join(" OR ")})`);
       }
 
       if (filter.reporterId) {
@@ -520,6 +531,20 @@ export class TaskRepository {
       if (filter.customFieldFilter) {
         conditions.push(`custom_field_values @> $${paramIndex++}::jsonb`);
         values.push(JSON.stringify(filter.customFieldFilter));
+      }
+
+      // One containment test per option, ORed within a field, so the GIN index on
+      // custom_field_values (migration 036) serves each as a bitmap scan. Both shapes are
+      // tried: a dropdown holds the option itself, a multi-select an array holding it.
+      for (const [key, options] of Object.entries(filter.customFieldAnyFilter ?? {})) {
+        const anyOf: string[] = [];
+        for (const option of options) {
+          anyOf.push(`custom_field_values @> $${paramIndex++}::jsonb`);
+          values.push(JSON.stringify({ [key]: option }));
+          anyOf.push(`custom_field_values @> $${paramIndex++}::jsonb`);
+          values.push(JSON.stringify({ [key]: [option] }));
+        }
+        if (anyOf.length > 0) conditions.push(`(${anyOf.join(" OR ")})`);
       }
 
       if (filter.dueBefore) {
@@ -890,6 +915,25 @@ export class TaskRepository {
   /**
    * Deletes a task by ID within the tenant workspace.
    */
+  /**
+   * Each task's key ("WEB-7") and title, for audit entries, trashed ones included. Tasks
+   * the caller can't see (RLS) are left out.
+   */
+  async findLabels(
+    tenantId: string,
+    ids: string[],
+    client: PoolClient,
+  ): Promise<Map<string, { taskKey: string; title: string }>> {
+    const result = await client.query<{ id: string; task_key: string; title: string }>(
+      `SELECT t.id, p.key || '-' || t.number AS task_key, t.title
+       FROM tasks t
+       JOIN projects p ON p.tenant_id = t.tenant_id AND p.id = t.project_id
+       WHERE t.tenant_id = $1 AND t.id = ANY($2::uuid[]);`,
+      [tenantId, ids],
+    );
+    return new Map(result.rows.map((r) => [r.id, { taskKey: r.task_key, title: r.title }]));
+  }
+
   async delete(tenantId: string, id: string, client?: PoolClient): Promise<boolean> {
     const run = async (c: PoolClient): Promise<boolean> => {
       const sql = `

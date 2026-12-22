@@ -47,12 +47,8 @@ function Tasks({ workspaceId, project }: { workspaceId: string; project: Project
   const navigate = Route.useNavigate();
   const workspace = useCurrentWorkspace();
   const members = useWorkspaceMembers(workspaceId);
-  const {
-    fields: filterFields,
-    multiSelectKeys,
-    ready,
-  } = useFilterFields(workspaceId, project.id, search);
-  const tasks = useTasks(workspaceId, project.id, search, multiSelectKeys, { wait: !ready });
+  const filterFields = useFilterFields(workspaceId, project.id);
+  const tasks = useTasks(workspaceId, project.id, search);
   const archived = project.status === "ARCHIVED";
   const canCreate = !!workspace?.can.edit && !archived;
 
@@ -78,6 +74,7 @@ function Tasks({ workspaceId, project }: { workspaceId: string; project: Project
   ) : null;
 
   const rows = tasks.data?.pages.flatMap((page) => page.items);
+  const total = tasks.data?.pages[0]?.pageInfo.total;
   const filtered = hasFilters(search);
 
   return (
@@ -102,7 +99,7 @@ function Tasks({ workspaceId, project }: { workspaceId: string; project: Project
 
       {tasks.isError ? (
         <ErrorState error={tasks.error} onRetry={() => void tasks.refetch()} />
-      ) : !ready || !rows ? (
+      ) : !rows ? (
         <div role="status" className="flex flex-col gap-2" aria-busy="true">
           <span className="sr-only">Loading tasks…</span>
           {Array.from({ length: 6 }, (_, i) => (
@@ -120,7 +117,7 @@ function Tasks({ workspaceId, project }: { workspaceId: string; project: Project
               <Button
                 variant="outline"
                 onClick={() => {
-                  setSearch({ task: search.task });
+                  setSearch({ sort: search.sort, task: search.task });
                 }}
               >
                 Clear filters
@@ -151,6 +148,7 @@ function Tasks({ workspaceId, project }: { workspaceId: string; project: Project
           hasNextPage={tasks.hasNextPage}
           isFetchingNextPage={tasks.isFetchingNextPage}
           fetchNextPage={tasks.fetchNextPage}
+          total={total}
           openTaskId={search.task}
         />
       )}

@@ -17,7 +17,7 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/c
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { PROJECT_KEY_PATTERN } from "@/features/projects/project-key";
-import type { TrashItem } from "@/lib/api/responses";
+import type { RestoredItem, TrashItem } from "@/lib/api/responses";
 import { applyServerErrors, type CodeMessages } from "@/lib/forms";
 
 import { useRestore } from "./api";
@@ -49,7 +49,7 @@ export function RestoreKeyDialog({
 }: {
   workspaceId: string;
   item: TrashItem | null;
-  onRestored: (item: TrashItem) => void;
+  onRestored: (item: TrashItem, restored: RestoredItem) => void;
   onClose: () => void;
 }) {
   return (
@@ -63,8 +63,9 @@ export function RestoreKeyDialog({
         <DialogHeader>
           <DialogTitle>Restore with a new key</DialogTitle>
           <DialogDescription>
-            Another project now uses this project's key. Choose a new one: its tasks keep their
-            numbers and take the new key.
+            {/* While closing, item is already null. */}
+            Another project now uses {item ? `the key ${item.projectKey}` : "this project's key"}.
+            Choose a new one: its tasks keep their numbers and take the new key.
           </DialogDescription>
         </DialogHeader>
         {/* Mounted per opening: a fresh form each time. */}
@@ -83,12 +84,12 @@ function KeyForm({
 }: {
   workspaceId: string;
   item: TrashItem;
-  onRestored: (item: TrashItem) => void;
+  onRestored: (item: TrashItem, restored: RestoredItem) => void;
 }) {
   const form = useForm<Values>({ resolver: zodResolver(schema), defaultValues: { key: "" } });
   const restore = useRestore(workspaceId, {
-    onSuccess: () => {
-      onRestored(item);
+    onSuccess: (restored) => {
+      onRestored(item, restored);
     },
     onError: (error) => {
       applyServerErrors(form, error, MESSAGES);

@@ -1212,7 +1212,9 @@ export interface paths {
     put?: never;
     /**
      * Disable TOTP
-     * @description Requires a user session (JWT); PATs are rejected.
+     * @description Needs a current code. Re-authentication: password users send `password`; SSO-only accounts leave it out and must have signed in within the last 10 minutes (otherwise REAUTH_REQUIRED).
+     *
+     *     Requires a user session (JWT); PATs are rejected.
      */
     post: {
       parameters: {
@@ -1224,7 +1226,7 @@ export interface paths {
       requestBody?: {
         content: {
           "application/json": {
-            password: string;
+            password?: string;
             code: string;
           };
         };
@@ -1243,7 +1245,16 @@ export interface paths {
             };
           };
         };
-        /** @description Missing, invalid or expired credentials */
+        /** @description MFA_NOT_ENABLED */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+        /** @description INVALID_CREDENTIALS, INVALID_MFA_CODE or MFA_CODE_REPLAYED */
         401: {
           headers: {
             [name: string]: unknown;
@@ -1371,6 +1382,61 @@ export interface paths {
         };
       };
     };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/auth/oidc": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List the SSO providers this deployment has configured
+     * @description Public. The providers whose client ID and secret are set (e.g. google, microsoft), sorted; empty when SSO is off. Not counted against the credential rate limit. Cacheable for 5 minutes.
+     */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Configured providers */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              status: "success";
+              message?: string;
+              data: {
+                providers: string[];
+              };
+            };
+          };
+        };
+        /** @description Rate limit exceeded; see the Retry-After header */
+        429: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/problem+json": components["schemas"]["ProblemDetails"];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -2042,7 +2108,9 @@ export interface paths {
     post?: never;
     /**
      * Sign out of every other session
-     * @description Requires a user session (JWT); PATs are rejected.
+     * @description Their refresh tokens and their access tokens stop working immediately.
+     *
+     *     Requires a user session (JWT); PATs are rejected.
      */
     delete: {
       parameters: {
@@ -2130,7 +2198,9 @@ export interface paths {
     post?: never;
     /**
      * Revoke one session
-     * @description Requires a user session (JWT); PATs are rejected.
+     * @description Signs the device out: its refresh token and its access tokens stop working immediately.
+     *
+     *     Requires a user session (JWT); PATs are rejected.
      */
     delete: {
       parameters: {
@@ -2159,7 +2229,7 @@ export interface paths {
             "application/problem+json": components["schemas"]["ProblemDetails"];
           };
         };
-        /** @description Resource not found (or not visible to this workspace) */
+        /** @description SESSION_NOT_FOUND */
         404: {
           headers: {
             [name: string]: unknown;
@@ -3169,7 +3239,7 @@ export interface paths {
     };
     /**
      * The workspace's audit trail, newest first (keyset pages)
-     * @description Filter by action (exact, or a prefix ending in a dot such as `task.`), actorId, resourceType and resourceId.
+     * @description Filter by action (one or several, comma-separated; each exact, or a prefix ending in a dot such as `task.`; an entry matching any is listed), actorId, resourceType, resourceId, and a time range: `from` (inclusive) and `to` (exclusive), each an ISO 8601 date-time with offset or a date (`2026-12-01`, midnight UTC). `to` must be after `from` (422).
      *
      *     Requires a user session (JWT); PATs are rejected. Minimum workspace role: **ADMIN**.
      */
@@ -3178,10 +3248,12 @@ export interface paths {
         query?: {
           cursor?: string;
           limit?: number;
-          action?: string;
+          action?: string | string[];
           actorId?: string;
           resourceType?: string;
           resourceId?: string;
+          from?: string;
+          to?: string;
         };
         header?: never;
         path: {
@@ -3278,7 +3350,7 @@ export interface paths {
     head?: never;
     /**
      * Change the workspace's security policy (required 2FA, required SSO, allowed SSO domains, whether members can create access tokens)
-     * @description Refused with POLICY_WOULD_LOCK_YOU_OUT when the result would shut out the owner making the change from this session.
+     * @description Refused with POLICY_WOULD_LOCK_YOU_OUT when the result would shut out the owner making the change from this session; the problem body's `reason` says which rule (`2fa`, `sso` or `domain`).
      *
      *     Requires a user session (JWT); PATs are rejected. Minimum workspace role: **OWNER**.
      */
@@ -4865,7 +4937,7 @@ export interface paths {
     };
     /**
      * List tasks with keyset pagination, FTS, and custom-field GIN filtering
-     * @description status, priority and issueType take one value or a comma-separated list. sort orders the pages (newest, oldest, priority, dueDate with undated last, updated); a cursor only continues its own sort. includeTotal=true adds pageInfo.total, the size of the whole filtered list.
+     * @description status, priority and issueType take one value or a comma-separated list. assignee takes one value or a comma-separated list of me, unassigned and user IDs (at most 50); a task matches when its assignee is any of them. customField is a JSON object matched by containment (every field must match; a multi-select value as an array must hold every option listed). customFieldAny is a JSON object of field key to an array of options, e.g. {"size":["S","M"]}: a task matches when each field named holds any of its options (OR within a field, AND across fields); a multi-select matches when its array holds any of them; at most 10 fields and 20 options each. Both custom-field filters may be combined. sort orders the pages (newest, oldest, priority, dueDate with undated last, updated); a cursor only continues its own sort. includeTotal=true adds pageInfo.total, the size of the whole filtered list.
      *
      *     Minimum workspace role: **VIEWER**. PAT scope: `tasks:read`.
      */
@@ -4879,7 +4951,7 @@ export interface paths {
           sort?: "newest" | "oldest" | "priority" | "dueDate" | "updated" | "board";
           includeTotal?: "true" | "false";
           parentTaskId?: string;
-          assignee?: string;
+          assignee?: string | string[];
           reporter?: string;
           dueBefore?: string;
           dueAfter?: string;
@@ -4887,6 +4959,7 @@ export interface paths {
           cursor?: string;
           limit?: number;
           customField?: string;
+          customFieldAny?: string;
         };
         header: {
           "X-Tenant-ID": string;
@@ -5091,7 +5164,7 @@ export interface paths {
     };
     /**
      * A project's board: the first page of every status column, in board order, with totals
-     * @description Takes the task list's filters except status, sort and cursor. Continue a column with GET /tasks?projectId=&status=<column>&sort=board&cursor=<its endCursor>.
+     * @description Takes the task list's filters except status, sort and cursor (assignee, customField and customFieldAny as on GET /tasks). Continue a column with GET /tasks?projectId=&status=<column>&sort=board&cursor=<its endCursor>.
      *
      *     Minimum workspace role: **VIEWER**. PAT scope: `tasks:read`.
      */
@@ -5101,12 +5174,13 @@ export interface paths {
           priority?: string | string[];
           issueType?: string | string[];
           parentTaskId?: string;
-          assignee?: string;
+          assignee?: string | string[];
           reporter?: string;
           dueBefore?: string;
           dueAfter?: string;
           search?: string;
           customField?: string;
+          customFieldAny?: string;
           projectId: string;
           limit?: number;
         };
@@ -7541,7 +7615,7 @@ export interface paths {
     };
     /**
      * List soft-deleted projects and tasks within the 30-day restore window
-     * @description Newest deletion first, in keyset pages (cursor, limit). Each item names its project (key and name) and, for a task, its number and parent.
+     * @description Newest deletion first, in keyset pages (cursor, limit). Each item names its project (key and name) and, for a task, its number and parent (id, number and title, whether or not the parent is in the trash).
      *
      *     Minimum workspace role: **ADMIN**. PAT scope: `projects:read`.
      */
@@ -7642,7 +7716,7 @@ export interface paths {
     put?: never;
     /**
      * Restore a soft-deleted project or task
-     * @description A project whose key another project took since can be restored under a new key: send `{ key }`.
+     * @description A project whose key another project took since can be restored under a new key: send `{ key }`. The answer names the item under its resulting key: a project's `projectKey` (the new key if one was sent), a task's `taskKey` such as WEB-7.
      *
      *     Minimum workspace role: **ADMIN**. PAT scope: `projects:write`.
      */
@@ -7681,6 +7755,10 @@ export interface paths {
                   id: string;
                   /** @enum {string} */
                   entityType: "PROJECT" | "TASK";
+                  title: string;
+                  projectKey: string;
+                  taskNumber: number | null;
+                  taskKey: string | null;
                 };
               };
             };
@@ -7775,6 +7853,11 @@ export interface components {
         field: string;
         message: string;
       }[];
+      /**
+       * @description POLICY_WOULD_LOCK_YOU_OUT only: which rule would shut you out (2fa: this session has not passed two-step verification; sso: not signed in with SSO; domain: your email domain is not in the allowed list)
+       * @enum {string}
+       */
+      reason?: "2fa" | "sso" | "domain";
     };
     Liveness: Record<string, never>;
     Readiness: {
@@ -7859,6 +7942,9 @@ export interface components {
       createdAt: string;
       hasPassword: boolean;
       mfaEnabled: boolean;
+      backupCodesRemaining: number | null;
+      /** Format: email */
+      pendingEmail: string | null;
     };
     RefreshedSession: {
       accessToken: string;
@@ -8238,6 +8324,8 @@ export interface components {
       taskNumber: number | null;
       /** Format: uuid */
       parentTaskId: string | null;
+      parentTaskNumber: number | null;
+      parentTaskTitle: string | null;
       /**
        * Format: date-time
        * @example 2026-12-12T10:00:00.000Z

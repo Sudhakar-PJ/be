@@ -10,8 +10,9 @@ export const Route = createFileRoute("/_app/account/profile")({
 });
 
 function Page() {
-  // The layout waits for the profile.
-  const me = useMe().data;
+  // The layout waits for the profile. Coming back to the tab rechecks it: an email-change
+  // link may have been used in another one.
+  const me = useMe({ refetchOnFocus: true }).data;
   if (!me) return null;
   return (
     <div className="flex flex-col gap-10">

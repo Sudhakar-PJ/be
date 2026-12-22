@@ -32,23 +32,31 @@ interface Backend {
   create?: (body: Record<string, unknown>) => Response | undefined;
 }
 
+/** A comma list filter: any of its values matches. */
+function oneOf(q: URLSearchParams, key: string, value: string): boolean {
+  const list = q.get(key);
+  return !list || list.split(",").includes(value);
+}
+
 function matches(t: Task, q: URLSearchParams): boolean {
-  const assignee = q.get("assignee");
-  const custom = q.get("customField");
+  const assignees = q.get("assignee")?.split(",");
+  const custom = q.get("customFieldAny");
   const search = q.get("search")?.toLowerCase();
   return (
-    (!q.get("status") || t.status === q.get("status")) &&
-    (!q.get("priority") || t.priority === q.get("priority")) &&
-    (!q.get("issueType") || t.issueType === q.get("issueType")) &&
-    (!assignee ||
-      (assignee === "unassigned"
-        ? t.assigneeId === null
-        : t.assigneeId === (assignee === "me" ? ME : assignee))) &&
+    oneOf(q, "status", t.status) &&
+    oneOf(q, "priority", t.priority) &&
+    oneOf(q, "issueType", t.issueType) &&
+    (!assignees ||
+      assignees.some((a) =>
+        a === "unassigned" ? t.assigneeId === null : t.assigneeId === (a === "me" ? ME : a),
+      )) &&
     (!search || t.title.toLowerCase().includes(search)) &&
+    // customFieldAny: any of a field's options, every field; a multi-select holding one.
     (!custom ||
-      Object.entries(JSON.parse(custom) as Record<string, unknown>).every(
-        ([k, v]) => JSON.stringify(t.customFieldValues[k]) === JSON.stringify(v),
-      ))
+      Object.entries(JSON.parse(custom) as Record<string, string[]>).every(([k, options]) => {
+        const value = t.customFieldValues[k];
+        return options.some((o) => (Array.isArray(value) ? value.includes(o) : value === o));
+      }))
   );
 }
 
@@ -99,7 +107,11 @@ function backend(
         status: "success",
         data: {
           items: all.slice(start, start + limit),
-          pageInfo: { hasNextPage: more, endCursor: more ? String(start + limit) : null },
+          pageInfo: {
+            hasNextPage: more,
+            endCursor: more ? String(start + limit) : null,
+            ...(q.get("includeTotal") === "true" ? { total: all.length } : {}),
+          },
         },
       });
     }),
@@ -133,6 +145,19 @@ function lastList(state: Backend): URLSearchParams {
 async function pick(user: ReturnType<typeof userEvent.setup>, filter: string, option: string) {
   await user.click(screen.getByRole("combobox", { name: filter }));
   await user.click(await screen.findByRole("option", { name: option }));
+}
+
+/** Ticks values in a multi-value filter's menu (it stays open), then closes it. */
+async function tick(
+  user: ReturnType<typeof userEvent.setup>,
+  filter: string,
+  ...options: string[]
+) {
+  await user.click(screen.getByRole("button", { name: new RegExp(`^${filter}:`) }));
+  for (const option of options) {
+    await user.click(await screen.findByRole("menuitemcheckbox", { name: option }));
+  }
+  await user.keyboard("{Escape}");
 }
 
 describe("task list", () => {
@@ -237,7 +262,7 @@ describe("task list", () => {
     const app = renderApp(tasksPath(state));
     await screen.findByText("Low one");
 
-    await pick(user, "Priority", "Urgent");
+    await tick(user, "Priority", "Urgent");
     await waitFor(() => {
       expect(screen.queryByText("Low one")).not.toBeInTheDocument();
     });
@@ -247,6 +272,95 @@ describe("task list", () => {
     await user.click(screen.getByRole("button", { name: "Remove filter: Priority: Urgent" }));
     expect(await screen.findByText("Low one")).toBeVisible();
     expect(app.location().search).toEqual({});
+  });
+
+  it("filters on several values at once, sent as a comma list", async () => {
+    const state = backend("MEMBER", {
+      tasks: [
+        task({ title: "Urgent one", priority: "URGENT" }),
+        task({ title: "High one", priority: "HIGH" }),
+        task({ title: "Low one", priority: "LOW" }),
+      ],
+    });
+    const user = userEvent.setup();
+    const app = renderApp(tasksPath(state));
+    await screen.findByText("Low one");
+
+    await tick(user, "Priority", "High", "Urgent");
+    await waitFor(() => {
+      expect(screen.queryByText("Low one")).not.toBeInTheDocument();
+    });
+    expect(screen.getByText("Urgent one")).toBeVisible();
+    expect(screen.getByText("High one")).toBeVisible();
+    // In the API's order, whatever the order they were ticked in.
+    expect(app.location().search).toEqual({ priority: "URGENT,HIGH" });
+    expect(lastList(state).get("priority")).toBe("URGENT,HIGH");
+    expect(screen.getByRole("button", { name: "Priority: Urgent, High" })).toBeVisible();
+
+    // One chip per value: removing one keeps the other.
+    await user.click(screen.getByRole("button", { name: "Remove filter: Priority: High" }));
+    await waitFor(() => {
+      expect(app.location().search).toEqual({ priority: "URGENT" });
+    });
+    expect(await screen.findByText("Urgent one")).toBeVisible();
+    expect(screen.queryByText("High one")).not.toBeInTheDocument();
+  });
+
+  it("reads several statuses from a shared link", async () => {
+    const state = backend("MEMBER", {
+      tasks: [
+        task({ title: "Doing", status: "IN_PROGRESS" }),
+        task({ title: "Reviewing", status: "IN_REVIEW" }),
+        task({ title: "Waiting", status: "TODO" }),
+      ],
+    });
+    renderApp(tasksPath(state, "status=IN_REVIEW,IN_PROGRESS,NOPE"));
+
+    expect(await screen.findByText("Doing")).toBeVisible();
+    expect(screen.getByText("Reviewing")).toBeVisible();
+    expect(screen.queryByText("Waiting")).not.toBeInTheDocument();
+    expect(lastList(state).get("status")).toBe("IN_PROGRESS,IN_REVIEW");
+  });
+
+  it("sorts from the menu, keeps the order in the URL, and offers board order for one status", async () => {
+    const state = backend("MEMBER", { tasks: [task({ title: "Sorted", status: "TODO" })] });
+    const user = userEvent.setup();
+    const app = renderApp(tasksPath(state));
+    await screen.findByText("Sorted");
+    expect(lastList(state).get("sort")).toBeNull();
+
+    await user.click(screen.getByRole("combobox", { name: "Sort" }));
+    expect(screen.queryByRole("option", { name: "Board order" })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole("option", { name: "Due date" }));
+    await waitFor(() => {
+      expect(lastList(state).get("sort")).toBe("dueDate");
+    });
+    expect(app.location().search).toEqual({ sort: "dueDate" });
+    // Not a filter: no chip, and "Clear all" leaves it.
+    expect(screen.queryByRole("group", { name: "Active filters" })).not.toBeInTheDocument();
+
+    await tick(user, "Status", "To do");
+    await pick(user, "Sort", "Board order");
+    await waitFor(() => {
+      expect(lastList(state).get("sort")).toBe("board");
+    });
+    expect(app.location().search).toEqual({ status: "TODO", sort: "board" });
+
+    // A second status: board order no longer applies, so the list goes back to newest first.
+    await tick(user, "Status", "Done");
+    await waitFor(() => {
+      expect(app.location().search).toEqual({ status: "TODO,DONE" });
+    });
+    expect(lastList(state).get("sort")).toBeNull();
+  });
+
+  it("says how many tasks match in all, not just the loaded ones", async () => {
+    const state = backend("MEMBER", {
+      tasks: Array.from({ length: 120 }, (_, i) => task({ title: `Row ${String(i)}` })),
+    });
+    renderApp(tasksPath(state));
+    expect(await screen.findByText("100 of 120 tasks. Scroll for more.")).toBeInTheDocument();
+    expect(screen.getByRole("table")).toHaveAttribute("aria-rowcount", "121");
   });
 
   it("searches once typing pauses, not on every keystroke", async () => {
@@ -265,6 +379,56 @@ describe("task list", () => {
     const searches = state.lists.slice(before).map((q) => q.get("search"));
     expect(searches).toEqual(["jwt"]);
     expect(app.location().search).toEqual({ q: "jwt" });
+  });
+
+  it("filters on several assignees at once, in the order picked, sent as a comma list", async () => {
+    const state = backend("MEMBER", {
+      tasks: [
+        task({ title: "Mine", assigneeId: ME }),
+        task({ title: "Dana's", assigneeId: DANA }),
+        task({ title: "Nobody's", assigneeId: null }),
+      ],
+    });
+    const user = userEvent.setup();
+    const app = renderApp(tasksPath(state));
+    await screen.findByText("Nobody's");
+
+    await tick(user, "Assignee", "Unassigned", "Me");
+    await waitFor(() => {
+      expect(screen.queryByText("Dana's")).not.toBeInTheDocument();
+    });
+    expect(screen.getByText("Mine")).toBeVisible();
+    expect(screen.getByText("Nobody's")).toBeVisible();
+    expect(app.location().search).toEqual({ assignee: "unassigned,me" });
+    expect(lastList(state).get("assignee")).toBe("unassigned,me");
+    expect(screen.getByRole("button", { name: "Assignee: Unassigned, Me" })).toBeVisible();
+
+    // One chip per person: removing one keeps the other.
+    await user.click(screen.getByRole("button", { name: "Remove filter: Assignee: Unassigned" }));
+    await waitFor(() => {
+      expect(app.location().search).toEqual({ assignee: "me" });
+    });
+    expect(screen.queryByText("Nobody's")).not.toBeInTheDocument();
+  });
+
+  it("reads an older single-assignee link, and keeps a former member chosen", async () => {
+    const gone = "0190c7e0-0000-7000-8000-0000000000ff";
+    const state = backend("MEMBER", {
+      tasks: [
+        task({ title: "Dana's", assigneeId: DANA }),
+        task({ title: "Old", assigneeId: gone }),
+      ],
+    });
+    renderApp(tasksPath(state, `assignee=${DANA},${gone}`));
+    expect(await screen.findByText("Old")).toBeVisible();
+    expect(screen.getByText("Dana's")).toBeVisible();
+    expect(
+      await screen.findByRole("button", { name: "Remove filter: Assignee: Dana Whitfield" }),
+    ).toBeVisible();
+    expect(lastList(state).get("assignee")).toBe(`${DANA},${gone}`);
+    expect(
+      screen.getByRole("button", { name: "Remove filter: Assignee: Former member" }),
+    ).toBeVisible();
   });
 
   it("filters on a custom field: a multi-select field matches tasks that include the option", async () => {
@@ -287,20 +451,76 @@ describe("task list", () => {
       ],
     });
     const user = userEvent.setup();
+    // An older link names one option per field: it reads as a list of one.
     renderApp(tasksPath(state, `cf=${encodeURIComponent(JSON.stringify({ tier: "gold" }))}`));
     expect(await screen.findByText("Staging gold")).toBeVisible();
-    expect(JSON.parse(lastList(state).get("customField") ?? "")).toEqual({ tier: "gold" });
+    expect(JSON.parse(lastList(state).get("customFieldAny") ?? "")).toEqual({ tier: ["gold"] });
+    expect(lastList(state).has("customField")).toBe(false);
     // Text fields aren't offered as filters: only fields with a fixed list of options.
-    expect(screen.queryByRole("combobox", { name: "Notes" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Notes:/ })).not.toBeInTheDocument();
 
-    await pick(user, "Environments", "production");
+    await tick(user, "Environments", "production");
     await waitFor(() => {
       expect(screen.queryByText("Staging gold")).not.toBeInTheDocument();
     });
-    expect(JSON.parse(lastList(state).get("customField") ?? "")).toEqual({
-      tier: "gold",
+    expect(JSON.parse(lastList(state).get("customFieldAny") ?? "")).toEqual({
+      tier: ["gold"],
       envs: ["production"],
     });
+  });
+
+  it("matches any of several options of one field, and every field", async () => {
+    const env = customField({
+      name: "Environments",
+      fieldKey: "envs",
+      fieldType: "MULTI_SELECT",
+      options: ["staging", "production", "dev"],
+    });
+    const tier = customField({
+      name: "Tier",
+      fieldKey: "tier",
+      options: ["gold", "silver", "free"],
+    });
+    const state = backend("MEMBER", {
+      fields: [env, tier],
+      tasks: [
+        task({ title: "Gold prod", customFieldValues: { envs: ["production"], tier: "gold" } }),
+        task({ title: "Silver dev", customFieldValues: { envs: ["dev"], tier: "silver" } }),
+        task({ title: "Free staging", customFieldValues: { envs: ["staging"], tier: "free" } }),
+      ],
+    });
+    const user = userEvent.setup();
+    const app = renderApp(tasksPath(state));
+    await screen.findByText("Free staging");
+
+    await tick(user, "Tier", "silver", "gold");
+    await waitFor(() => {
+      expect(screen.queryByText("Free staging")).not.toBeInTheDocument();
+    });
+    expect(screen.getByText("Gold prod")).toBeVisible();
+    expect(screen.getByText("Silver dev")).toBeVisible();
+    // In the field's order of options, whatever the order they were ticked in.
+    expect(app.location().search).toEqual({ cf: { tier: ["gold", "silver"] } });
+    expect(screen.getByRole("button", { name: "Tier: gold, silver" })).toBeVisible();
+
+    await tick(user, "Environments", "dev", "staging");
+    await waitFor(() => {
+      expect(screen.queryByText("Gold prod")).not.toBeInTheDocument();
+    });
+    expect(screen.getByText("Silver dev")).toBeVisible();
+    expect(JSON.parse(lastList(state).get("customFieldAny") ?? "")).toEqual({
+      tier: ["gold", "silver"],
+      envs: ["staging", "dev"],
+    });
+
+    // One chip per option; the field's filter goes with its last one.
+    await user.click(screen.getByRole("button", { name: "Remove filter: Tier: silver" }));
+    await waitFor(() => {
+      expect(screen.queryByText("Silver dev")).not.toBeInTheDocument();
+    });
+    await user.click(screen.getByRole("button", { name: "Remove filter: Tier: gold" }));
+    expect(await screen.findByText("Free staging")).toBeVisible();
+    expect(app.location().search).toEqual({ cf: { envs: ["staging", "dev"] } });
   });
 
   it("says when filters match nothing, and clears them", async () => {
@@ -367,7 +587,10 @@ describe("task list", () => {
       expect(state.lists).toHaveLength(2);
     });
     expect(lastList(state).get("cursor")).toBe("100");
-    expect(await screen.findByText("200 tasks so far. Scroll for more.")).toBeInTheDocument();
+    // The total comes with the first page only: counting costs the server a query.
+    expect(state.lists[0]?.get("includeTotal")).toBe("true");
+    expect(lastList(state).has("includeTotal")).toBe(false);
+    expect(await screen.findByText("200 of 250 tasks. Scroll for more.")).toBeInTheDocument();
     expect(rendered()).toBeLessThan(60);
     Object.defineProperty(window, "scrollY", { value: 0, configurable: true });
   });
@@ -396,12 +619,12 @@ describe("on a phone", () => {
 
     await screen.findByText("No tasks match these filters");
     // Folded away: out of view and out of the accessibility tree.
-    expect(screen.queryByRole("combobox", { name: "Priority" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Priority:/ })).not.toBeInTheDocument();
     const toggle = screen.getByRole("button", { name: "Filters (1)" });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     await user.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByRole("combobox", { name: "Priority" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Priority: High" })).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: "Clear filters" }));
     const row = (await screen.findByText("Small screen")).closest("tr");
@@ -510,6 +733,12 @@ describe("new task", () => {
     await user.type(within(dialog).getByLabelText("Title"), "Late idea");
     await user.click(within(dialog).getByRole("button", { name: "Create task" }));
     expect(await within(dialog).findByText(/archived while the form was open/)).toBeVisible();
+
+    // Closed, the page catches up: archived, and no New task any more.
+    state.project = { ...state.project, status: "ARCHIVED" };
+    await user.keyboard("{Escape}");
+    expect(await screen.findByText(/This project is archived/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "New task" })).not.toBeInTheDocument();
   });
 
   it("puts INVALID_ASSIGNEE on the assignee field", async () => {
@@ -534,7 +763,7 @@ describe("parseTaskSearch and toListQuery", () => {
         priority: "nope",
         type: "BUG",
         assignee: "0190c7e0-0000-7000-8000-0000000000d1",
-        cf: { tier: "gold", "Bad Key": "x", empty: "", n: 5 },
+        cf: { tier: "gold", envs: ["a", "", 3, "a", "b"], "Bad Key": "x", empty: "", n: 5 },
         extra: "ignored",
       }),
     ).toEqual({
@@ -542,15 +771,42 @@ describe("parseTaskSearch and toListQuery", () => {
       status: "DONE",
       type: "BUG",
       assignee: "0190c7e0-0000-7000-8000-0000000000d1",
-      cf: { tier: "gold" },
+      cf: { tier: ["gold"], envs: ["a", "b"] },
     });
+    expect(
+      parseTaskSearch({ assignee: `unassigned, me,bogus,${DANA.toUpperCase()},me` }).assignee,
+    ).toBe(`unassigned,me,${DANA}`);
     expect(parseTaskSearch({ cf: ["tier"], assignee: "anyone" })).toEqual({});
     expect(parseTaskSearch({ q: "x".repeat(500) }).q).toHaveLength(200);
   });
 
-  it("sends a multi-select filter as an array, a dropdown filter as a value", () => {
+  it("keeps several values in the API's order, once each, and the sort unless it's the default", () => {
     expect(
-      toListQuery({ type: "EPIC", cf: { envs: "prod", tier: "gold" } }, new Set(["envs"])),
-    ).toEqual({ issueType: "EPIC", customField: JSON.stringify({ envs: ["prod"], tier: "gold" }) });
+      parseTaskSearch({
+        status: "DONE,TODO,DONE,bogus",
+        priority: ["LOW", "URGENT"],
+        sort: "dueDate",
+      }),
+    ).toEqual({ status: "TODO,DONE", priority: "URGENT,LOW", sort: "dueDate" });
+    expect(parseTaskSearch({ status: ",,", sort: "newest" })).toEqual({});
+    expect(parseTaskSearch({ sort: "random" })).toEqual({});
+    expect(toListQuery({ status: "TODO,DONE", sort: "priority" })).toEqual({
+      status: "TODO,DONE",
+      sort: "priority",
+    });
+  });
+
+  it("sends custom field filters as customFieldAny and several assignees as a comma list", () => {
+    expect(
+      toListQuery({
+        type: "EPIC",
+        assignee: "me,unassigned",
+        cf: { envs: ["prod", "dev"], tier: ["gold"] },
+      }),
+    ).toEqual({
+      issueType: "EPIC",
+      assignee: "me,unassigned",
+      customFieldAny: JSON.stringify({ envs: ["prod", "dev"], tier: ["gold"] }),
+    });
   });
 });

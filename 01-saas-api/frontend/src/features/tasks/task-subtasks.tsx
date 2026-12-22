@@ -24,6 +24,7 @@ export type TaskLinkComponent = ComponentType<{
 const ADD_MESSAGES: Partial<Record<string, string>> = {
   INVALID_PARENT_ISSUE_TYPE: "A subtask can't have subtasks of its own.",
   PARENT_TASK_NOT_FOUND: "This task isn't available any more.",
+  PROJECT_ARCHIVED: "This project has been archived, so no tasks can be added to it.",
   VALIDATION_ERROR:
     "The subtask wasn't accepted. If the project has required custom fields, create it from the task list instead.",
 };

@@ -4,7 +4,6 @@ import { z } from "zod";
 
 import { FormRootError } from "@/components/forms/form-root-error";
 import { showToast } from "@/components/states/notify-problem";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -90,49 +89,6 @@ export function WorkspaceName({ workspace }: { workspace: CurrentWorkspace }) {
         </p>
         <FormRootError error={form.formState.errors.root?.server} problem={rename.error} />
       </form>
-    </section>
-  );
-}
-
-const POLICIES = [
-  {
-    key: "enforce2fa",
-    label: "Two-factor authentication",
-    on: "Required: members without an authenticator app can't open the workspace.",
-    off: "Not required.",
-  },
-  {
-    key: "ssoRequired",
-    label: "Single sign-on",
-    on: "Required: members sign in with the company's identity provider.",
-    off: "Not required: members can sign in with a password.",
-  },
-] as const;
-
-/** Read-only: the API has no way to change them yet. */
-export function SecurityPolicies({ workspace }: { workspace: CurrentWorkspace }) {
-  return (
-    <section aria-labelledby="security-heading" className="flex flex-col gap-3">
-      <h2 id="security-heading" className="text-base font-semibold">
-        Security
-      </h2>
-      <dl className="divide-y rounded-lg border">
-        {POLICIES.map((policy) => {
-          const on = workspace[policy.key];
-          return (
-            <div key={policy.key} className="flex flex-wrap items-start gap-x-3 gap-y-1 p-3">
-              <dt className="min-w-0 flex-1 text-sm font-medium">{policy.label}</dt>
-              <dd className="contents">
-                <Badge variant={on ? "default" : "outline"}>{on ? "On" : "Off"}</Badge>
-                <p className="w-full text-sm text-muted-foreground">
-                  {on ? policy.on : policy.off}
-                </p>
-              </dd>
-            </div>
-          );
-        })}
-      </dl>
-      <p className="text-xs text-muted-foreground">These can't be changed in the app yet.</p>
     </section>
   );
 }

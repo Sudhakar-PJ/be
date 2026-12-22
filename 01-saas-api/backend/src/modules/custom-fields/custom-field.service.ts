@@ -157,17 +157,18 @@ export class CustomFieldService {
 
   async deleteDefinition(tenantId: string, id: string, actorId: string | null): Promise<void> {
     const deleted = await withTenantTransaction(tenantId, async (client) => {
-      const ok = await this.repo.delete(tenantId, id, client);
-      if (ok) {
+      const removed = await this.repo.delete(tenantId, id, client);
+      if (removed) {
         await auditService.recordInTransaction(client, {
           tenantId,
           actorId,
           action: "custom_field.deleted",
           resourceType: "custom_field",
           resourceId: id,
+          payload: { fieldName: removed.name, fieldKey: removed.fieldKey },
         });
       }
-      return ok;
+      return removed !== null;
     });
     outboxRelayService.kick();
     if (!deleted) {

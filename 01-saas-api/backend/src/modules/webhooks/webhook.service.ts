@@ -27,6 +27,22 @@ import { encryptSecret } from "../../lib/envelope-encryption";
 export const WEBHOOK_SECRET_PREFIX = "whsec_";
 
 /**
+ * The webhook URL as the audit log (and the app log) keeps it: origin and path only.
+ * Receivers often take a credential in the URL (`https://user:pass@host/...` or
+ * `?token=...`), and the audit log is readable by every admin and kept for good, so the
+ * userinfo, query string and fragment are dropped. A URL that doesn't parse (it can't: it
+ * was validated on create) is not recorded.
+ */
+export function auditSafeWebhookUrl(raw: string): string | null {
+  try {
+    const url = new URL(raw);
+    return `${url.origin}${url.pathname}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Generates a cryptographically secure 256-bit secret for HMAC-SHA256 signing.
  */
 export function generateWebhookSecret(): string {
@@ -109,7 +125,7 @@ export class WebhookService {
         action: "webhook.created",
         resourceType: "webhook",
         resourceId: subscriptionId,
-        payload: { url: input.url, events: input.events },
+        payload: { url: auditSafeWebhookUrl(input.url), events: input.events },
       });
       return created;
     });
@@ -120,7 +136,7 @@ export class WebhookService {
         subscriptionId,
         tenantId,
         userId,
-        url: input.url,
+        url: auditSafeWebhookUrl(input.url),
         events: input.events,
       },
       "Webhook subscription created successfully",
@@ -188,7 +204,10 @@ export class WebhookService {
           action: "webhook.updated",
           resourceType: "webhook",
           resourceId: id,
-          payload: { updates: input },
+          payload: {
+            updates:
+              input.url === undefined ? input : { ...input, url: auditSafeWebhookUrl(input.url) },
+          },
         });
       }
       return row;
@@ -263,9 +282,10 @@ export class WebhookService {
           action: "webhook.deleted",
           resourceType: "webhook",
           resourceId: id,
+          payload: { url: auditSafeWebhookUrl(removed.url) },
         });
       }
-      return removed;
+      return removed !== null;
     });
     outboxRelayService.kick();
 

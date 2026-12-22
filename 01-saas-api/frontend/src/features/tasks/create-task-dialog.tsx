@@ -1,4 +1,5 @@
-import { lazy, Suspense, useState, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
 
 import {
   Dialog,
@@ -9,6 +10,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
+import { qk } from "@/lib/api/query-keys";
 import type { Project } from "@/lib/api/responses";
 
 // The form (and react-hook-form with it) loads when the dialog is first wanted, not with the
@@ -27,8 +29,20 @@ export function CreateTaskDialog({
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const queryClient = useQueryClient();
+  // The project was archived while the form was open (PROJECT_ARCHIVED). The form says so;
+  // once it's closed, the project is loaded again, so the page shows it archived and stops
+  // offering New task. Not before: that would take the dialog away mid-sentence.
+  const archived = useRef(false);
+  const onOpenChange = (next: boolean) => {
+    setOpen(next);
+    if (!next && archived.current) {
+      archived.current = false;
+      void queryClient.invalidateQueries({ queryKey: qk.project(workspaceId, project.id) });
+    }
+  };
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogTrigger asChild onPointerEnter={preloadForm} onFocus={preloadForm}>
         {children}
       </DialogTrigger>
@@ -60,6 +74,9 @@ export function CreateTaskDialog({
               project={project}
               onDone={() => {
                 setOpen(false);
+              }}
+              onArchived={() => {
+                archived.current = true;
               }}
             />
           </Suspense>

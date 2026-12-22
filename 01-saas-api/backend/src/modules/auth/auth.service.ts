@@ -15,7 +15,7 @@ import {
   verifyPassword,
 } from "../../lib/crypto";
 import { authTokenAad, encryptSecret } from "../../lib/envelope-encryption";
-import { revokeAllAccessTokensForUser } from "../../lib/revocation";
+import { revokeAllAccessTokensForUser, revokeSessionAccessTokens } from "../../lib/revocation";
 import {
   type AuthResponse,
   type LoginInput,
@@ -38,7 +38,7 @@ import {
 import { authTokenRepository, AuthTokenType } from "./auth-token.repository";
 import { mfaService } from "./mfa.service";
 import { mfaRepository } from "./mfa.repository";
-import { toUserProfileResponse } from "../users/user.service";
+import { buildUserProfile } from "../users/user.service";
 import { type UserProfileResponse } from "../users/user.schema";
 
 const DUMMY_ARGON2_HASH =
@@ -378,6 +378,7 @@ export class AuthService {
 
       // Execute the Nuclear Option: revoke all sessions in this family
       await sessionRepository.revokeFamily(session.family_id, session.user_id);
+      await revokeSessionAccessTokens([session.family_id]);
       await securityEventService.record({
         userId: session.user_id,
         eventType: "auth.refresh_token_reuse_detected",
@@ -431,6 +432,7 @@ export class AuthService {
       );
 
       await sessionRepository.revokeFamily(session.family_id, session.user_id);
+      await revokeSessionAccessTokens([session.family_id]);
       await securityEventService.record({
         userId: session.user_id,
         eventType: "auth.refresh_token_reuse_detected",
@@ -457,7 +459,7 @@ export class AuthService {
     return {
       accessToken,
       rawRefreshToken: newRawToken,
-      user: toUserProfileResponse(user, await mfaRepository.isTotpEnabled(user.id)),
+      user: await buildUserProfile(user),
     };
   }
 

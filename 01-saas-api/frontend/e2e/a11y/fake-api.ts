@@ -28,6 +28,8 @@ const me = {
   createdAt: AT,
   hasPassword: true,
   mfaEnabled: false,
+  backupCodesRemaining: null,
+  pendingEmail: null,
 };
 const workspace = {
   id: W,
@@ -121,7 +123,27 @@ export async function fakeApi(page: Page, { signedIn }: { signedIn: boolean }) {
     if (path === "/auth/verify-email") return ok({});
     if (method !== "GET") return ok({});
 
+    // Both SSO buttons, so the scan covers them on the sign-in and sign-up pages.
+    if (path === "/auth/oidc") return ok({ providers: ["google", "microsoft"] });
     if (path === "/users/me") return ok({ user: me });
+    if (path === "/users/me/sessions") {
+      const session = (id: string, current: boolean, userAgent: string | null) => ({
+        id,
+        userAgent,
+        ipAddress: "203.0.113.7",
+        deviceName: null,
+        lastActiveAt: AT,
+        createdAt: AT,
+        expiresAt: "2027-01-01T00:00:00.000Z",
+        current,
+      });
+      return ok({
+        sessions: [
+          session("s1", true, "Mozilla/5.0 (Windows NT 10.0) Chrome/131.0 Safari/537.36"),
+          session("s2", false, null),
+        ],
+      });
+    }
     if (path === "/users/me/security-events") {
       return ok({
         events: [
@@ -168,6 +190,37 @@ export async function fakeApi(page: Page, { signedIn }: { signedIn: boolean }) {
         ],
       });
     }
+    if (path === `/tenants/${W}/audit-logs`) {
+      return ok({
+        items: [
+          {
+            id: "l1",
+            seq: 2,
+            action: "member.role_changed",
+            actorType: "user",
+            actor: { id: ME, fullName: "Priya Raman", email: "priya@example.com" },
+            resourceType: "member",
+            resourceId: DANA,
+            payload: { from: "ADMIN", to: "MEMBER" },
+            ipAddress: null,
+            createdAt: AT,
+          },
+          {
+            id: "l2",
+            seq: 1,
+            action: "pat.created",
+            actorType: "pat",
+            actor: { id: DANA, fullName: "Dana Whitfield", email: "dana@example.com" },
+            resourceType: "pat",
+            resourceId: "k1",
+            payload: { name: "Nightly sync" },
+            ipAddress: null,
+            createdAt: AT,
+          },
+        ],
+        pageInfo: { hasNextPage: true, endCursor: "c1" },
+      });
+    }
     if (path === "/projects") return ok({ projects: [project], pageInfo: page0 });
     if (path === `/projects/${P}`) return ok({ project });
     if (path === `/projects/${P}/members`) {
@@ -192,6 +245,14 @@ export async function fakeApi(page: Page, { signedIn }: { signedIn: boolean }) {
       });
     }
     if (path === "/tasks") return ok({ items: tasks, pageInfo: page0 });
+    if (path === "/tasks/board") {
+      return ok({
+        columns: STATUSES.map((status) => {
+          const items = tasks.filter((t) => t.status === status);
+          return { status, items, pageInfo: { ...page0, total: items.length } };
+        }),
+      });
+    }
     if (path === `/tasks/${T}`) return ok({ task: tasks[0] });
     if (path.endsWith("/subtasks")) {
       return ok({
@@ -261,10 +322,17 @@ export async function fakeApi(page: Page, { signedIn }: { signedIn: boolean }) {
             entityType: "TASK",
             title: "Old spike",
             projectId: P,
+            projectKey: "API",
+            projectName: "Platform API",
+            taskNumber: 9,
+            parentTaskId: null,
+            parentTaskNumber: null,
+            parentTaskTitle: null,
             deletedAt: AT,
             expiresAt: "2026-12-31T10:00:00.000Z",
           },
         ],
+        pageInfo: page0,
       });
     }
     return problem(404, "NOT_FOUND");

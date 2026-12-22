@@ -46,6 +46,16 @@ describe("unwrap", () => {
       correlationId: "0190c7e0-0000-7000-8000-000000000000",
       errors: [{ field: "body.title", message: "Required" }],
     });
+    expect(p.extensions).toEqual({});
+  });
+
+  it("keeps extension members apart from the standard ones", async () => {
+    server.use(
+      http.get("*/api/v1/users/me", () =>
+        problem(409, "POLICY_WOULD_LOCK_YOU_OUT", { detail: "Sign in with SSO", reason: "sso" }),
+      ),
+    );
+    expect((await failure()).extensions).toEqual({ reason: "sso" });
   });
 
   it("reads Retry-After from the headers", async () => {

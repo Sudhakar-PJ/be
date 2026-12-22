@@ -388,13 +388,14 @@ export class WebhookRepository {
   }
 
   /**
-   * Permanently deletes a webhook subscription strictly within tenant scope.
+   * Permanently deletes a webhook subscription strictly within tenant scope. Returns the
+   * deleted subscription's URL, or null when there was none.
    */
-  async delete(tenantId: string, id: string, client?: PoolClient): Promise<boolean> {
-    const run = async (c: PoolClient): Promise<boolean> => {
-      const sql = `DELETE FROM webhook_subscriptions WHERE id = $1 AND tenant_id = $2;`;
-      const result = await c.query(sql, [id, tenantId]);
-      return (result.rowCount ?? 0) > 0;
+  async delete(tenantId: string, id: string, client?: PoolClient): Promise<{ url: string } | null> {
+    const run = async (c: PoolClient): Promise<{ url: string } | null> => {
+      const sql = `DELETE FROM webhook_subscriptions WHERE id = $1 AND tenant_id = $2 RETURNING url;`;
+      const result = await c.query<{ url: string }>(sql, [id, tenantId]);
+      return result.rows[0] ?? null;
     };
 
     return client ? run(client) : withTenantTransaction(tenantId, run);

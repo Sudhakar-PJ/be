@@ -48,6 +48,7 @@ export function TaskTable({
   hasNextPage,
   isFetchingNextPage,
   fetchNextPage,
+  total,
   openTaskId,
 }: {
   tasks: Task[];
@@ -56,6 +57,8 @@ export function TaskTable({
   hasNextPage: boolean;
   isFetchingNextPage: boolean;
   fetchNextPage: () => unknown;
+  /** The whole list's size, when the API counted it. */
+  total?: number | undefined;
   /** The task open in the side sheet: its row is marked. */
   openTaskId?: string | undefined;
 }) {
@@ -113,7 +116,7 @@ export function TaskTable({
           -1 means more pages are still to load. */}
       <table
         className="w-full table-fixed text-[13px]"
-        aria-rowcount={hasNextPage ? -1 : tasks.length + 1}
+        aria-rowcount={!hasNextPage ? tasks.length + 1 : total !== undefined ? total + 1 : -1}
       >
         <TableHeader className="sticky top-0 z-10 bg-background">
           <TableRow className="hover:bg-transparent" aria-rowindex={1}>
@@ -179,7 +182,11 @@ export function TaskTable({
             Loading more tasks…
           </>
         ) : hasNextPage ? (
-          `${tasks.length.toLocaleString()} tasks so far. Scroll for more.`
+          total !== undefined ? (
+            `${tasks.length.toLocaleString()} of ${total.toLocaleString()} tasks. Scroll for more.`
+          ) : (
+            `${tasks.length.toLocaleString()} tasks so far. Scroll for more.`
+          )
         ) : (
           `${tasks.length.toLocaleString()} ${tasks.length === 1 ? "task" : "tasks"}`
         )}

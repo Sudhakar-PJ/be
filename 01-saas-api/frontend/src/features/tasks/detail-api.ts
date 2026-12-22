@@ -14,7 +14,6 @@ import {
   activityPageResponse,
   readBody,
   relationResponse,
-  relationsResponse,
   subtasksResponse,
   taskResponse,
   tasksPageResponse,
@@ -23,6 +22,8 @@ import {
   type TaskRelation,
 } from "@/lib/api/responses";
 import type { IssueType, TaskPriority, TaskStatus } from "@/lib/api/types";
+
+import { listedRelationsResponse } from "./schemas";
 
 type Options<TData, TVars> = Omit<
   UseMutationOptions<TData, ApiProblem, TVars>,
@@ -204,7 +205,7 @@ export function useRelations(workspaceId: string, taskId: string) {
     queryKey: qk.taskPart(workspaceId, taskId, "relations"),
     queryFn: async ({ signal }) =>
       readBody(
-        relationsResponse,
+        listedRelationsResponse,
         await unwrap<unknown>(
           api.GET("/api/v1/tasks/{id}/relations", {
             params: { header: tenant(workspaceId), path: { id: taskId } },

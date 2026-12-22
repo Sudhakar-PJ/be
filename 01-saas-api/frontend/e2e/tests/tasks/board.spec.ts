@@ -26,6 +26,11 @@ async function drag(page: Page, title: string, to: string) {
   await page.mouse.down();
   await page.mouse.move(from.x + from.width / 2 + 20, from.y + from.height / 2, { steps: 4 });
   await page.mouse.move(target.x + target.width / 2, target.y + 80, { steps: 12 });
+  // dnd-kit auto-scrolls the board during a drag, so the column may have moved since it was
+  // measured (once the drop landed on the next column, Canceled). Measure again and settle.
+  const settled = await column(page, to).boundingBox();
+  if (!settled) throw new Error("target column left the screen");
+  await page.mouse.move(settled.x + settled.width / 2, settled.y + 80, { steps: 4 });
   await page.mouse.up();
 }
 
@@ -96,5 +101,48 @@ test.describe("Task board", () => {
     await expect(column(page, "In review").getByText("Parent with a subtask")).toBeVisible();
     await expect(column(page, "Done").getByText("Parent with a subtask")).toBeHidden();
     expect((await getTask(owner, workspaceId, parent)).status).toBe("IN_REVIEW");
+  });
+
+  test("reorders a column by keyboard, and the order survives a reload", async ({
+    page,
+  }, testInfo) => {
+    const owner = newAccount("board-order", testInfo.workerIndex);
+    await signUp(owner);
+    const workspaceId = await createWorkspace(owner, "Harbor Labs");
+    const projectId = await seedProject(owner, workspaceId, { name: "Platform API", key: "API" }, [
+      { title: "Alpha", status: "TODO" },
+      { title: "Bravo", status: "TODO" },
+      { title: "Charlie", status: "TODO" },
+    ]);
+
+    await page.goto("/login");
+    await page.getByLabel("Email", { exact: true }).fill(owner.email);
+    await page.getByLabel("Password", { exact: true }).fill(owner.password);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.getByRole("heading", { name: "Harbor Labs" })).toBeVisible({
+      timeout: AUTH_MS,
+    });
+
+    await page.goto(`/w/${workspaceId}/projects/${projectId}/board`);
+    const todo = column(page, "To do");
+    await expect(todo.getByRole("link")).toHaveCount(3);
+    const before = await todo.getByRole("link").allTextContents();
+    const last = before[2] ?? "";
+    // The bottom card goes to the top.
+    const expected = [last, ...before.slice(0, 2)];
+
+    await page.getByRole("link", { name: last, exact: true }).focus();
+    await page.keyboard.press("Space");
+    await expect(page.getByText("Over To do.")).toBeAttached();
+    await page.keyboard.press("ArrowUp");
+    await expect(page.getByText("Position 2 of 3 in To do.")).toBeAttached();
+    await page.keyboard.press("ArrowUp");
+    await expect(page.getByText("Position 1 of 3 in To do.")).toBeAttached();
+    await page.keyboard.press("Space");
+    await expect(todo.getByRole("link")).toHaveText(expected);
+    await expect(page.getByRole("link", { name: last, exact: true })).toBeFocused();
+
+    await page.reload();
+    await expect(column(page, "To do").getByRole("link")).toHaveText(expected);
   });
 });

@@ -226,8 +226,11 @@ export class AuthController {
   }
 
   async disableTotp(req: Request, res: Response): Promise<void> {
-    const { password, code } = req.body as { password: string; code: string };
-    await mfaService.disableTotp(req.user!.id, password, code);
+    // `password` (not `currentPassword`) for compatibility; SSO-only accounts leave it out
+    // and must have signed in recently instead.
+    const { password, code } = req.body as { password?: string; code: string };
+    await assertRecentlyAuthenticated(req, password);
+    await mfaService.disableTotp(req.user!.id, code);
     res.status(200).json({ status: "success", message: "TOTP MFA disabled successfully." });
   }
 
@@ -254,6 +257,16 @@ export class AuthController {
         user: result.user,
         accessToken: result.accessToken,
       },
+    });
+  }
+
+  /** Public: which SSO buttons the sign-in page should show. Config only, no lookups. */
+  oidcProviders(_req: Request, res: Response): void {
+    // Changes only with a deploy; a short cache spares a request on every sign-in page view.
+    res.setHeader("Cache-Control", "public, max-age=300");
+    res.status(200).json({
+      status: "success",
+      data: { providers: oidcService.listProviders() },
     });
   }
 

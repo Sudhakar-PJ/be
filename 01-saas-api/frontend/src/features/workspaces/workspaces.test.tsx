@@ -286,6 +286,8 @@ describe("wire format", () => {
       avatarUrl: null,
       enforce2fa: false,
       ssoRequired: false,
+      allowedSsoDomains: [],
+      membersCanCreateTokens: true,
       createdAt: HARBOR.createdAt,
       updatedAt: HARBOR.updatedAt,
       role: "OWNER",

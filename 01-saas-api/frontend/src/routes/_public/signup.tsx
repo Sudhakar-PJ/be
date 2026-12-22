@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 
 import { AuthPage } from "@/features/auth/auth-page";
 import { SignupForm } from "@/features/auth/signup-form";
+import { SsoButtons } from "@/features/auth/sso-buttons";
 import { TextLink } from "@/features/auth/text-link";
 
 export const Route = createFileRoute("/_public/signup")({
@@ -28,6 +29,7 @@ function Signup() {
       }
     >
       <SignupForm returnTo={returnTo} />
+      <SsoButtons returnTo={returnTo} />
     </AuthPage>
   );
 }

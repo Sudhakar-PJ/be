@@ -72,7 +72,13 @@ describe("Changing the account email", { timeout: 30000 }, () => {
     const first = await requestChange({ newEmail, currentPassword: password });
     expect(first.status).toBe(202);
     expect(first.body.data).toEqual({ pendingEmail: newEmail });
-    await waitFor(() => sent("email-change-confirm", newEmail).length === 1);
+    // Wait for both of this request's emails before clearing, or a late notice to the old
+    // address would be counted with the second request's.
+    await waitFor(
+      () =>
+        sent("email-change-confirm", newEmail).length === 1 &&
+        sent("email-change-notice", oldEmail).length === 1,
+    );
     const staleToken = sent("email-change-confirm", newEmail)[0]!.payload.token as string;
 
     // Asking again cancels the first link.
@@ -95,6 +101,8 @@ describe("Changing the account email", { timeout: 30000 }, () => {
       .get("/api/v1/users/me")
       .set("Authorization", `Bearer ${token}`);
     expect(before.body.data.user.email).toBe(oldEmail);
+    // The profile says which address is waiting, so any device can show it.
+    expect(before.body.data.user.pendingEmail).toBe(newEmail);
 
     const stale = await request(app)
       .post("/api/v1/auth/email-change/confirm")
@@ -129,6 +137,10 @@ describe("Changing the account email", { timeout: 30000 }, () => {
       (await request(app).post("/api/v1/auth/login").send({ email: oldEmail, password })).status,
     ).toBe(401);
     token = login.body.data.accessToken as string;
+    const after = await request(app)
+      .get("/api/v1/users/me")
+      .set("Authorization", `Bearer ${token}`);
+    expect(after.body.data.user.pendingEmail).toBeNull();
 
     const events = await request(app)
       .get("/api/v1/users/me/security-events")

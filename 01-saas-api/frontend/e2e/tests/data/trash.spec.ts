@@ -27,6 +27,8 @@ test.describe("Trash and export", () => {
     await page.goto(`/w/${workspaceId}/settings/trash`);
     const trash = page.getByRole("list", { name: "Trash" });
     await expect(trash.getByText("Fix the login bug")).toBeVisible();
+    await expect(trash.getByText("API-1", { exact: true })).toBeVisible();
+    await expect(trash.getByText("Task in Platform API")).toBeVisible();
 
     // 3. Restore Fix the login bug.
     await trash.getByRole("button", { name: "Restore Fix the login bug" }).click();

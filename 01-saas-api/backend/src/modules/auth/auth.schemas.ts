@@ -107,9 +107,10 @@ export const enableTotpSchema = z.object({
   }),
 });
 
+/** SSO-only accounts leave out `password`: a recent sign-in counts instead (REAUTH_REQUIRED). */
 export const disableTotpSchema = z.object({
   body: z.object({
-    password: z.string().min(1, "Password is required"),
+    password: currentPasswordField,
     code: z
       .string()
       .trim()

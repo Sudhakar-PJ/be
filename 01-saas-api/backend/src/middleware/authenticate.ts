@@ -10,7 +10,7 @@ import { redis } from "../config/redis";
 import { authTokenDenylistHitsTotal } from "../metrics/auth.metrics";
 import { authenticatedRateLimiter } from "./rate-limiter";
 import { cacheAside, patCacheKey } from "../lib/cache";
-import { userRevokedBeforeKey } from "../lib/revocation";
+import { sessionRevokedKey, userRevokedBeforeKey } from "../lib/revocation";
 
 interface PatLookupRow {
   id: string;
@@ -156,11 +156,14 @@ async function authenticateJwt(token: string, req: Request): Promise<void> {
   const decoded = verifyAccessToken(token);
 
   // Always check the per-user "revoke everything before T" marker; check the per-token
-  // jti denylist too when the token carries a jti.
+  // jti denylist and the signed-out-session (sid) denylist too when the token carries them.
   {
-    const denylistKeys = decoded.jti
-      ? [`denylist:jwt:${decoded.jti}`, userRevokedBeforeKey(decoded.sub)]
-      : [userRevokedBeforeKey(decoded.sub)];
+    const sid = typeof decoded.sid === "string" ? decoded.sid : undefined;
+    const denylistKeys = [
+      userRevokedBeforeKey(decoded.sub),
+      ...(decoded.jti ? [`denylist:jwt:${decoded.jti}`] : []),
+      ...(sid ? [sessionRevokedKey(sid)] : []),
+    ];
 
     let results: (string | null)[];
     try {
@@ -176,15 +179,16 @@ async function authenticateJwt(token: string, req: Request): Promise<void> {
       );
     }
 
-    const jtiRevoked = decoded.jti ? results[0] !== null : false;
-    const userBeforeRaw = decoded.jti ? results[1] : results[0];
+    const userBeforeRaw = results[0];
+    // Every key after the first is a plain "revoked" marker (jti or sid).
+    const markerRevoked = results.slice(1).some((value) => value !== null && value !== undefined);
     const tokenIssuedMs = decoded.issuedAtMs ?? decoded.iat * 1000;
     const userRevoked =
       userBeforeRaw !== null &&
       userBeforeRaw !== undefined &&
       tokenIssuedMs <= Number(userBeforeRaw);
 
-    if (jtiRevoked || userRevoked) {
+    if (markerRevoked || userRevoked) {
       authTokenDenylistHitsTotal.inc();
       throw new UnauthorizedError("Access token has been revoked", "TOKEN_REVOKED");
     }

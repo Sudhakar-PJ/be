@@ -238,6 +238,7 @@ describe("sign in with two-step verification", () => {
     ["MFA_TOKEN_EXPIRED", "Sign-in timed out. Enter your password again."],
     ["INVALID_MFA_TOKEN", "Sign-in timed out. Enter your password again."],
     ["MFA_TOKEN_USED", "That sign-in attempt was already used. Enter your password again."],
+    ["MFA_NOT_ENABLED", "Two-step verification was turned off for this account. Sign in again."],
   ])("%s: back to the password, saying why, email kept", async (code, message) => {
     signedOut();
     mfaRequired();
@@ -275,6 +276,27 @@ describe("sign in with two-step verification", () => {
         "Too many incorrect codes for this account. Wait 15 minutes, then sign in again.",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("RATE_LIMIT_EXCEEDED: says when to try again, and keeps the step", async () => {
+    signedOut();
+    mfaRequired();
+    server.use(
+      http.post("*/api/v1/auth/mfa/verify", () =>
+        problem(429, "RATE_LIMIT_EXCEEDED", { headers: { "Retry-After": "42" } }),
+      ),
+    );
+    const user = userEvent.setup();
+    renderApp("/login");
+
+    await fillLogin(user);
+    await screen.findByLabelText("Authentication code");
+    await user.keyboard("123456");
+
+    expect(
+      await screen.findByText("Too many requests. Try again in 42 seconds."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Two-step verification" })).toBeInTheDocument();
   });
 
   it("MFA_UNAVAILABLE: try again later, and it didn't count", async () => {

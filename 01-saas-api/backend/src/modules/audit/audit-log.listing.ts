@@ -1,6 +1,40 @@
 import { z } from "zod";
 import { withTenantTransaction } from "../../config/database";
-import { BadRequestError } from "../../lib/apiError";
+import { BadRequestError, ValidationError } from "../../lib/apiError";
+
+/**
+ * One action or several: `action=task.,project.deleted`. Each is
+ * exact (`task.created`) or a prefix ending in a dot (`task.`); an entry matching any is listed.
+ */
+const actionList = z
+  .union([z.string(), z.array(z.string())])
+  .transform((raw) =>
+    (Array.isArray(raw) ? raw : [raw])
+      .flatMap((part) => part.split(","))
+      .map((part) => part.trim())
+      .filter((part) => part.length > 0),
+  )
+  .pipe(
+    z
+      .array(
+        z
+          .string()
+          .max(100)
+          .regex(/^[a-z0-9_.]+$/, "Letters, digits, underscores and dots only"),
+      )
+      .min(1)
+      .max(20, "At most 20 actions"),
+  )
+  .transform((list) => [...new Set(list)]);
+
+/** A moment (`2026-12-01T09:30:00+05:30`) or a day (`2026-12-01`, read as midnight UTC). */
+const instant = z.union([
+  z.string().datetime({ offset: true }),
+  z
+    .string()
+    .date()
+    .transform((day) => `${day}T00:00:00Z`),
+]);
 
 /**
  * GET /tenants/:id/audit-logs: the workspace's audit trail for its admins and owners,
@@ -14,16 +48,14 @@ export const listAuditLogsSchema = z.object({
   query: z.object({
     cursor: z.string().max(500).optional(),
     limit: z.coerce.number().int().min(1).max(100).default(50),
-    /** Exact (`task.created`), or a prefix ending in a dot (`task.`). */
-    action: z
-      .string()
-      .trim()
-      .max(100)
-      .regex(/^[a-z0-9_.]+$/, "Letters, digits, underscores and dots only")
-      .optional(),
+    action: actionList.optional(),
     actorId: z.string().uuid("Invalid actor ID").optional(),
     resourceType: z.string().trim().max(50).optional(),
     resourceId: z.string().trim().max(255).optional(),
+    /** Entries at or after this moment. */
+    from: instant.optional(),
+    /** Entries before this moment (exclusive). */
+    to: instant.optional(),
   }),
 });
 
@@ -67,20 +99,41 @@ function decodeAuditCursor(raw: string): AuditCursor {
 }
 
 export async function listAuditLogs(tenantId: string, query: ListAuditLogsQuery) {
+  if (query.from && query.to && Date.parse(query.from) >= Date.parse(query.to)) {
+    throw new ValidationError("The request payload failed schema validation", [
+      { field: "query.to", message: "to must be after from" },
+    ]);
+  }
   const cursor = query.cursor ? decodeAuditCursor(query.cursor) : undefined;
   const conditions = ["a.tenant_id = $1"];
   const values: unknown[] = [tenantId];
   let i = 2;
 
   if (query.action) {
-    if (query.action.endsWith(".")) {
-      // `_` is a LIKE wildcard: escape it so `custom_field.` matches only itself.
-      conditions.push(`a.action LIKE $${i++} ESCAPE '\\'`);
-      values.push(`${query.action.replace(/_/g, "\\_")}%`);
-    } else {
-      conditions.push(`a.action = $${i++}`);
-      values.push(query.action);
+    const exact = query.action.filter((a) => !a.endsWith("."));
+    // `_` is a LIKE wildcard: escape it (backslash, LIKE's default escape) so `custom_field.`
+    // matches only itself.
+    const prefixes = query.action
+      .filter((a) => a.endsWith("."))
+      .map((a) => `${a.replace(/_/g, "\\_")}%`);
+    const anyOf: string[] = [];
+    if (exact.length > 0) {
+      anyOf.push(`a.action = ANY($${i++}::text[])`);
+      values.push(exact);
     }
+    if (prefixes.length > 0) {
+      anyOf.push(`a.action LIKE ANY($${i++}::text[])`);
+      values.push(prefixes);
+    }
+    conditions.push(`(${anyOf.join(" OR ")})`);
+  }
+  if (query.from) {
+    conditions.push(`a.created_at >= $${i++}::timestamptz`);
+    values.push(query.from);
+  }
+  if (query.to) {
+    conditions.push(`a.created_at < $${i++}::timestamptz`);
+    values.push(query.to);
   }
   if (query.actorId) {
     conditions.push(`a.actor_id = $${i++}`);

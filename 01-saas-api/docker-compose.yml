@@ -98,6 +98,30 @@ services:
     networks:
       - saas-network
 
+  # 2a. Local development PostgreSQL (backend/.env points here since 2026-12-22, when work
+  # moved off Neon). Opt-in via the "dev" profile: `docker compose --profile dev up -d
+  # postgres-dev redis`. Data persists in a named volume. Bound to localhost only.
+  postgres-dev:
+    image: postgres:18-alpine
+    container_name: saas-postgres-dev
+    restart: unless-stopped
+    profiles: ["dev"]
+    ports:
+      - "127.0.0.1:5432:5432"
+    environment:
+      - POSTGRES_USER=saas_owner
+      - POSTGRES_PASSWORD=saas_owner_local
+      - POSTGRES_DB=saas_dev
+    volumes:
+      - postgres-dev-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U saas_owner -d saas_dev"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+    networks:
+      - saas-network
+
   # 2b. Disposable PostgreSQL for integration tests (backend/.env.test points here).
   # Opt-in via the "test" profile: `docker compose up -d postgres-test redis`.
   # Data lives in tmpfs, so it is wiped on every container restart (re-run migrate:test:up).
@@ -228,3 +252,4 @@ networks:
 
 volumes:
   redis-data:
+  postgres-dev-data:

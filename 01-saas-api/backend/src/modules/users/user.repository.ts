@@ -14,6 +14,15 @@ export interface UserRecord {
   updated_at: Date;
 }
 
+/** Account state shown alongside the profile (two-step verification, pending email). */
+export interface UserAccountStatus {
+  mfaEnabled: boolean;
+  /** Unused backup codes; null while two-step verification is off. */
+  backupCodesRemaining: number | null;
+  /** The address of an unexpired, unused email-change link, if any. */
+  pendingEmail: string | null;
+}
+
 export interface CreateUserInput {
   id: string;
   email: string;
@@ -50,6 +59,40 @@ export class UserRepository {
     const db = client ?? pool;
     const result = await db.query<UserRecord>(query, [id]);
     return result.rows[0] ?? null;
+  }
+
+  /**
+   * Two-step verification state and any pending email change, in one round trip.
+   */
+  async getAccountStatus(userId: string, client?: PoolClient): Promise<UserAccountStatus> {
+    const db = client ?? pool;
+    const result = await db.query<{
+      mfa_enabled: boolean;
+      backup_codes_remaining: number;
+      pending_email: string | null;
+    }>(
+      `SELECT
+         COALESCE(
+           (SELECT totp_enabled FROM user_mfa_settings WHERE user_id = $1), FALSE
+         ) AS mfa_enabled,
+         (SELECT COUNT(*)::int FROM user_backup_codes
+          WHERE user_id = $1 AND used_at IS NULL) AS backup_codes_remaining,
+         (SELECT new_email FROM auth_tokens
+          WHERE user_id = $1
+            AND type = 'EMAIL_CHANGE'
+            AND used_at IS NULL
+            AND expires_at > CURRENT_TIMESTAMP
+          ORDER BY created_at DESC
+          LIMIT 1) AS pending_email;`,
+      [userId],
+    );
+    const row = result.rows[0];
+    const mfaEnabled = row?.mfa_enabled === true;
+    return {
+      mfaEnabled,
+      backupCodesRemaining: mfaEnabled ? (row?.backup_codes_remaining ?? 0) : null,
+      pendingEmail: row?.pending_email ?? null,
+    };
   }
 
   /**

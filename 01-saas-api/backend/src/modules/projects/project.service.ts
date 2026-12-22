@@ -283,6 +283,7 @@ export class ProjectService {
         action: "project.deleted",
         resourceType: "project",
         resourceId: projectId,
+        payload: { projectName: deleted.name, projectKey: deleted.key },
       });
     });
 
@@ -376,6 +377,7 @@ export class ProjectService {
           action: status === "ARCHIVED" ? "project.archived" : "project.unarchived",
           resourceType: "project",
           resourceId: projectId,
+          payload: { projectName: row.name, projectKey: row.key },
         });
       }
       return row;

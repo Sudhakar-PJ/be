@@ -42,6 +42,10 @@ export interface CreateSessionInput {
 const SESSION_COLUMNS = `id, user_id, token_hash, family_id, is_revoked, expires_at, user_agent, ip_address,
   created_at, updated_at, auth_method, mfa_verified, authenticated_at`;
 
+function toRevoked(rows: { family_id: string }[]): { count: number; familyIds: string[] } {
+  return { count: rows.length, familyIds: [...new Set(rows.map((row) => row.family_id))] };
+}
+
 export class SessionRepository {
   /**
    * Looks up a session by the SHA-256 hash of its refresh token.
@@ -180,19 +184,26 @@ export class SessionRepository {
     return result.rows;
   }
 
+  /**
+   * Revokes one of the user's active sessions. Returns its family id (the access token's
+   * `sid`), so the caller can deny the access tokens minted for it, or null when there was
+   * no such active session.
+   */
   async revokeByIdForUser(
     sessionId: string,
     userId: string,
     client?: PoolClient,
-  ): Promise<boolean> {
+  ): Promise<{ familyId: string } | null> {
     const db = client ?? pool;
-    const result = await db.query(
+    const result = await db.query<{ family_id: string }>(
       `UPDATE sessions
        SET is_revoked = TRUE, updated_at = CURRENT_TIMESTAMP
-       WHERE id = $1 AND user_id = $2 AND is_revoked = FALSE;`,
+       WHERE id = $1 AND user_id = $2 AND is_revoked = FALSE
+       RETURNING family_id;`,
       [sessionId, userId],
     );
-    return (result.rowCount ?? 0) > 0;
+    const row = result.rows[0];
+    return row ? { familyId: row.family_id } : null;
   }
 
   /**
@@ -204,35 +215,38 @@ export class SessionRepository {
     userId: string,
     keep: { familyId?: string; tokenHash?: string },
     client?: PoolClient,
-  ): Promise<number> {
+  ): Promise<{ count: number; familyIds: string[] }> {
     const db = client ?? pool;
     if (keep.familyId) {
-      const result = await db.query(
+      const result = await db.query<{ family_id: string }>(
         `UPDATE sessions
          SET is_revoked = TRUE, updated_at = CURRENT_TIMESTAMP
-         WHERE user_id = $1 AND is_revoked = FALSE AND family_id <> $2;`,
+         WHERE user_id = $1 AND is_revoked = FALSE AND family_id <> $2
+         RETURNING family_id;`,
         [userId, keep.familyId],
       );
-      return result.rowCount ?? 0;
+      return toRevoked(result.rows);
     }
     const currentTokenHash = keep.tokenHash;
     if (currentTokenHash) {
-      const result = await db.query(
+      const result = await db.query<{ family_id: string }>(
         `UPDATE sessions
          SET is_revoked = TRUE, updated_at = CURRENT_TIMESTAMP
-         WHERE user_id = $1 AND is_revoked = FALSE AND token_hash <> $2;`,
+         WHERE user_id = $1 AND is_revoked = FALSE AND token_hash <> $2
+         RETURNING family_id;`,
         [userId, currentTokenHash],
       );
-      return result.rowCount ?? 0;
+      return toRevoked(result.rows);
     }
 
-    const result = await db.query(
+    const result = await db.query<{ family_id: string }>(
       `UPDATE sessions
        SET is_revoked = TRUE, updated_at = CURRENT_TIMESTAMP
-       WHERE user_id = $1 AND is_revoked = FALSE;`,
+       WHERE user_id = $1 AND is_revoked = FALSE
+       RETURNING family_id;`,
       [userId],
     );
-    return result.rowCount ?? 0;
+    return toRevoked(result.rows);
   }
 }
 

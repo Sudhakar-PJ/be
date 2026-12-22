@@ -29,6 +29,7 @@ export const BoardCard = memo(function BoardCard({
   selected,
   instructionsId,
   refocus,
+  drop,
   ...props
 }: CardProps & {
   canMove: boolean;
@@ -36,6 +37,8 @@ export const BoardCard = memo(function BoardCard({
   instructionsId: string;
   /** The task whose card takes focus when it appears (after a keyboard move). */
   refocus: RefObject<string | null>;
+  /** A dragged card would drop just above (or under) this one: a line shows where. */
+  drop?: "before" | "after" | undefined;
 }) {
   const { setNodeRef, setActivatorNodeRef, listeners, isDragging } = useDraggable({
     id: props.task.id,
@@ -57,13 +60,20 @@ export const BoardCard = memo(function BoardCard({
     <li
       ref={setNodeRef}
       {...(canMove ? listeners : {})}
+      data-task-id={id}
       data-selected={selected || undefined}
+      data-drop={drop}
       className={cn(
         card,
         canMove && "cursor-grab",
         selected && "border-primary bg-accent",
         // State indication while its copy follows the pointer.
         isDragging && "opacity-40",
+        // The drop line sits in the gap between cards (6px), so nothing shifts under it.
+        drop &&
+          "before:pointer-events-none before:absolute before:inset-x-0 before:h-0.5 before:rounded-full before:bg-primary",
+        drop === "before" && "before:-top-[5px]",
+        drop === "after" && "before:-bottom-[5px]",
       )}
     >
       <CardBody

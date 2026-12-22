@@ -227,6 +227,35 @@ export function getTask(
 }
 
 /**
+ * Waits until the workspace's audit log holds every one of `actions` (the outbox writes entries
+ * a moment after the request). Signs in once and polls the API, so a page that shows the log
+ * can be opened once instead of reloaded: each reload refreshes the session, and with several
+ * workers on one IP the refreshes run into the credential rate limit.
+ */
+export function waitForAuditActions(
+  account: Account,
+  workspaceId: string,
+  actions: string[],
+  timeoutMs = 20_000,
+): Promise<void> {
+  return withApi(account, async (api) => {
+    const headers = await signIn(api, account);
+    const deadline = Date.now() + timeoutMs;
+    let seen: string[] = [];
+    while (Date.now() < deadline) {
+      const res = await api.get(`/api/v1/tenants/${workspaceId}/audit-logs`, { headers });
+      expect(res.ok(), await res.text()).toBeTruthy();
+      const body = (await res.json()) as { data: { items: { action: string }[] } };
+      seen = body.data.items.map((item) => item.action);
+      if (actions.every((action) => seen.includes(action))) break;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    await api.post("/api/v1/auth/logout", { headers });
+    expect(seen, "audit log actions").toEqual(expect.arrayContaining(actions));
+  });
+}
+
+/**
  * Makes `member` (signed up and verified) a member of `owner`'s workspace with `role`: the
  * owner invites, and the member accepts with the emailed link (local stack only).
  */

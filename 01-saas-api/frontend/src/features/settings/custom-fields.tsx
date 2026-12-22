@@ -1,4 +1,4 @@
-import { PlusIcon, Trash2Icon } from "lucide-react";
+import { PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useRef, useState } from "react";
 
 import { FormRootError } from "@/components/forms/form-root-error";
@@ -23,11 +23,13 @@ import type { CustomField } from "@/lib/api/responses";
 
 import { useAllCustomFields, useDeleteCustomField } from "./api";
 import { CreateFieldDialog } from "./create-field-dialog";
+import { EditFieldDialog } from "./edit-field-dialog";
 import { FIELD_TYPE_LABEL } from "./labels";
 
 export function CustomFields({ workspaceId }: { workspaceId: string }) {
   const fields = useAllCustomFields(workspaceId);
   const [deleting, setDeleting] = useState<CustomField | null>(null);
+  const [editing, setEditing] = useState<CustomField | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
 
   // Workspace-wide first, then each project's own, in the order they were made.
@@ -83,6 +85,7 @@ export function CustomFields({ workspaceId }: { workspaceId: string }) {
                   workspaceId={workspaceId}
                   projectId={projectId}
                   fields={list}
+                  onEdit={setEditing}
                   onDelete={setDeleting}
                 />
               ),
@@ -90,6 +93,13 @@ export function CustomFields({ workspaceId }: { workspaceId: string }) {
         </div>
       )}
 
+      <EditFieldDialog
+        workspaceId={workspaceId}
+        field={editing}
+        onClose={() => {
+          setEditing(null);
+        }}
+      />
       <DeleteFieldDialog
         workspaceId={workspaceId}
         field={deleting}
@@ -107,11 +117,13 @@ function FieldGroup({
   workspaceId,
   projectId,
   fields,
+  onEdit,
   onDelete,
 }: {
   workspaceId: string;
   projectId: string | null;
   fields: CustomField[];
+  onEdit: (field: CustomField) => void;
   onDelete: (field: CustomField) => void;
 }) {
   const headingId = `fields-${projectId ?? "all"}`;
@@ -126,8 +138,8 @@ function FieldGroup({
       </h3>
       <ul aria-labelledby={headingId} className="divide-y rounded-lg border">
         {fields.map((field) => (
-          <li key={field.id} className="flex items-start gap-3 p-3">
-            <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <li key={field.id} className="flex items-start gap-1 p-3">
+            <div className="me-2 flex min-w-0 flex-1 flex-col gap-1">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span className="min-w-0 text-sm font-medium break-words">{field.name}</span>
                 <span className="rounded-sm bg-muted px-1.5 py-0.5 font-mono text-xs wrap-anywhere">
@@ -140,6 +152,16 @@ function FieldGroup({
                 {field.options?.length ? `: ${optionsPreview(field.options)}` : null}
               </p>
             </div>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={`Edit field ${field.name}`}
+              onClick={() => {
+                onEdit(field);
+              }}
+            >
+              <PencilIcon />
+            </Button>
             <Button
               variant="ghost"
               size="icon"

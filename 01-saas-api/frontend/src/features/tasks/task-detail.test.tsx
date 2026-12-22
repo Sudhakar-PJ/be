@@ -32,6 +32,10 @@ interface Backend {
   relations: TaskRelation[];
   patches: Patch[];
   restored: string[];
+  /** IDs of single tasks fetched (GET /tasks/:id). */
+  reads: string[];
+  /** Tasks in other projects that relations can point at. */
+  elsewhere: Map<string, Task & { projectKey: string }>;
   patch?: (body: Record<string, unknown>) => Response | undefined;
   relate?: () => Response | undefined;
 }
@@ -50,6 +54,8 @@ function backend(
     relations: [],
     patches: [],
     restored: [],
+    reads: [],
+    elsewhere: new Map(),
   };
   const children = (id: string) => [...state.tasks.values()].filter((t) => t.parentTaskId === id);
   server.use(
@@ -89,6 +95,7 @@ function backend(
       });
     }),
     http.get("*/api/v1/tasks/:id", ({ params }) => {
+      state.reads.push(params.id as string);
       const t = state.tasks.get(params.id as string);
       if (!t) return problem(404, "TASK_NOT_FOUND");
       return HttpResponse.json({ status: "success", data: { task: t } });
@@ -137,13 +144,32 @@ function backend(
         },
       });
     }),
+    // Like the API: each relation brings the task at its other end.
     http.get("*/api/v1/tasks/:id/relations", ({ params }) =>
       HttpResponse.json({
         status: "success",
         data: {
-          relations: state.relations.filter(
-            (r) => r.sourceTaskId === params.id || r.targetTaskId === params.id,
-          ),
+          relations: state.relations
+            .filter((r) => r.sourceTaskId === params.id || r.targetTaskId === params.id)
+            .map((r) => {
+              const otherId = r.sourceTaskId === params.id ? r.targetTaskId : r.sourceTaskId;
+              const here = state.tasks.get(otherId);
+              const there = state.elsewhere.get(otherId);
+              const other = here ? { ...here, projectKey: PROJECT.key } : there;
+              return other
+                ? {
+                    ...r,
+                    otherTask: {
+                      id: other.id,
+                      number: other.number,
+                      title: other.title,
+                      status: other.status,
+                      projectId: other.projectId,
+                      projectKey: other.projectKey,
+                    },
+                  }
+                : r;
+            }),
         },
       }),
     ),
@@ -430,6 +456,52 @@ describe("task detail", () => {
     expect(await within(links).findByRole("alert")).toHaveTextContent(
       "That would make a loop of blocking tasks",
     );
+  });
+
+  it("shows linked tasks from the relation list itself, without fetching each one", async () => {
+    const t = task({ title: "Rotate keys", number: 1 });
+    const blocker = task({ title: "Webhook retries", number: 2 });
+    const OTHER_PROJECT = "0190c7e0-0000-7000-8000-0000000000f2";
+    const away = {
+      ...task({ title: "Billing export", number: 40, projectId: OTHER_PROJECT }),
+      projectKey: "BIL",
+    };
+    const state = backend("MEMBER", [t, blocker]);
+    state.elsewhere.set(away.id, away);
+    state.relations.push(
+      {
+        id: crypto.randomUUID(),
+        sourceTaskId: blocker.id,
+        targetTaskId: t.id,
+        relationType: "BLOCKS",
+        createdBy: ME,
+        createdAt: "2026-12-01T10:00:00.000Z",
+      },
+      {
+        id: crypto.randomUUID(),
+        sourceTaskId: t.id,
+        targetTaskId: away.id,
+        relationType: "RELATES_TO",
+        createdBy: ME,
+        createdAt: "2026-12-01T10:00:00.000Z",
+      },
+    );
+    renderApp(pagePath(t.id));
+
+    const links = await screen.findByRole("region", { name: "Linked tasks" });
+    const [first, second] = await within(links).findAllByRole("listitem");
+    expect(first).toHaveTextContent("Blocked by");
+    expect(first).toHaveTextContent("API-2");
+    expect(
+      within(first as HTMLElement).getByRole("link", { name: "Webhook retries" }),
+    ).toBeVisible();
+    // Another project's task: its own key, and it opens on its own page there.
+    expect(second).toHaveTextContent("BIL-40");
+    expect(
+      within(second as HTMLElement).getByRole("link", { name: "Billing export" }),
+    ).toHaveAttribute("href", `/w/${W}/projects/${OTHER_PROJECT}/tasks/${away.id}`);
+    // Only the open task itself was fetched.
+    expect(new Set(state.reads)).toEqual(new Set([t.id]));
   });
 
   it("is read-only for viewers", async () => {

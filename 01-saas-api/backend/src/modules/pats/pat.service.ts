@@ -178,7 +178,11 @@ export class PatService {
           action: "pat.revoked",
           resourceType: "pat",
           resourceId: patId,
-          payload: { ownerId: record.user_id, tokenPreview: record.token_preview },
+          payload: {
+            ownerId: record.user_id,
+            tokenPreview: record.token_preview,
+            tokenName: record.name,
+          },
         });
       }
     });

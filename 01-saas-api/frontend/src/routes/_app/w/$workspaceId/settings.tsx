@@ -125,6 +125,9 @@ function SettingsNav({
           <Link to="/w/$workspaceId/settings/trash" params={{ workspaceId }} className={tab}>
             Trash
           </Link>
+          <Link to="/w/$workspaceId/settings/audit" params={{ workspaceId }} className={tab}>
+            Audit log
+          </Link>
         </>
       )}
       {own && (

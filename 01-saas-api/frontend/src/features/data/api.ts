@@ -1,10 +1,16 @@
-import { useMutation, useQuery, type UseMutationOptions } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, type UseMutationOptions } from "@tanstack/react-query";
 import { useRouteContext } from "@tanstack/react-router";
 
 import { unwrap } from "@/lib/api/client";
 import type { ApiProblem } from "@/lib/api/problem";
 import { qk } from "@/lib/api/query-keys";
-import { readBody, trashResponse, type TrashItem } from "@/lib/api/responses";
+import {
+  readBody,
+  restoreResponse,
+  trashPageResponse,
+  type RestoredItem,
+  type TrashItem,
+} from "@/lib/api/responses";
 
 type Options<TData, TVars> = Omit<
   UseMutationOptions<TData, ApiProblem, TVars>,
@@ -17,43 +23,54 @@ function useRoot() {
 
 const tenant = (workspaceId: string) => ({ "X-Tenant-ID": workspaceId });
 
-/** Owners and admins. The API sends at most 100 items and has no paging. */
-export const TRASH_LIMIT = 100;
+/** Owners and admins. Newest deletion first, in pages of this many. */
+export const TRASH_PAGE = 50;
 
 export function useTrash(workspaceId: string) {
   const { api } = useRoot();
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: qk.trash(workspaceId),
-    queryFn: async ({ signal }) =>
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam, signal }) =>
       readBody(
-        trashResponse,
+        trashPageResponse,
         await unwrap<unknown>(
-          api.GET("/api/v1/trash", { params: { header: tenant(workspaceId) }, signal }),
+          api.GET("/api/v1/trash", {
+            params: {
+              header: tenant(workspaceId),
+              query: { limit: TRASH_PAGE, ...(pageParam ? { cursor: pageParam } : {}) },
+            },
+            signal,
+          }),
         ),
-      ).data.items,
+      ).data,
+    getNextPageParam: (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),
   });
 }
 
 /**
  * Restores a project (with the tasks deleted along with it) or a task (with its subtasks).
  * Everything that lists projects or tasks may have changed, so the workspace's lists refetch.
+ * `key`: restore a project under a new key, when another project took its old one (its tasks
+ * keep their numbers and take the new key). Resolves to the item under its resulting key.
  */
-/** `key`: a project restored under a new key, when another project took its old one. */
 export function useRestore(
   workspaceId: string,
-  options: Options<void, TrashItem & { key?: string }>,
+  options: Options<RestoredItem, TrashItem & { key?: string }>,
 ) {
   const { api, queryClient } = useRoot();
   return useMutation({
     ...options,
-    mutationFn: async ({ key, ...item }) => {
-      await unwrap(
-        api.POST("/api/v1/trash/{id}/restore", {
-          params: { header: tenant(workspaceId), path: { id: item.id } },
-          ...(key ? { body: { key } } : {}),
-        }),
-      );
-    },
+    mutationFn: async ({ key, ...item }) =>
+      readBody(
+        restoreResponse,
+        await unwrap<unknown>(
+          api.POST("/api/v1/trash/{id}/restore", {
+            params: { header: tenant(workspaceId), path: { id: item.id } },
+            ...(key ? { body: { key } } : {}),
+          }),
+        ),
+      ).data.restored,
     onSuccess: async (...args) => {
       const item = args[1];
       await Promise.all(

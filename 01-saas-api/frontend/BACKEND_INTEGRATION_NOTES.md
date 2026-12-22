@@ -48,6 +48,42 @@ This file covers behaviour the spec doesn't spell out.
   is replaced with a server-generated UUIDv7 and returned in `X-Correlation-ID`.
   Always read the ID from the response, never assume yours was kept.
 
+### 2a. Changes from the gap fixes of 2026-12-22 (evening)
+
+- **Multi-value query params are comma lists only.** Express runs `hpp()`, so `?x=a&x=b`
+  reaches handlers as `b`. Applies to task filters, the audit-log `action` filter and
+  `assignee`.
+- **Problem bodies may carry extension members.** `ApiProblem.extensions` holds them. Today:
+  `reason` on `POLICY_WOULD_LOCK_YOU_OUT` (`2fa` | `sso` | `domain`).
+- **`UserProfile`** (`/users/me`, its PATCH, and the refresh answer) has `pendingEmail` (the
+  address of an unexpired email-change link, or null) and `backupCodesRemaining` (null while
+  two-step is off).
+- **`POST /auth/mfa/totp/disable`:** password accounts send `password`. SSO-only accounts send
+  only `code`, and get `REAUTH_REQUIRED` when their sign-in is over 10 minutes old (show
+  `SignInAgain`). A password account that leaves the password out now gets 403
+  `REAUTH_REQUIRED`, not 400.
+- **Access tokens die with their session:** signing out one session, signing out the others,
+  and refresh-token reuse all deny the affected access tokens at once (Redis
+  `denylist:sid:<family>`, matched on the JWT `sid`).
+- **`GET /tasks` and `/tasks/board`:** `assignee` takes a comma list of `me`, `unassigned` and
+  user ids (max 50). `customFieldAny={"field":["a","b"]}` (JSON) matches any option within a
+  field and every field across fields (GIN index, migration 036). The app sends
+  `customFieldAny` for every custom-field filter; the old `customField` still works.
+- **`GET /tenants/{id}/audit-logs`:** `action` is a comma list (exact, or a prefix ending in
+  `.`); `from` is inclusive and `to` exclusive (ISO date-time with offset, or a date read as
+  UTC midnight). The UI sends local-day bounds.
+- **Audit payloads name their subject:** `taskKey`/`title` (task deleted, restored),
+  `taskKey`/`otherTaskKey`/`otherTitle` (relations), `projectName`/`projectKey` (project
+  deleted, archived, unarchived, restored), `fieldName`/`fieldKey` (custom field deleted),
+  `tokenName` (token revoked), `url` (webhook created, updated, deleted). Webhook URLs are
+  stored as origin + path only: no userinfo, query or fragment. Older entries lack these
+  fields, so the display falls back to its old wording.
+- **Trash:** items carry `parentTaskNumber`/`parentTaskTitle` whether or not the parent is in
+  the trash; the parent's key is `projectKey-parentTaskNumber`. `POST /trash/{id}/restore`
+  answers `{ restored: { id, entityType, title, projectKey, taskNumber, taskKey } }`.
+- **Custom field options** are unique ignoring case and surrounding spaces, on create (new)
+  and PATCH.
+
 ## 3. Sessions and tokens
 
 - **Access token**: RS256 JWT in the JSON body of login/refresh/verify-MFA/SSO
@@ -149,15 +185,23 @@ These endpoints need **`currentPassword`** in the body when the account has a pa
 - Other callback failures: `OIDC_INVALID_STATE` (expired/replayed: restart),
   `OIDC_EMAIL_NOT_VERIFIED` (the provider account's email isn't verified),
   `OIDC_PROVIDER_NOT_CONFIGURED`.
-- ⚠ **Open backend item**: the IdP redirect URI currently points at the API
-  (`{OIDC_REDIRECT_BASE_URL}/api/v1/auth/oidc/:provider/callback`), and the callback
-  answers with **JSON**, not a redirect back to the app. Before building SSO in the
-  frontend, settle one of these:
-  1. register a frontend route as the redirect URI, have that page call the API callback
-     with `fetch(..., { credentials: "include" })` and pass `code` and `state` through; or
-  2. change the backend callback to set the cookie and redirect to the frontend.
-  Option 1 needs a backend change so the configured redirect URI (sent to the token
-  endpoint) matches the frontend route.
+- **Providers:** `GET /auth/oidc` (public, not on the credential rate limiter, cacheable
+  5 minutes) returns `{ providers: string[] }`, the configured ones. The sign-in and sign-up
+  pages show a "Continue with …" button for each provider the app knows (google, microsoft);
+  none while it loads or if it fails.
+- **Callback (settled 2026-12-22):** with `OIDC_CALLBACK_REDIRECT=true` the API callback
+  303s to `${APP_BASE_URL}/sso/callback` with the outcome in the fragment:
+  `#status=signed-in` (the app refreshes to start the session; the profile comes with the
+  refresh), `#mfaToken=…` (the §5 step, on that page) or `#error=CODE` (shown on
+  `/login?ssoError=CODE`). The app strips the fragment at once. `returnTo` survives the round
+  trip in sessionStorage (a path only, checked again when read).
+- `OIDC_REDIRECT_BASE_URL` must be on the same site as the app's `/api` proxy, or the
+  `oidc_state` cookie (set through the app origin) doesn't reach the callback
+  (`OIDC_STATE_MISMATCH`) and the refresh cookie doesn't reach the app. Locally the defaults
+  work (cookies ignore the port).
+- To check in a real browser before production: the refresh cookie is `SameSite=Strict` and is
+  set on the 303 that follows the provider's cross-site redirect. If a browser drops it, the
+  user sees the `SSO_NO_SESSION` message.
 - A user who signs in with SSO on an account that someone registered with a password but
   never verified takes it over: that password is deleted and every other session is
   revoked. No UI is needed; just don't be surprised by it.

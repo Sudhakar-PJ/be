@@ -172,18 +172,26 @@ export class TaskRelationRepository {
     taskId: string,
     relationId: string,
     client?: PoolClient,
-  ): Promise<boolean> {
-    const run = async (c: PoolClient): Promise<boolean> => {
+  ): Promise<{ sourceTaskId: string; targetTaskId: string } | null> {
+    const run = async (
+      c: PoolClient,
+    ): Promise<{ sourceTaskId: string; targetTaskId: string } | null> => {
       const sql = `
         DELETE FROM task_relations
         WHERE tenant_id = $1 AND id = $2 AND (source_task_id = $3 OR target_task_id = $3)
           -- the caller must be able to see the task (RLS) and it must not be trashed
           AND EXISTS (
             SELECT 1 FROM tasks WHERE tenant_id = $1 AND id = $3 AND deleted_at IS NULL
-          );
+          )
+        RETURNING source_task_id, target_task_id;
       `;
-      const result = await c.query(sql, [tenantId, relationId, taskId]);
-      return (result.rowCount ?? 0) > 0;
+      const result = await c.query<{ source_task_id: string; target_task_id: string }>(sql, [
+        tenantId,
+        relationId,
+        taskId,
+      ]);
+      const row = result.rows[0];
+      return row ? { sourceTaskId: row.source_task_id, targetTaskId: row.target_task_id } : null;
     };
 
     return client ? run(client) : withTenantTransaction(tenantId, run);

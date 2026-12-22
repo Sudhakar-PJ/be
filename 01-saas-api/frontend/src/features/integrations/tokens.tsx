@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { PlusIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
@@ -22,6 +23,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { useMe } from "@/features/account/me";
 import { useWorkspaceMembers } from "@/features/projects/api";
 import { useCurrentWorkspace } from "@/features/workspaces/use-current-workspace";
+import { qk } from "@/lib/api/query-keys";
 import type { Pat } from "@/lib/api/responses";
 
 import { CreateTokenDialog } from "./create-token-dialog";
@@ -32,6 +34,9 @@ const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 const date = (iso: string) => day.format(new Date(iso));
 const isPast = (iso: string | null) => iso !== null && new Date(iso).getTime() <= Date.now();
 
+const POLICY_NOTE =
+  "This workspace's owners allow only owners and admins to make access tokens. Your tokens keep working, and you can still revoke them.";
+
 export function AccessTokens({ workspaceId }: { workspaceId: string }) {
   const pats = usePats(workspaceId);
   const members = useWorkspaceMembers(workspaceId);
@@ -39,8 +44,14 @@ export function AccessTokens({ workspaceId }: { workspaceId: string }) {
   // Owners and admins see everyone's tokens; members only their own (the API filters).
   const workspace = useCurrentWorkspace();
   const admin = !!workspace?.can.admin;
+  const queryClient = useQueryClient();
+  // Set when the API refused a create because of the policy, before the refetch says so.
+  const [refused, setRefused] = useState(false);
   // Viewers can't make tokens (a token can't do more than its maker), only revoke their own.
-  const canCreate = !!workspace?.can.edit;
+  const canEdit = !!workspace?.can.edit;
+  // Owners can keep tokens to owners and admins (the workspace's security policy).
+  const membersBlocked = canEdit && !admin && (!workspace.membersCanCreateTokens || refused);
+  const canCreate = canEdit && !membersBlocked;
   // The raw token of the one just created: component state only, dropped on "Done".
   const [secret, setSecret] = useState<string | null>(null);
   const [revoking, setRevoking] = useState<Pat | null>(null);
@@ -72,7 +83,17 @@ export function AccessTokens({ workspaceId }: { workspaceId: string }) {
           </p>
         </div>
         {canCreate && (
-          <CreateTokenDialog workspaceId={workspaceId} admin={admin} reveal={setSecret}>
+          <CreateTokenDialog
+            workspaceId={workspaceId}
+            admin={admin}
+            reveal={setSecret}
+            onPolicyRefused={() => {
+              setRefused(true);
+              void queryClient.invalidateQueries({ queryKey: qk.workspaces() });
+              // "New token" is gone; the cache reaches React on the next tick.
+              setTimeout(() => heading.current?.focus());
+            }}
+          >
             <Button ref={newButton}>
               <PlusIcon data-icon="inline-start" />
               New token
@@ -81,6 +102,9 @@ export function AccessTokens({ workspaceId }: { workspaceId: string }) {
         )}
       </div>
 
+      {membersBlocked && rows.length > 0 && (
+        <p className="text-sm text-muted-foreground">{POLICY_NOTE}</p>
+      )}
       {pats.isPending ? (
         <Skeleton className="h-32 w-full" />
       ) : pats.isError ? (
@@ -92,7 +116,9 @@ export function AccessTokens({ workspaceId }: { workspaceId: string }) {
             <EmptyDescription>
               {canCreate
                 ? "Make one when a script or another app needs to reach this workspace."
-                : "Viewers can't make access tokens. Ask an owner for a member role if a script needs one."}
+                : membersBlocked
+                  ? POLICY_NOTE
+                  : "Viewers can't make access tokens. Ask an owner for a member role if a script needs one."}
             </EmptyDescription>
           </EmptyHeader>
         </Empty>

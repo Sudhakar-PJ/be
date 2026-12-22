@@ -63,6 +63,10 @@ export interface UserProfileResponse {
   hasPassword: boolean;
   /** TOTP turned on (set up and confirmed with a code). */
   mfaEnabled: boolean;
+  /** Unused backup codes left; null while two-step verification is off. */
+  backupCodesRemaining: number | null;
+  /** New address waiting for its confirmation link to be used; null when none. */
+  pendingEmail: string | null;
 }
 
 export interface SessionSummaryResponse {

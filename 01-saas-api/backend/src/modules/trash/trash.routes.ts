@@ -21,8 +21,28 @@ export interface TrashItem {
   taskNumber: number | null;
   /** Tasks only: the parent, which may be in the trash too. */
   parentTaskId: string | null;
+  /**
+   * Tasks only: the parent's number and title, trashed or not, so a parent outside the trash
+   * can be named (with projectKey: WEB-7; a subtask shares its parent's project).
+   */
+  parentTaskNumber: number | null;
+  parentTaskTitle: string | null;
   deletedAt: string;
   expiresAt: string;
+}
+
+/** What POST /trash/:id/restore answers: the item as it is now, under its resulting key. */
+export interface RestoredItem {
+  id: string;
+  entityType: "PROJECT" | "TASK";
+  /** The project's name or the task's title. */
+  title: string;
+  /** A project's key after the restore (the new one if it was restored under a new key); a task's project's key. */
+  projectKey: string;
+  /** Tasks only (null for projects). */
+  taskNumber: number | null;
+  /** Tasks only: projectKey-taskNumber, such as WEB-7. */
+  taskKey: string | null;
 }
 
 interface TrashCursor {
@@ -75,6 +95,8 @@ trashRouter.get(
             p.name AS project_name,
             NULL::int AS task_number,
             NULL::uuid AS parent_task_id,
+            NULL::int AS parent_task_number,
+            NULL::text AS parent_task_title,
             p.deleted_at,
             to_char(p.deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS deleted_at_cursor,
             p.deleted_at + INTERVAL '30 days' AS expires_at
@@ -92,11 +114,15 @@ trashRouter.get(
             p.name AS project_name,
             t.number AS task_number,
             t.parent_task_id,
+            parent.number AS parent_task_number,
+            parent.title AS parent_task_title,
             t.deleted_at,
             to_char(t.deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS deleted_at_cursor,
             t.deleted_at + INTERVAL '30 days' AS expires_at
           FROM tasks t
           JOIN projects p ON p.tenant_id = t.tenant_id AND p.id = t.project_id
+          LEFT JOIN tasks parent
+            ON parent.tenant_id = t.tenant_id AND parent.id = t.parent_task_id
           WHERE t.tenant_id = $1
             AND t.deleted_at IS NOT NULL
             AND t.deleted_at >= NOW() - INTERVAL '30 days'
@@ -114,6 +140,8 @@ trashRouter.get(
         project_name: string;
         task_number: number | null;
         parent_task_id: string | null;
+        parent_task_number: number | null;
+        parent_task_title: string | null;
         deleted_at: Date;
         deleted_at_cursor: string;
         expires_at: Date;
@@ -131,6 +159,8 @@ trashRouter.get(
         projectName: r.project_name,
         taskNumber: r.task_number,
         parentTaskId: r.parent_task_id,
+        parentTaskNumber: r.parent_task_number,
+        parentTaskTitle: r.parent_task_title,
         deletedAt: r.deleted_at.toISOString(),
         expiresAt: r.expires_at.toISOString(),
       }));
@@ -168,8 +198,13 @@ trashRouter.post(
 
     const restored = await withTenantTransaction(tenantId, async (client) => {
       // 1. Try restoring as a soft-deleted project within 30-day window
-      const projCheck = await client.query<{ id: string; key: string; deleted_at: Date }>(
-        `SELECT id, key, deleted_at FROM projects
+      const projCheck = await client.query<{
+        id: string;
+        key: string;
+        name: string;
+        deleted_at: Date;
+      }>(
+        `SELECT id, key, name, deleted_at FROM projects
          WHERE tenant_id = $1
            AND id = $2
            AND deleted_at IS NOT NULL
@@ -219,23 +254,37 @@ trashRouter.post(
           action: "project.restored",
           resourceType: "project",
           resourceId: itemId,
-          ...(newKey && newKey !== projRow.key
-            ? { payload: { previousKey: projRow.key, key: newKey } }
-            : {}),
+          payload: {
+            projectName: projRow.name,
+            projectKey: key,
+            ...(newKey && newKey !== projRow.key ? { previousKey: projRow.key, key: newKey } : {}),
+          },
         });
-        return { id: itemId, entityType: "PROJECT" as const };
+        const result: RestoredItem = {
+          id: itemId,
+          entityType: "PROJECT",
+          title: projRow.name,
+          projectKey: key,
+          taskNumber: null,
+          taskKey: null,
+        };
+        return result;
       }
 
       // 2. Otherwise try restoring as a soft-deleted task
       const taskCheck = await client.query<{
         id: string;
         project_id: string;
+        number: number;
+        title: string;
+        project_key: string;
         project_deleted_at: Date | null;
         parent_deleted_at: Date | null;
         has_parent: boolean;
         deleted_at: Date;
       }>(
-        `SELECT t.id, t.project_id, t.deleted_at,
+        `SELECT t.id, t.project_id, t.number, t.title, t.deleted_at,
+                p.key AS project_key,
                 p.deleted_at AS project_deleted_at,
                 parent.deleted_at AS parent_deleted_at,
                 (t.parent_task_id IS NOT NULL) AS has_parent
@@ -292,15 +341,25 @@ trashRouter.post(
         [tenantId, itemId],
       );
 
+      const taskKey = `${taskRow.project_key}-${taskRow.number}`;
       await auditService.recordInTransaction(client, {
         tenantId,
         actorId: req.user!.id,
         action: "task.restored",
         resourceType: "task",
         resourceId: itemId,
+        payload: { taskKey, title: taskRow.title },
       });
 
-      return { id: itemId, entityType: "TASK" as const };
+      const result: RestoredItem = {
+        id: itemId,
+        entityType: "TASK",
+        title: taskRow.title,
+        projectKey: taskRow.project_key,
+        taskNumber: taskRow.number,
+        taskKey,
+      };
+      return result;
     });
     outboxRelayService.kick();
 

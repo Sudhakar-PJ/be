@@ -36,6 +36,8 @@ const EVENTS: Record<string, { label: string; warn?: boolean }> = {
   "auth.login_failed": { label: "Sign-in failed: wrong password", warn: true },
   "auth.mfa_failed": { label: "Sign-in failed: wrong two-step code", warn: true },
   "auth.email_verified": { label: "Email confirmed" },
+  "auth.email_change_requested": { label: "Email change requested" },
+  "auth.email_changed": { label: "Email changed", warn: true },
   "auth.password_changed": { label: "Password changed" },
   "auth.password_reset_requested": { label: "Password reset link sent" },
   "auth.password_reset_completed": { label: "Password reset" },

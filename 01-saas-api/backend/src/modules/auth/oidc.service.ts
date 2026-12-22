@@ -95,6 +95,11 @@ export class OidcService {
     this.providers.set(name.toLowerCase(), config);
   }
 
+  /** The providers with a client ID and secret configured, sorted: safe to show anyone. */
+  listProviders(): string[] {
+    return [...this.providers.keys()].sort();
+  }
+
   private getProvider(name: string): OidcProviderConfig {
     const config = this.providers.get(name.toLowerCase());
     if (!config) {

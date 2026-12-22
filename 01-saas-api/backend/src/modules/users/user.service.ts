@@ -2,13 +2,12 @@ import { withTransaction } from "../../config/database";
 import { securityEventService } from "../security-events/security-event.service";
 import { logger } from "../../config/logger";
 import { ConflictError, NotFoundError, UnauthorizedError } from "../../lib/apiError";
-import { revokeAllAccessTokensForUser } from "../../lib/revocation";
+import { revokeAllAccessTokensForUser, revokeSessionAccessTokens } from "../../lib/revocation";
 import {
   invalidateUserAccessCaches,
   purgeUserTenantDataAcrossTenants,
 } from "../../services/user-access.service";
 import { authTokenRepository } from "../auth/auth-token.repository";
-import { mfaRepository } from "../auth/mfa.repository";
 import {
   generateOpaqueToken,
   hashPassword,
@@ -20,7 +19,7 @@ import { env } from "../../config/env";
 import { uuidv7 } from "uuidv7";
 import { type RequestMetadata } from "../auth/auth.service";
 import { sessionRepository, type SessionRecord } from "../auth/session.repository";
-import { userRepository, type UserRecord } from "./user.repository";
+import { userRepository, type UserAccountStatus, type UserRecord } from "./user.repository";
 import {
   type ChangePasswordInput,
   type SessionSummaryResponse,
@@ -28,7 +27,10 @@ import {
   type UserProfileResponse,
 } from "./user.schema";
 
-export function toUserProfileResponse(user: UserRecord, mfaEnabled: boolean): UserProfileResponse {
+export function toUserProfileResponse(
+  user: UserRecord,
+  status: UserAccountStatus,
+): UserProfileResponse {
   return {
     id: user.id,
     email: user.email,
@@ -40,8 +42,15 @@ export function toUserProfileResponse(user: UserRecord, mfaEnabled: boolean): Us
     createdAt: user.created_at,
     // Whether a password exists, never the hash itself.
     hasPassword: user.password_hash !== null,
-    mfaEnabled,
+    mfaEnabled: status.mfaEnabled,
+    backupCodesRemaining: status.backupCodesRemaining,
+    pendingEmail: status.pendingEmail,
   };
+}
+
+/** The profile as the API returns it (GET/PATCH /users/me, refresh). */
+export async function buildUserProfile(user: UserRecord): Promise<UserProfileResponse> {
+  return toUserProfileResponse(user, await userRepository.getAccountStatus(user.id));
 }
 
 function toSessionSummary(
@@ -66,7 +75,7 @@ export class UserService {
     if (!user) {
       throw new NotFoundError("User not found", "USER_NOT_FOUND");
     }
-    return toUserProfileResponse(user, await mfaRepository.isTotpEnabled(userId));
+    return buildUserProfile(user);
   }
 
   async updateProfile(userId: string, input: UpdateProfileInput): Promise<UserProfileResponse> {
@@ -79,7 +88,7 @@ export class UserService {
     if (!updated) {
       throw new NotFoundError("User not found", "USER_NOT_FOUND");
     }
-    return toUserProfileResponse(updated, await mfaRepository.isTotpEnabled(userId));
+    return buildUserProfile(updated);
   }
 
   /**
@@ -169,6 +178,8 @@ export class UserService {
     if (!revoked) {
       throw new NotFoundError("Active session not found", "SESSION_NOT_FOUND");
     }
+    // The device's access token dies now too, not when it expires.
+    await revokeSessionAccessTokens([revoked.familyId]);
     await securityEventService.record({
       userId,
       eventType: "auth.session_revoked",
@@ -180,10 +191,11 @@ export class UserService {
     userId: string,
     current: { familyId?: string | undefined; refreshToken?: string | undefined },
   ): Promise<number> {
-    const revoked = await sessionRepository.revokeOtherForUser(userId, {
+    const { count: revoked, familyIds } = await sessionRepository.revokeOtherForUser(userId, {
       ...(current.familyId ? { familyId: current.familyId } : {}),
       ...(current.refreshToken ? { tokenHash: hashToken(current.refreshToken) } : {}),
     });
+    await revokeSessionAccessTokens(familyIds);
     await securityEventService.record({
       userId,
       eventType: "auth.other_sessions_revoked",

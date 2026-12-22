@@ -38,6 +38,7 @@ const signedInScreens = [
   `/w/${W}/settings/tokens`,
   `/w/${W}/settings/webhooks`,
   `/w/${W}/settings/trash`,
+  `/w/${W}/settings/audit`,
   `/w/${W}/settings/export`,
   "/account/profile",
   "/account/security",

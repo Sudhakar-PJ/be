@@ -1,5 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 
@@ -65,6 +65,7 @@ export function CreateTokenDialog({
   workspaceId,
   admin,
   reveal,
+  onPolicyRefused,
   children,
 }: {
   workspaceId: string;
@@ -72,14 +73,32 @@ export function CreateTokenDialog({
   admin: boolean;
   /** Receives the raw token: the caller shows it once. */
   reveal: (rawToken: string) => void;
+  /**
+   * After closing a dialog the API refused with MEMBER_TOKENS_DISABLED: the caller hides
+   * "New token" (this dialog's trigger, so it also takes focus).
+   */
+  onPolicyRefused: () => void;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  // Told only once the dialog closes: hiding the trigger while open would close it unread.
+  const refused = useRef(false);
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next && refused.current) onPolicyRefused();
+      }}
+    >
       <DialogTrigger asChild>{children}</DialogTrigger>
       <DialogContent
         className="max-h-[calc(100svh-2rem)] overflow-y-auto sm:max-w-lg"
+        onCloseAutoFocus={(event) => {
+          // The trigger is going away: the caller moves focus.
+          if (refused.current) event.preventDefault();
+          refused.current = false;
+        }}
         // A stray click outside would lose what was typed: Esc, Cancel and × still close it.
         onInteractOutside={(event) => {
           event.preventDefault();
@@ -100,6 +119,9 @@ export function CreateTokenDialog({
             onDone={() => {
               setOpen(false);
             }}
+            onPolicyRefused={() => {
+              refused.current = true;
+            }}
           />
         )}
       </DialogContent>
@@ -110,7 +132,11 @@ export function CreateTokenDialog({
 const MESSAGES: CodeMessages<Values> = {
   // A retry after the reply was lost: the token exists, but its value can't be sent again.
   IDEMPOTENT_REPLAY_SECRET_WITHHELD: {
-    root: "The token was created, but the reply carrying it was lost. Revoke it from the list and create another.",
+    root: "The token was created, but the reply carrying it was lost, and it can't be shown again. Close this, revoke it in the list, then create another.",
+  },
+  // The workspace's policy changed since the page loaded.
+  MEMBER_TOKENS_DISABLED: {
+    root: "This workspace's owners allow only owners and admins to make access tokens. Ask one of them if a script needs access.",
   },
 };
 
@@ -119,11 +145,13 @@ function CreateTokenForm({
   admin,
   reveal,
   onDone,
+  onPolicyRefused,
 }: {
   workspaceId: string;
   admin: boolean;
   reveal: (rawToken: string) => void;
   onDone: () => void;
+  onPolicyRefused: () => void;
 }) {
   const form = useForm<Values>({
     resolver: zodResolver(schema),
@@ -140,6 +168,7 @@ function CreateTokenForm({
   const create = useCreatePat(workspaceId, reveal, {
     onSuccess: onDone,
     onError: (error) => {
+      if (error.code === "MEMBER_TOKENS_DISABLED") onPolicyRefused();
       applyServerErrors(form, error, MESSAGES);
     },
   });

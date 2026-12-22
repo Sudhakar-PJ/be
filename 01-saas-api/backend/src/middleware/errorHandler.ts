@@ -153,6 +153,7 @@ export function errorHandler(err: Error, req: Request, res: Response, _next: Nex
       code: err.code,
       correlationId,
       ...(err.errors && { errors: err.errors }),
+      ...(err.extensions && { extensions: err.extensions }),
     });
     return;
   }

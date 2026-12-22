@@ -16,13 +16,14 @@ import {
   exportFileName,
   formatBytes,
   writeExport,
+  type ExportCounts,
   type ExportTarget,
 } from "./export-file";
 
 type State =
   | { step: "idle" }
   | { step: "running"; bytes: number }
-  | { step: "done"; bytes: number; fileName: string }
+  | { step: "done"; bytes: number; fileName: string; counts: ExportCounts }
   | { step: "failed"; message: string };
 
 /** Owners only (the API refuses everyone else). */
@@ -57,7 +58,7 @@ export function WorkspaceExport({ workspace }: { workspace: CurrentWorkspace }) 
         }),
       );
       if (!body) throw new ExportCutOff();
-      const bytes = await writeExport(
+      const { bytes, counts } = await writeExport(
         body,
         target,
         (n) => {
@@ -68,7 +69,7 @@ export function WorkspaceExport({ workspace }: { workspace: CurrentWorkspace }) 
         },
         controller.signal,
       );
-      setState({ step: "done", bytes, fileName });
+      setState({ step: "done", bytes, fileName, counts });
     } catch (error) {
       // Before the stream starts the target is still open: drop it, or an empty file stays.
       await target.writable.abort().catch(() => undefined);
@@ -118,7 +119,8 @@ export function WorkspaceExport({ workspace }: { workspace: CurrentWorkspace }) 
               <span className="sr-only">Exporting…</span>
             </>
           )}
-          {state.step === "done" && `Saved ${state.fileName} (${formatBytes(state.bytes)}).`}
+          {state.step === "done" &&
+            `Saved ${state.fileName} (${formatBytes(state.bytes)}): ${describeCounts(state.counts)}.`}
         </p>
       </div>
       {state.step === "failed" && (
@@ -131,8 +133,30 @@ export function WorkspaceExport({ workspace }: { workspace: CurrentWorkspace }) 
   );
 }
 
+const NOUNS: Record<string, [string, string]> = {
+  project: ["project", "projects"],
+  task: ["task", "tasks"],
+  audit_log: ["audit log entry", "audit log entries"],
+};
+const NUMBER = new Intl.NumberFormat();
+
+/** "3 projects, 1 task, 40 audit log entries": the end line's counts. */
+function describeCounts(counts: ExportCounts): string {
+  const known = Object.keys(NOUNS).filter((kind) => kind in counts);
+  const kinds = [...known, ...Object.keys(counts).filter((kind) => !(kind in NOUNS))];
+  if (kinds.length === 0) return "nothing to export";
+  return kinds
+    .map((kind) => {
+      const n = counts[kind] ?? 0;
+      const [one, many] = NOUNS[kind] ?? [kind.replaceAll("_", " "), kind.replaceAll("_", " ")];
+      return `${NUMBER.format(n)} ${n === 1 ? one : many}`;
+    })
+    .join(", ");
+}
+
 function failure(error: unknown): string {
   if (isApiProblem(error)) return problemSentence(error);
+  // Ended without the API's end line: the export failed part-way.
   if (error instanceof ExportCutOff) return "The file was cut off before the end.";
   // The connection dropped mid-stream (a server failure ends the stream early).
   return "The download was cut off before the end.";

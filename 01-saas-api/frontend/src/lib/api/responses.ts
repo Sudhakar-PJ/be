@@ -54,6 +54,10 @@ export const userProfileSchema = z.object({
   /** False for SSO-only accounts: no password to change or re-enter. */
   hasPassword: z.boolean(),
   mfaEnabled: z.boolean(),
+  /** Unused backup codes; null while two-step verification is off. */
+  backupCodesRemaining: z.number().int().nonnegative().nullable(),
+  /** The new address an email-change link went to, until it's used or expires. */
+  pendingEmail: z.string().nullable(),
 });
 export type UserProfile = z.infer<typeof userProfileSchema>;
 export const userProfileResponse = envelope(z.object({ user: userProfileSchema }));
@@ -87,6 +91,9 @@ const workspaceFields = {
   avatarUrl: z.string().nullable(),
   enforce2fa: z.boolean(),
   ssoRequired: z.boolean(),
+  // Always sent; the defaults only spare older hand-written test rows.
+  allowedSsoDomains: z.array(z.string()).default([]),
+  membersCanCreateTokens: z.boolean().default(true),
   createdAt: z.string(),
   updatedAt: z.string(),
 };
@@ -397,19 +404,44 @@ export const webhookDeliveriesPageResponse = envelope(
 );
 
 /*
- * Trash (M14). GET /trash: the 100 most recently deleted projects and tasks of the last 30
- * days, newest first, no paging. A project's projectId is its own id.
+ * Trash (M14). GET /trash: projects and tasks deleted in the last 30 days, newest first, in
+ * keyset pages. A project's projectId is its own id. projectKey and projectName are the
+ * project's current ones (a task's project, trashed or not); taskNumber and the parent's
+ * id, number and title (trashed or not; a subtask shares its parent's project, so its key is
+ * projectKey-parentTaskNumber) are null for projects and top-level tasks.
  */
 export const trashItemSchema = z.object({
   id: z.string(),
   entityType: z.enum(["PROJECT", "TASK"]),
   title: z.string(),
   projectId: z.string(),
+  projectKey: z.string(),
+  projectName: z.string(),
+  taskNumber: z.number().nullable(),
+  parentTaskId: z.string().nullable(),
+  parentTaskNumber: z.number().nullable(),
+  parentTaskTitle: z.string().nullable(),
   deletedAt: z.string(),
   expiresAt: z.string(),
 });
 export type TrashItem = z.infer<typeof trashItemSchema>;
-export const trashResponse = envelope(z.object({ items: z.array(trashItemSchema) }));
+export const trashPageResponse = envelope(
+  z.object({ items: z.array(trashItemSchema), pageInfo: pageInfoSchema }),
+);
+/*
+ * POST /trash/{id}/restore: the item under its resulting key. A project's projectKey is the
+ * new key when it was restored under one; taskNumber and taskKey (WEB-7) are null for one.
+ */
+export const restoredItemSchema = z.object({
+  id: z.string(),
+  entityType: z.enum(["PROJECT", "TASK"]),
+  title: z.string(),
+  projectKey: z.string(),
+  taskNumber: z.number().nullable(),
+  taskKey: z.string().nullable(),
+});
+export type RestoredItem = z.infer<typeof restoredItemSchema>;
+export const restoreResponse = envelope(z.object({ restored: restoredItemSchema }));
 
 /* The signed-in user's own security log (M15): sign-ins, password and MFA changes. */
 export const securityEventSchema = z.object({

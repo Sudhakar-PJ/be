@@ -17,6 +17,8 @@ export interface ProblemDetails {
   correlationId?: string;
   errors?: FieldError[];
   stack?: string;
+  /** RFC 9457 extension members (e.g. `reason`); never override the standard ones. */
+  extensions?: Record<string, unknown>;
 }
 
 // 3. One-Time Reusable Helper to Send RFC 9457 Responses
@@ -25,6 +27,7 @@ export function sendProblemDetails(res: Response, problem: ProblemDetails): void
     .status(problem.status)
     .setHeader("Content-Type", "application/problem+json")
     .json({
+      ...problem.extensions,
       type: problem.type ?? "about:blank",
       title: problem.title,
       status: problem.status,
@@ -44,6 +47,8 @@ export class ApiError extends Error {
   public readonly detail: string;
   public readonly isOperational: boolean;
   public readonly errors?: FieldError[] | undefined;
+  /** Extra machine-readable members for the problem body (RFC 9457 extensions). */
+  public readonly extensions?: Record<string, unknown> | undefined;
 
   constructor(
     statusCode: number,
@@ -52,6 +57,7 @@ export class ApiError extends Error {
     code: string,
     isOperational = true,
     errors?: FieldError[],
+    extensions?: Record<string, unknown>,
   ) {
     super(detail);
 
@@ -65,6 +71,7 @@ export class ApiError extends Error {
     this.code = code;
     this.isOperational = isOperational;
     this.errors = errors;
+    this.extensions = extensions;
 
     Error.captureStackTrace(this, this.constructor);
   }
@@ -100,8 +107,12 @@ export class NotFoundError extends ApiError {
 
 // 409 Conflict (e.g. duplicate email, unique constraint clash)
 export class ConflictError extends ApiError {
-  constructor(detail = "Resource conflict occurred", code = "CONFLICT") {
-    super(409, "Conflict", detail, code, true);
+  constructor(
+    detail = "Resource conflict occurred",
+    code = "CONFLICT",
+    extensions?: Record<string, unknown>,
+  ) {
+    super(409, "Conflict", detail, code, true, undefined, extensions);
   }
 }
 

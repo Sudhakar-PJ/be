@@ -12,6 +12,7 @@ import type { UserProfile } from "@/lib/api/responses";
 import { applyServerErrors } from "@/lib/forms";
 
 import { useUpdateProfile } from "./api";
+import { ChangeEmailDialog } from "./email-change";
 
 const schema = z.object({
   fullName: z.string().trim().min(1, "Enter your name").max(100, "Use 100 characters or fewer"),
@@ -23,6 +24,10 @@ export function Profile({ me }: { me: UserProfile }) {
     resolver: zodResolver(schema),
     defaultValues: { fullName: me.fullName },
   });
+  // From the profile: still there after a reload and on other devices; gone once the link is
+  // used (the profile then has the new address) or expires.
+  const pending = me.pendingEmail;
+  const waiting = pending && pending.toLowerCase() !== me.email.toLowerCase() ? pending : null;
   const update = useUpdateProfile({
     onSuccess: ({ fullName }) => {
       form.reset({ fullName });
@@ -46,12 +51,12 @@ export function Profile({ me }: { me: UserProfile }) {
       <h2 id="profile-heading" className="text-base font-semibold">
         Profile
       </h2>
-      <form
-        noValidate
-        onSubmit={(event) => void onSubmit(event)}
-        className="flex flex-col gap-4 rounded-lg border p-3"
-      >
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
+      <div className="flex flex-col gap-4 rounded-lg border p-3">
+        <form
+          noValidate
+          onSubmit={(event) => void onSubmit(event)}
+          className="flex flex-col gap-3 sm:flex-row sm:items-start"
+        >
           <Controller
             name="fullName"
             control={form.control}
@@ -79,22 +84,35 @@ export function Profile({ me }: { me: UserProfile }) {
               Save name
             </Button>
           </Field>
-        </div>
+        </form>
+        <FormRootError error={form.formState.errors.root?.server} problem={update.error} />
+        {/* Outside the name's form: the email dialog's own form would submit it too (React
+            events bubble out of portals). */}
         <Field>
           <FieldLabel htmlFor="profile-email">Email</FieldLabel>
-          <Input
-            id="profile-email"
-            value={me.email}
-            readOnly
-            className="bg-muted"
-            aria-describedby="profile-email-help"
-          />
-          <FieldDescription id="profile-email-help">
-            Your email can't be changed in the app yet.
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
+            <Input
+              id="profile-email"
+              value={me.email}
+              readOnly
+              className="min-w-0 flex-1 bg-muted"
+              aria-describedby="profile-email-help"
+            />
+            <ChangeEmailDialog me={me} />
+          </div>
+          <FieldDescription id="profile-email-help" className="break-words">
+            {waiting ? (
+              <>
+                Waiting for you to confirm <span className="font-medium">{waiting}</span>: open the
+                link we sent there (it works for 24 hours). Until then you sign in with this
+                address.
+              </>
+            ) : (
+              "You sign in with this address, and email from Docket goes here."
+            )}
           </FieldDescription>
         </Field>
-        <FormRootError error={form.formState.errors.root?.server} problem={update.error} />
-      </form>
+      </div>
     </section>
   );
 }

@@ -121,10 +121,33 @@ describe("forced sign-out", () => {
     },
   );
 
-  it("ends the session when any call returns 401 TOKEN_REVOKED, without refreshing", async () => {
-    const { handler, calls } = refreshHandler(() => makeJwt());
+  it("401 TOKEN_REVOKED refreshes once and retries: an email change keeps the device signed in", async () => {
+    let current = "";
+    const { handler, calls } = refreshHandler(() => (current = makeJwt()));
+    server.use(handler);
+    const revoked = makeJwt();
     server.use(
-      handler,
+      http.get("*/api/v1/users/me", ({ request }) =>
+        request.headers.get("Authorization") === `Bearer ${revoked}`
+          ? problem(401, "TOKEN_REVOKED")
+          : HttpResponse.json({ status: "success", data: { id: "user-1" } }),
+      ),
+    );
+    const { tab } = newTab();
+    const api = createApiClient({ session: tab });
+    tab.setToken(revoked);
+
+    const { response } = await api.GET("/api/v1/users/me");
+
+    expect(response.status).toBe(200);
+    expect(calls.count).toBe(1);
+    expect(tab.getAccessToken()).toBe(current);
+    expect(tab.getState().status).toBe("signed-in");
+  });
+
+  it("401 TOKEN_REVOKED ends the session when the refresh is refused (session gone)", async () => {
+    server.use(
+      refreshFails(401, "INVALID_REFRESH_TOKEN"),
       http.get("*/api/v1/users/me", () => problem(401, "TOKEN_REVOKED")),
     );
     const { tab } = newTab();
@@ -132,9 +155,10 @@ describe("forced sign-out", () => {
     tab.setToken(makeJwt());
 
     await api.GET("/api/v1/users/me");
+    await flush();
 
-    expect(calls.count).toBe(0);
-    expect(tab.getState()).toEqual({ status: "signed-out", reason: "ended" });
+    expect(tab.getAccessToken()).toBeNull();
+    expect(tab.getState().status).toBe("signed-out");
   });
 
   it("retries once: a second 401 after a good refresh ends the session, with no loop", async () => {

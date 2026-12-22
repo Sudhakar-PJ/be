@@ -4,6 +4,19 @@ export const CUSTOM_FIELD_TYPES = ["TEXT", "NUMBER", "DROPDOWN", "DATE", "MULTI_
 
 export type CustomFieldType = (typeof CUSTOM_FIELD_TYPES)[number];
 
+/**
+ * A dropdown's choices. Two options that differ only in case or surrounding spaces read as
+ * the same choice, so they count as duplicates.
+ */
+const optionList = z
+  .array(z.string().trim().min(1).max(100))
+  .min(1)
+  .max(100)
+  .refine(
+    (list) => new Set(list.map((o) => o.toLowerCase())).size === list.length,
+    "Options must be unique",
+  );
+
 export const createCustomFieldSchema = z.object({
   body: z
     .object({
@@ -19,7 +32,7 @@ export const createCustomFieldSchema = z.object({
           "fieldKey must start with a lowercase letter and contain only lowercase letters, numbers, and underscores",
         ),
       fieldType: z.enum(CUSTOM_FIELD_TYPES),
-      options: z.array(z.string().trim().min(1).max(100)).min(1).max(100).optional(),
+      options: optionList.optional(),
       isRequired: z.boolean().default(false),
     })
     .superRefine((data, ctx) => {
@@ -62,12 +75,7 @@ export const updateCustomFieldSchema = z.object({
   body: z
     .object({
       name: z.string().trim().min(1, "Field name is required").max(50).optional(),
-      options: z
-        .array(z.string().trim().min(1).max(100))
-        .min(1)
-        .max(100)
-        .refine((list) => new Set(list).size === list.length, "Options must be unique")
-        .optional(),
+      options: optionList.optional(),
       isRequired: z.boolean().optional(),
     })
     .strict()

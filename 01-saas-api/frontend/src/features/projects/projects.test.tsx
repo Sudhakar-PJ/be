@@ -35,6 +35,8 @@ interface Backend {
   creates: { body: unknown; key: string | null }[];
   patches: unknown[];
   requests: string[];
+  /** The query string of every project list request. */
+  lists: URLSearchParams[];
   create?: (body: Record<string, unknown>) => Response | undefined;
   patch?: () => Response | undefined;
 }
@@ -47,6 +49,7 @@ function backend(role: WorkspaceRole, projects: Project[] = []): Backend {
     creates: [],
     patches: [],
     requests: [],
+    lists: [],
   };
   const find = (id: unknown) =>
     nth(
@@ -86,10 +89,18 @@ function backend(role: WorkspaceRole, projects: Project[] = []): Backend {
     http.get("*/api/v1/projects", ({ request }) => {
       expect(request.headers.get("X-Tenant-ID")).toBe(W);
       const url = new URL(request.url);
-      const limit = Number(url.searchParams.get("limit"));
-      const start = Number(url.searchParams.get("cursor") ?? "0");
-      const page = state.projects.slice(start, start + limit);
-      const more = start + limit < state.projects.length;
+      const q = url.searchParams;
+      state.lists.push(q);
+      const text = q.get("q")?.toLowerCase();
+      const matching = state.projects.filter(
+        (p) =>
+          (!q.get("status") || p.status === q.get("status")) &&
+          (!text || p.name.toLowerCase().includes(text) || p.key.toLowerCase().includes(text)),
+      );
+      const limit = Number(q.get("limit"));
+      const start = Number(q.get("cursor") ?? "0");
+      const page = matching.slice(start, start + limit);
+      const more = start + limit < matching.length;
       return HttpResponse.json({
         status: "success",
         data: {
@@ -200,6 +211,55 @@ describe("project list", () => {
       "href",
       pagePath(api),
     );
+  });
+
+  it("filters by status and searches by name or key, both kept in the URL", async () => {
+    const state = backend("MEMBER", [
+      project({ name: "Platform API", key: "API" }),
+      project({ name: "Old site", key: "WEB", status: "ARCHIVED" }),
+      project({ name: "Payroll", key: "PAY" }),
+    ]);
+    const user = userEvent.setup();
+    const app = renderApp(listPath);
+    await screen.findByRole("link", { name: "Old site" });
+    // Every project to begin with, whatever its status.
+    expect(state.lists[0]?.has("status")).toBe(false);
+
+    await user.click(screen.getByRole("combobox", { name: "Status" }));
+    await user.click(await screen.findByRole("option", { name: "Archived" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("link", { name: "Payroll" })).not.toBeInTheDocument();
+    });
+    expect(screen.getByRole("link", { name: "Old site" })).toBeVisible();
+    expect(state.lists.at(-1)?.get("status")).toBe("ARCHIVED");
+    expect(app.location().search).toEqual({ status: "archived" });
+
+    await user.click(screen.getByRole("combobox", { name: "Status" }));
+    await user.click(await screen.findByRole("option", { name: "Active" }));
+    await user.type(screen.getByRole("searchbox", { name: "Search projects" }), "pay");
+    await waitFor(() => {
+      expect(app.location().search).toEqual({ status: "active", q: "pay" });
+    });
+    expect(await screen.findByRole("link", { name: "Payroll" })).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Platform API" })).not.toBeInTheDocument();
+    expect(state.lists.at(-1)?.get("q")).toBe("pay");
+    expect(state.lists.at(-1)?.get("status")).toBe("ACTIVE");
+  });
+
+  it("reads its filters from a shared link, and says when nothing matches", async () => {
+    const state = backend("MEMBER", [project({ name: "Platform API", key: "API" })]);
+    const user = userEvent.setup();
+    const app = renderApp(`${listPath}?status=archived&q=zzz&bogus=1`);
+
+    expect(await screen.findByText("No projects match")).toBeVisible();
+    expect(screen.getByRole("searchbox", { name: "Search projects" })).toHaveValue("zzz");
+    expect(state.lists[0]?.get("status")).toBe("ARCHIVED");
+    expect(state.lists[0]?.get("q")).toBe("zzz");
+
+    await user.click(screen.getByRole("button", { name: "Show all projects" }));
+    expect(await screen.findByRole("link", { name: "Platform API" })).toBeVisible();
+    expect(app.location().search).toEqual({});
+    expect(screen.getByRole("searchbox", { name: "Search projects" })).toHaveValue("");
   });
 
   it("loads more pages on request", async () => {

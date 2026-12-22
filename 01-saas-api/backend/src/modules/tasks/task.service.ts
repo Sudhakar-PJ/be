@@ -323,12 +323,14 @@ export class TaskService {
     const limit = query.limit ? Number(query.limit) : 20;
 
     let assigneeFilter: AssigneeFilter | undefined;
-    if (query.assignee === "unassigned") {
-      assigneeFilter = { mode: "unassigned" };
-    } else if (query.assignee === "me") {
-      assigneeFilter = { mode: "user", userId };
-    } else if (query.assignee) {
-      assigneeFilter = { mode: "user", userId: query.assignee };
+    if (query.assignee && query.assignee.length > 0) {
+      const userIds = query.assignee
+        .filter((a) => a !== "unassigned")
+        .map((a) => (a === "me" ? userId : a));
+      assigneeFilter = {
+        userIds: [...new Set(userIds)],
+        unassigned: query.assignee.includes("unassigned"),
+      };
     }
 
     const customFieldFilter = query.customField
@@ -344,6 +346,7 @@ export class TaskService {
       assigneeFilter,
       reporterId: query.reporter,
       customFieldFilter,
+      customFieldAnyFilter: query.customFieldAny,
       dueBefore: query.dueBefore,
       dueAfter: query.dueAfter,
       search: query.search,
@@ -749,6 +752,8 @@ export class TaskService {
     const occurredAt = new Date().toISOString();
 
     await withTenantTransaction(tenantId, async (client) => {
+      // Its key and title for the audit entry: the log names what was deleted.
+      const label = (await this.taskRepo.findLabels(tenantId, [taskId], client)).get(taskId);
       const deleted = await this.taskRepo.delete(tenantId, taskId, client);
       if (!deleted) {
         throw new NotFoundError(
@@ -779,6 +784,7 @@ export class TaskService {
         action: "task.deleted",
         resourceType: "task",
         resourceId: taskId,
+        ...(label ? { payload: { taskKey: label.taskKey, title: label.title } } : {}),
       });
     });
 
@@ -853,6 +859,11 @@ export class TaskService {
         client,
       );
 
+      const labels = await this.taskRepo.findLabels(
+        tenantId,
+        [sourceTaskId, input.targetTaskId],
+        client,
+      );
       await auditService.recordInTransaction(client, {
         tenantId,
         actorId: userId,
@@ -863,6 +874,7 @@ export class TaskService {
           relationId: created.id,
           relationType: input.relationType,
           targetTaskId: input.targetTaskId,
+          ...relationLabels(labels, sourceTaskId, input.targetTaskId),
         },
       });
 
@@ -898,18 +910,21 @@ export class TaskService {
     actorId: string | null,
   ): Promise<void> {
     const deleted = await withTenantTransaction(tenantId, async (client) => {
-      const ok = await this.relationRepo.delete(tenantId, taskId, relationId, client);
-      if (ok) {
+      const removed = await this.relationRepo.delete(tenantId, taskId, relationId, client);
+      if (removed) {
+        const otherId =
+          removed.sourceTaskId === taskId ? removed.targetTaskId : removed.sourceTaskId;
+        const labels = await this.taskRepo.findLabels(tenantId, [taskId, otherId], client);
         await auditService.recordInTransaction(client, {
           tenantId,
           actorId,
           action: "task.relation_removed",
           resourceType: "task",
           resourceId: taskId,
-          payload: { relationId },
+          payload: { relationId, ...relationLabels(labels, taskId, otherId) },
         });
       }
-      return ok;
+      return removed !== null;
     });
     this.outboxRelay.kick();
     if (!deleted) {
@@ -919,6 +934,23 @@ export class TaskService {
       );
     }
   }
+}
+
+/**
+ * The names a relation's audit entry shows: `{ taskKey, otherTaskKey, otherTitle }`, each
+ * left out when that task can't be read.
+ */
+function relationLabels(
+  labels: Map<string, { taskKey: string; title: string }>,
+  taskId: string,
+  otherId: string,
+): { taskKey?: string; otherTaskKey?: string; otherTitle?: string } {
+  const own = labels.get(taskId);
+  const other = labels.get(otherId);
+  return {
+    ...(own ? { taskKey: own.taskKey } : {}),
+    ...(other ? { otherTaskKey: other.taskKey, otherTitle: other.title } : {}),
+  };
 }
 
 export const taskService = new TaskService();

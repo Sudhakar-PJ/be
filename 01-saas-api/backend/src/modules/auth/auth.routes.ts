@@ -41,6 +41,13 @@ authRouter.post(
   asyncHandler((req, res) => authController.logout(req, res)),
 );
 
+// Public config read (which SSO providers are on), loaded with every sign-in and sign-up
+// page: kept off the strict credential limiter like the routes above, so viewing the page
+// never spends a sign-in attempt. The global per-IP API limiter still applies.
+authRouter.get("/oidc", (req, res) => {
+  authController.oidcProviders(req, res);
+});
+
 // Everything registered after this line (credential endpoints) is limited per IP.
 authRouter.use(authRateLimiter);
 

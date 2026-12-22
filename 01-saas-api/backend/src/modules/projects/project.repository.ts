@@ -263,16 +263,23 @@ export class ProjectRepository {
   /**
    * Deletes a project by ID within the tenant workspace.
    */
-  async delete(tenantId: string, id: string, client?: PoolClient): Promise<boolean> {
-    const run = async (c: PoolClient): Promise<boolean> => {
-      const res = await c.query(
+  /** Moves the project and its tasks to the trash. Its name and key, or null if not found. */
+  async delete(
+    tenantId: string,
+    id: string,
+    client?: PoolClient,
+  ): Promise<{ name: string; key: string } | null> {
+    const run = async (c: PoolClient): Promise<{ name: string; key: string } | null> => {
+      const res = await c.query<{ name: string; key: string }>(
         `UPDATE projects
        SET deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-       WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL;`,
+       WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL
+       RETURNING name, key;`,
         [tenantId, id],
       );
-      if ((res.rowCount ?? 0) === 0) {
-        return false;
+      const project = res.rows[0];
+      if (!project) {
+        return null;
       }
       await c.query(
         `UPDATE tasks
@@ -280,7 +287,7 @@ export class ProjectRepository {
        WHERE tenant_id = $1 AND project_id = $2 AND deleted_at IS NULL;`,
         [tenantId, id],
       );
-      return true;
+      return { name: project.name, key: project.key };
     };
 
     return client ? run(client) : withTenantTransaction(tenantId, run);

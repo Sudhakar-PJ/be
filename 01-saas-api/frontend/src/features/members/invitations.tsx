@@ -316,7 +316,7 @@ function PendingRow({
         size="sm"
         pending={resend.isPending}
         disabled={busy}
-        aria-label={`Send the invitation to ${invitation.email} again`}
+        aria-label={`Resend the invitation to ${invitation.email}`}
         onClick={() => {
           resend.mutate({ inviteId: invitation.id });
         }}

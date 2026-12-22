@@ -46,3 +46,22 @@ export async function revokeAllAccessTokensForUser(
 ): Promise<void> {
   await redis.setex(userRevokedBeforeKey(userId), accessTokenTtlSeconds() + 60, String(beforeMs));
 }
+
+export function sessionRevokedKey(sessionFamilyId: string): string {
+  return `denylist:sid:${sessionFamilyId}`;
+}
+
+/**
+ * Invalidates every access JWT minted for the given session families (the token's `sid`),
+ * so a signed-out device loses access now rather than when its token expires. The keys
+ * live as long as the longest-lived token could.
+ */
+export async function revokeSessionAccessTokens(
+  sessionFamilyIds: readonly string[],
+): Promise<void> {
+  if (sessionFamilyIds.length === 0) return;
+  const ttl = accessTokenTtlSeconds() + 60;
+  await Promise.all(
+    [...new Set(sessionFamilyIds)].map((sid) => redis.setex(sessionRevokedKey(sid), ttl, "1")),
+  );
+}

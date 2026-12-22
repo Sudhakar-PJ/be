@@ -48,3 +48,13 @@ export function workspacesHandler(rows: object[] = []) {
     HttpResponse.json({ status: "success", data: { tenants: rows } }),
   );
 }
+
+/**
+ * GET /auth/oidc (the SSO providers the sign-in and sign-up pages offer). The test server
+ * answers with none by default, since every public page asks; override to show buttons.
+ */
+export function ssoProvidersHandler(providers: string[] = []) {
+  return http.get("*/api/v1/auth/oidc", () =>
+    HttpResponse.json({ status: "success", data: { providers } }),
+  );
+}

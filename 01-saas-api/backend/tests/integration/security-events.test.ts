@@ -90,10 +90,18 @@ describe("Account security event log", { timeout: 60000 }, () => {
       .send({ refreshToken: firstRefresh });
     expect(replay.status).toBe(401);
     expect(replay.body.code).toBe("TOKEN_REUSE_DETECTED");
+    // Reuse kills the whole family, its access tokens included.
+    const denied = await request(app)
+      .get("/api/v1/users/me")
+      .set("Authorization", `Bearer ${token}`);
+    expect(denied.status).toBe(401);
+    expect(denied.body.code).toBe("TOKEN_REVOKED");
 
+    const relogin = await request(app).post("/api/v1/auth/login").send({ email, password });
+    expect(relogin.status).toBe(200);
     const change = await request(app)
       .post("/api/v1/users/me/change-password")
-      .set("Authorization", `Bearer ${token}`)
+      .set("Authorization", `Bearer ${relogin.body.data.accessToken as string}`)
       .send({ currentPassword: password, newPassword });
     expect(change.status).toBe(200);
 
@@ -103,6 +111,7 @@ describe("Account security event log", { timeout: 60000 }, () => {
       "auth.login_failed",
       "auth.login_succeeded",
       "auth.refresh_token_reuse_detected",
+      "auth.login_succeeded",
       "auth.password_changed",
     ]);
     expect(rows[1]!.metadata).toEqual({ reason: "invalid_password" });

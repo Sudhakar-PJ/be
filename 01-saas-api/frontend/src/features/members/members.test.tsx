@@ -119,11 +119,12 @@ function backend(members: Member[], invitations: Invite[] = []): Backend {
           data: {
             invitation: {
               id,
-              tenantId: W,
               email,
               role,
               status: "PENDING",
+              invitedBy: ME,
               expiresAt: "2026-12-25T00:00:00.000Z",
+              createdAt: "2026-12-18T10:00:00.000Z",
             },
             inviteToken: "raw-invite-token",
           },
@@ -476,7 +477,7 @@ describe("invitations", () => {
     renderApp(path);
 
     await user.click(
-      await screen.findByRole("button", { name: "Send the invitation to kim@example.com again" }),
+      await screen.findByRole("button", { name: "Resend the invitation to kim@example.com" }),
     );
     expect(await screen.findByText("Invitation sent again to kim@example.com")).toBeVisible();
     expect(screen.getByText("The earlier link no longer works.")).toBeVisible();
@@ -485,7 +486,7 @@ describe("invitations", () => {
     state.invitations = [];
     state.fail = () => problem(404, "INVITATION_NOT_FOUND");
     await user.click(
-      screen.getByRole("button", { name: "Send the invitation to kim@example.com again" }),
+      screen.getByRole("button", { name: "Resend the invitation to kim@example.com" }),
     );
     expect(await screen.findByText("That invitation was already used or withdrawn")).toBeVisible();
     expect(await screen.findByText("No pending invitations.")).toBeVisible();

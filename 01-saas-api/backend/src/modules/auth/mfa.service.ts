@@ -6,7 +6,7 @@ import {
   TooManyRequestsError,
   UnauthorizedError,
 } from "../../lib/apiError";
-import { hashToken, verifyPassword, type MfaChallengePayload } from "../../lib/crypto";
+import { hashToken, type MfaChallengePayload } from "../../lib/crypto";
 import { decryptSecret, encryptSecret } from "../../lib/envelope-encryption";
 import {
   buildOtpAuthUri,
@@ -14,7 +14,6 @@ import {
   generateTotpSecret,
   verifyTotpCode,
 } from "../../lib/totp";
-import { userRepository } from "../users/user.repository";
 import { mfaRepository } from "./mfa.repository";
 
 const MFA_MAX_FAILURES_PER_TOKEN = 5;
@@ -75,17 +74,11 @@ export class MfaService {
     await securityEventService.record({ userId, eventType: "auth.mfa_enabled" });
   }
 
-  async disableTotp(userId: string, password: string, code: string): Promise<void> {
-    const user = await userRepository.findById(userId);
-    if (!user || !user.password_hash) {
-      throw new UnauthorizedError("Invalid password or SSO-only account", "INVALID_CREDENTIALS");
-    }
-
-    const passwordValid = await verifyPassword(user.password_hash, password);
-    if (!passwordValid) {
-      throw new UnauthorizedError("Invalid password", "INVALID_CREDENTIALS");
-    }
-
+  /**
+   * Turns TOTP off. The caller has already re-authenticated (password, or a recent sign-in
+   * for SSO-only accounts: see assertRecentlyAuthenticated); a current code is still needed.
+   */
+  async disableTotp(userId: string, code: string): Promise<void> {
     const settings = await mfaRepository.getSettings(userId);
     if (!settings?.totp_enabled || !settings.totp_secret_encrypted) {
       throw new BadRequestError("TOTP MFA is not enabled", "MFA_NOT_ENABLED");

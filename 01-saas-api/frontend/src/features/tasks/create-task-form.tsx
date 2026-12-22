@@ -130,10 +130,13 @@ export function CreateTaskForm({
   workspaceId,
   project,
   onDone,
+  onArchived,
 }: {
   workspaceId: string;
   project: Project;
   onDone: () => void;
+  /** The API refused the task because the project is archived now. */
+  onArchived?: () => void;
 }) {
   const members = useWorkspaceMembers(workspaceId);
   const fields = useCustomFields(workspaceId, project.id).data ?? NO_FIELDS;
@@ -160,6 +163,7 @@ export function CreateTaskForm({
       onDone();
     },
     onError: (error) => {
+      if (error.code === "PROJECT_ARCHIVED") onArchived?.();
       applyServerErrors(form, error, MESSAGES);
     },
   });

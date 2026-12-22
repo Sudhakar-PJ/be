@@ -13,6 +13,8 @@ export function userProfile(overrides: Partial<UserProfile> = {}): UserProfile {
     createdAt: "2026-11-02T09:30:00.000Z",
     hasPassword: true,
     mfaEnabled: false,
+    backupCodesRemaining: null,
+    pendingEmail: null,
     ...overrides,
   };
 }

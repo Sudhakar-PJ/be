@@ -85,6 +85,11 @@ open entries. The frontend work the fixes make possible (M15 sessions/MFA/email 
 callback page, policies, board endpoint, sorts and filters, audit log, trash paging) is listed
 under "Phase 2" in `NEXT_SESSION.md`.
 
+**Phase 2 follow-ups built (2026-12-22, committed by PJ):** all of that list, by five
+parallel agents, plus a public `GET /auth/oidc` providers endpoint (backend) and SSO buttons on
+sign-in and sign-up. Details and open questions in `NEXT_SESSION.md`; new gaps they found are
+in `BACKEND_GAPS.md`.
+
 ---
 
 ## Modules
@@ -458,7 +463,7 @@ with paging; MFA setup, disable and backup codes, behind the re-auth dialog; del
 **Done when:** re-auth wrong password shows in the dialog and never signs out; changing the
 password signs out other sessions; backup codes are shown once with "I saved them".
 
-**Status (2026-12-21): part 1 approved; sessions and MFA wait for the backend.** PJ's
+**Status (2026-12-22): part 1 approved. Rest built and committed by PJ:** a Sessions tab (this browser first, sign out one or all others), two-step verification on Security (setup, backup codes shown once, new codes, turn off; SSO accounts re-auth through "Sign in again"), email change on Profile plus the public `/confirm-email-change` page. Earlier status: PJ's
 decision: build what the API supports now, and add **Sessions** and **MFA** (setup,
 disable, backup codes) once backend fixes 1–3 land (`BACKEND_GAPS.md`, "M15").
 `/account`, opened from the user menu ("Your account"), with three tabs:
@@ -633,7 +638,7 @@ impact; screenshots in light and dark at 1440 and 320px of the skip link, focuse
 tab, the task sheet and the discard prompt.
 
 ### Later (not scheduled)
-- **SSO** sign-in buttons and callback page, after the backend callback item is settled.
+- ~~SSO~~ built 2026-12-22 (buttons on sign-in and sign-up from `GET /auth/oidc`, `/sso/callback`), committed by PJ.
 - **Deploy:** domain, frontend host, `CORS_ORIGIN`/`APP_BASE_URL` on the backend, E2E against
   staging. Then production (`DEPLOYMENT.md`).
 - **Landing/pricing page**, if wanted (marketing skills get installed then).

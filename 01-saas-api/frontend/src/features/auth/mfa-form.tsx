@@ -13,18 +13,8 @@ import type { ApiProblem } from "@/lib/api/problem";
 import { applyServerErrors, type CodeMessages } from "@/lib/forms";
 
 import { useVerifyMfa } from "./api";
+import { MFA_RESTART_CODES } from "./mfa-restart";
 import { backupCodeSchema, totpSchema, type BackupCodeValues, type TotpValues } from "./schemas";
-
-/**
- * Codes after which this challenge is spent: the only way on is the password again. The
- * message is shown above the sign-in form.
- */
-const RESTART: Partial<Record<string, string>> = {
-  MFA_TOKEN_EXPIRED: "Sign-in timed out. Enter your password again.",
-  INVALID_MFA_TOKEN: "Sign-in timed out. Enter your password again.",
-  MFA_TOKEN_USED: "That sign-in attempt was already used. Enter your password again.",
-  MFA_TOKEN_LOCKED: "Too many incorrect codes. Enter your password again to get new attempts.",
-};
 
 function lockedMessage(problem: ApiProblem): string {
   const minutes =
@@ -62,8 +52,11 @@ const BACKUP_MESSAGES: CodeMessages<BackupCodeValues> = {
 
 interface MfaFormProps {
   mfaToken: string;
-  /** Back to the password step, with why (or null when the user chose to go back). */
-  onRestart: (message: string | null) => void;
+  /**
+   * Back to the first step: with the problem code that spent the challenge, or null when the
+   * user chose to go back.
+   */
+  onRestart: (code: string | null) => void;
 }
 
 export function MfaForm({ mfaToken, onRestart }: MfaFormProps) {
@@ -100,9 +93,8 @@ function TotpForm({ mfaToken, onRestart, onSwitch }: MethodFormProps) {
   });
   const verify = useVerifyMfa({
     onError: (error) => {
-      const restart = RESTART[error.code];
-      if (restart) {
-        onRestart(restart);
+      if (MFA_RESTART_CODES.has(error.code)) {
+        onRestart(error.code);
         return;
       }
       if (error.code === "MFA_LOCKED") {
@@ -193,9 +185,8 @@ function BackupCodeForm({ mfaToken, onRestart, onSwitch }: MethodFormProps) {
   });
   const verify = useVerifyMfa({
     onError: (error) => {
-      const restart = RESTART[error.code];
-      if (restart) {
-        onRestart(restart);
+      if (MFA_RESTART_CODES.has(error.code)) {
+        onRestart(error.code);
         return;
       }
       if (error.code === "MFA_LOCKED") {
@@ -268,7 +259,7 @@ function MfaAlternatives({
 }: {
   onSwitch: () => void;
   switchLabel: string;
-  onRestart: (message: string | null) => void;
+  onRestart: (code: string | null) => void;
 }) {
   return (
     <div className="flex flex-wrap justify-between gap-x-4">

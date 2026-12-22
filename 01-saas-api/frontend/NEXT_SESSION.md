@@ -6,56 +6,71 @@ memory from earlier sessions may not exist on a new machine; everything it held 
 
 ## Start here (the first thing to do in a new session)
 
-1. Run `git status` and `git log -3`. PJ committed everything up to and including phase 2
-   (all backend gaps fixed, 2026-12-22). Anything changed since is someone's newer work, so
-   ask PJ before touching it.
-2. **First job: fix one flaky backend test.** PJ pushed phase 2 (2026-12-22) and reported:
-   frontend lint OK, and one failure in the backend integration suite (29 files, 209 of 210
-   passed):
-   `backend/tests/integration/sprint1-identity.test.ts` › "verifies email via
-   outbox-dispatched token and blocks replay attacks", line 97: `expected 200 to be 400`.
-   - **Cause (a test bug, not the app):** signup and the resend each send a verification
-     email. The test takes `sent[0]` as the signup's (old) token, but the worker can deliver
-     the two emails in either order. When the resend's email arrives first, `sent[0]` holds
-     the *new*, valid token, so the "stale token" check gets 200. It also failed this way
-     once on 2026-12-21, and passed on reruns.
-   - **Fix:** don't rely on arrival order. For example, tell the two tokens apart by trying
-     each: exactly one must verify (200) and the other must then fail (400). Or wait until
-     the signup email has arrived *before* calling resend, so the order is fixed. Rerun the
-     file several times (`npx vitest run tests/integration/sprint1-identity.test.ts` in
-     `backend/`, test DB on :5433) and then the full backend suite.
-3. **Then fix the frontend failures PJ reported (2026-12-22, after the push).**
-   `npx vitest run`: 581 of 583 passed. `npm run e2e:stack -- --reporter=line`: 70 of 72
-   passed. Frontend lint OK. So 4 failing frontend tests, from 3 causes (the e2e pair is one
-   screen in light and dark). Diagnosed but not fixed (the session ran out of tokens):
-   - **Unit, `src/features/members/members.test.tsx` › invitations › "sends an invitation,
-     lists it, and offers the link once"** (line 378: "Invitation sent to sam@example.com"
-     never appears). Cause: phase 2 made the backend's create-invitation answer the same
-     shape as list items (`id, email, role, status, invitedBy, expiresAt, createdAt`, no
-     `tenantId`), and `invitationCreatedResponse` in `src/lib/api/responses.ts` now
-     requires that shape. The test's MSW handler for
-     `POST */api/v1/tenants/:id/invitations` (around line 116) still answers the old shape
-     (`tenantId`, no `invitedBy`/`createdAt`), so parsing fails. Fix the **test data**:
-     drop `tenantId`, add `invitedBy: ME` and `createdAt`. Check `e2e/a11y/fake-api.ts`
-     and any other mock of that POST for the same.
-   - **E2E, `e2e/a11y/screens.spec.ts` › `/w/…/settings/members` (light and dark)**: axe
-     "serious" `label-content-name-mismatch`. Cause: the **Resend** button added in phase 2
-     (`src/features/members/invitations.tsx` ~line 319) has visible text "Resend" but
-     `aria-label="Send the invitation to {email} again"`, which doesn't contain "Resend"
-     (WCAG 2.5.3, label in name). Fix the **app**: e.g.
-     ``aria-label={`Resend the invitation to ${invitation.email}`}``, and update the two
-     lookups in `members.test.tsx` (~lines 479 and 488) to the new name.
-   - **Unit, `src/features/integrations/integrations.test.tsx` › webhooks › "rotates the
-     secret after confirming, and deletes"** (line 532: focus is on `<body>`, not the
-     "Webhooks" h2). Known: it failed before phase 2 too, only on the Linux machine, so
-     probably timing (focus moved before the list re-renders, or the dialog's focus
-     return wins). Investigate; fix the app's focus handling if a real user would lose
-     focus, otherwise the test's wait.
-   - Then rerun all three: `npx vitest run`, `npm run e2e:stack -- --reporter=line`, and
-     the backend `sprint1-identity` file; report to PJ before starting the follow-ups.
-4. **Then: the frontend follow-ups of phase 2** (list under "Phase 2: backend gaps"). They
-   finish M15 (sessions, MFA, email change) and use the new endpoints. Ask PJ which first.
-5. M16 part 7 (security headers) still waits for PJ's frontend host choice.
+1. Run `git status` and `git log -3`. PJ committed everything through the evening of
+   2026-12-22 (steps 2–4 below). Anything changed since is someone's newer work, so ask PJ
+   before touching it.
+2. **Done 2026-12-22 (committed by PJ):** the test failures PJ reported
+   after the phase 2 push are fixed. Checks: backend 330/330 (identity file 8/8 reruns),
+   frontend unit 583/583, E2E 72/72, lint and typecheck clean.
+   - Backend `sprint1-identity.test.ts`: picked the "stale" token by email arrival order.
+     It now asks the database for the active token's hash and tells the tokens apart by it.
+   - `members.test.tsx`: the create-invitation mock answers the phase 2 shape.
+   - App: the Resend button's name is now "Resend the invitation to {email}" (axe
+     `label-content-name-mismatch`, WCAG 2.5.3).
+   - App: after deleting a webhook, focus went back to the deleted row's menu button (still
+     in the DOM until the refetched list rendered a tick later) and then fell to `<body>`.
+     `restoreFocus({ openerGone: true })` now sends it to the heading (`webhooks.tsx`).
+   - E2E `board.spec.ts` flaked once: dnd-kit auto-scroll moved the columns mid-drag and
+     the drop landed on Canceled. The `drag` helper measures the target again before the drop.
+3. **Phase 2 follow-ups built 2026-12-22 (committed by PJ).** PJ asked for
+   parallel agents; five built them, each owning its own folders. Checks after merging:
+   frontend unit 731/731, typecheck and lint clean; backend 333/333; E2E 83/83 on the local
+   stack. Built:
+   - **Account (M15 rest):** Sessions tab; two-step verification on Security (setup, backup
+     codes once, new codes, turn off); email change + public `/confirm-email-change`.
+   - **Sign-in:** MFA step gaps filled; `/sso/callback`; "Continue with Google/Microsoft" on
+     sign-in and sign-up, listed by the new backend endpoint `GET /auth/oidc` (PJ's call;
+     public, off the credential limiter, cached 5 min). Backend: set
+     `OIDC_CALLBACK_REDIRECT=true` and the `OIDC_*` credentials when SSO goes live.
+   - **Workspace settings:** editable security policies (owners; admins read-only), member
+     token switch, Audit log tab (`settings/audit`), custom field edit, server-side project
+     picker in "New field".
+   - **Tasks/projects:** board in one request with `boardPlacement` (reorder within a column
+     too: drop line, ↑/↓ keys), multi-value filters, sort menu, totals, relations from
+     `otherTask`, `PROJECT_ARCHIVED`, project search and status filter.
+   - **Data/integrations:** trash paging, keys and parents, restore under a new key; export
+     end-marker check with counts; Idempotency-Key back on token/webhook creates, replay 409,
+     member-token policy.
+   - Fixed while merging: a flaky backend `email-change` test (late notice email), the account
+     E2E spec (`requireWrites()` must be at describe level; the sign-up helper leaves a
+     session), the audit E2E (polls the API with `waitForAuditActions` instead of reloading:
+     reloads refresh the session and hit the per-IP credential limit with 4 workers).
+   **PJ's answers (2026-12-22), done the same day:** `TOKEN_REVOKED` now refreshes once and
+   retries (`client.ts`; the session ends only if the refresh is refused); QR code on two-step
+   setup (`uqr` 0.1.3 pinned, drawn as SVG from the matrix, `account/qr-code.tsx`); Sessions
+   moved into the Security tab (no `/account/sessions` route); the "New field" project
+   picker includes archived projects, marked "(archived)"; audit log stays owners + admins;
+   smaller choices (trash 50 a page, counts in "Saved…", note instead of a disabled button)
+   left as built. PJ tried the board on the local stack and found two things, both fixed:
+   the keyboard moves weren't discoverable (now a key hint pill at the bottom while a card
+   has keyboard focus, `KeyboardHint` in `task-board.tsx`), and a dropped card flew back to
+   its old spot before jumping to the new one (fixed with a `landing` state, see Gotchas).
+   Checks after: unit 733/733, E2E 81/81, typecheck and lint clean. Next: PJ reviews and
+   commits the batch.
+4. **Backend gaps found by the follow-ups: all fixed 2026-12-22 (evening), committed by PJ.** PJ:
+   fix them with parallel agents, commit later; hosting only after the whole project (admin
+   backend and admin frontend included). Four agents (identity, workspace, tasks, data), each
+   owning its backend modules and frontend features and running backend tests in its own slot
+   (`backend/scripts/test-slot.sh a|b|c|d`). Contract changes: `BACKEND_INTEGRATION_NOTES.md`
+   §2a. Only one migration: 036 (GIN index on `tasks.custom_field_values`); 034, 035 and 037
+   went unused, so the next one is 037. Checks after merging: backend 368/368, frontend
+   772/772, E2E 81/81, typecheck, lint and format clean on both. Decisions made on the way:
+   comma lists only for multi-value params (keep `hpp`); refresh-token reuse also kills the
+   family's access tokens; trash rows don't show the parent's title; the restore toast stays
+   "{title} restored". Left open: SSO domain discovery (needs PJ's decision, `BACKEND_GAPS.md`).
+5. **Next (PJ's order):** platform admin backend AB1–AB10 (`DEPLOYMENT.md`), then the admin
+   frontend app, then hosting and deploy (M16 part 7 included).
+6. (Superseded by PJ's order above) M16 part 7 (security headers) still waits for PJ's frontend host choice.
 
 ## Where things stand
 
@@ -72,7 +87,7 @@ memory from earlier sessions may not exist on a new machine; everything it held 
 
 ## Commit state
 
-- Everything through phase 2 committed by PJ (2026-12-22). PJ commits to `main` himself;
+- Everything through the gap fixes of 2026-12-22 (evening) committed by PJ. PJ commits to `main` himself;
   never commit for him.
 
 ## What was done on 2026-12-22 (phase 2: backend gaps)
@@ -234,6 +249,13 @@ The customer app still needs M14–M16: workspace admin (M14), account (M15) and
 | Remove the stack's containers | `npm run e2e:stack:down` |
 | Accessibility scan (no backend: API faked) | `E2E_PORT=3111 PW_CHROMIUM=<chrome.exe> npx playwright test e2e/a11y` (both explained under Gotchas) |
 
+**Databases (PJ, 2026-12-22): local only until the project is finished** (Neon's free compute
+is nearly used up; the deployed staging app is down). `../backend/.env` points at the compose
+service `postgres-dev` (`docker compose --profile dev up -d postgres-dev`, 127.0.0.1:5432,
+db `saas_dev`, persistent volume) and local Redis DB 1; the old Neon/Upstash values are in
+the git-ignored `../backend/.env.neon.local`. Email in `.env` still goes through Resend: ask
+before sending.
+
 The local stack reads `../backend/.env.test` and `../backend/.env`. Both are git-ignored, so
 they must be copied to a new machine by hand (see below). It never talks to Neon, Upstash or
 Resend: the launcher refuses to start unless email goes to the local mail catcher.
@@ -257,11 +279,9 @@ Resend: the launcher refuses to start unless email goes to the local mail catche
   `--disable-storage-reset`. Give each run its own `X-Forwarded-For` (`--extra-headers`)
   and its own user, or the rate limits show up as console errors. Mobile blocking time
   varies a lot between identical runs: compare medians of three.
-- **Open test failure (2026-12-21, Linux):** `integrations.test.tsx` › webhooks › "rotates
-  the secret after confirming, and deletes" fails every time here: after the delete, focus
-  is on `<body>`, not the "Webhooks" heading. It fails on `bafe361` too (not caused by M16
-  part 2) and passed on the Windows machine, so it is timing- or environment-dependent.
-  Not investigated yet.
+- **Focus back to an opener after a delete:** the deleted row stays in the DOM until the
+  refetched list renders (a tick later), so `getElementById(opener)` still finds it and focus
+  then falls to `<body>`. When the action removed the opener, skip it (`webhooks.tsx`).
 
 - **Router search params:** validators must return every key, set to undefined when invalid.
   The router lays the validated params over the raw ones.
@@ -303,8 +323,33 @@ Resend: the launcher refuses to start unless email goes to the local mail catche
   (`board.test.tsx`).
 - **Show-once secrets bypass the mutation result**: the hook passes them to a `reveal`
   callback (component state) and returns the rest; the mutation cache would keep them for
-  minutes. Show them with `components/secret-dialog.tsx`. Send no Idempotency-Key on a
-  create that returns a secret (the API caches keyed responses, secret included).
+  minutes. Show them with `components/secret-dialog.tsx`. Send one Idempotency-Key per
+  dialog opening; a replay returns 409 `IDEMPOTENT_REPLAY_SECRET_WITHHELD` (explain it,
+  refetch the list). Before 2026-12-22 the API cached the secret, so no key was sent.
+- **dnd-kit drop animation flies to where the card is in the render that ends the drag.**
+  The move mutation awaits `cancelQueries` and the cache reaches React on a timer, so the
+  board draws the dropped card from a local `landing` state set in `onDragEnd` (batched into
+  that render), cleared in `onSettled`. Checked in Chromium by sampling the overlay's top
+  each frame after `mouse.up()`.
+- **Parallel agents on the backend:** each needs its own test database, or one agent's run
+  truncates another's tables mid-test. `backend/scripts/test-slot.sh <a-d>` (setup steps in
+  the script). Regenerate API types without a running API: `frontend/scripts/gen-api-offline.sh`.
+  Give each agent its own migration number up front.
+- **E2E: wait for a Radix menu to finish closing** (`expect(page.getByRole("menu")).toBeHidden()`)
+  before clicking its trigger again: a click during the exit animation counts as "outside"
+  and the menu closes straight after opening.
+- **E2E: `getByLabel("To")` also matches "Toggle Sidebar"**: pass `{ exact: true }` for short
+  labels.
+- **Trash pages:** items sharing the last loaded `deletedAt` wait for the next page (one
+  delete = one timestamp; a project sorts after its tasks): `settled()` in
+  `features/data/arrange.ts`.
+- **Export is done only when the last line is `{"type":"end","counts"}`**; a clean cut between
+  lines is still a cut.
+- **E2E: don't reload a signed-in page in a loop.** Each reload refreshes the session, and
+  with 4 workers on one IP the refreshes hit the credential rate limit and sign the user out.
+  Poll the API instead (`waitForAuditActions` in `e2e/support/api.ts`).
+- **E2E: `requireWrites()` / `requireMail()` go at describe level** (they call
+  `test.describe.configure`); inside a test use `test.skip(...)`.
 - **Task `customFieldValues` are merged by the API**, not replaced: send only changed keys,
   `null` to clear. Never resend stored keys (a deleted field's key fails the whole save).
 - **Radix Select width:** `--radix-select-trigger-width` exists only with

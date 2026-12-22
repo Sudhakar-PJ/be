@@ -438,7 +438,11 @@ describe("Milestone 5: PAT Scopes, HMAC Webhooks & Circuit Breaker", { timeout: 
       });
       expect(auditRows).toEqual([
         { action: "webhook.secret_rotated", actor_id: adminUserId, payload: {} },
-        { action: "webhook.deleted", actor_id: adminUserId, payload: {} },
+        {
+          action: "webhook.deleted",
+          actor_id: adminUserId,
+          payload: { url: receiverUrl },
+        },
       ]);
     });
   });

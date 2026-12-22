@@ -12,6 +12,8 @@ import {
   accessTokenTtlSeconds,
   parseDurationSeconds,
   revokeAllAccessTokensForUser,
+  revokeSessionAccessTokens,
+  sessionRevokedKey,
   userRevokedBeforeKey,
 } from "../../src/lib/revocation";
 
@@ -48,5 +50,17 @@ describe("access-token revocation helper", () => {
     const cutoff = Number((mockRedis.setex.mock.calls[0] as unknown[])[2]);
     expect(cutoff).toBeGreaterThanOrEqual(before);
     expect(cutoff).toBeLessThanOrEqual(Date.now());
+  });
+
+  it("denies each signed-out session family once, for the whole access-token lifetime", async () => {
+    await revokeSessionAccessTokens(["fam-1", "fam-2", "fam-1"]);
+    expect(mockRedis.setex).toHaveBeenCalledTimes(2);
+    expect(mockRedis.setex).toHaveBeenCalledWith(sessionRevokedKey("fam-1"), 900 + 60, "1");
+    expect(mockRedis.setex).toHaveBeenCalledWith(sessionRevokedKey("fam-2"), 900 + 60, "1");
+  });
+
+  it("does nothing when no session was signed out", async () => {
+    await revokeSessionAccessTokens([]);
+    expect(mockRedis.setex).not.toHaveBeenCalled();
   });
 });

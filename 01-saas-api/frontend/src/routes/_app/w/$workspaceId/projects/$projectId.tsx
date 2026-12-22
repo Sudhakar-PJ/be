@@ -87,7 +87,7 @@ function ProjectHeader({ workspaceId, project }: { workspaceId: string; project:
         <Link
           to="/w/$workspaceId/projects/$projectId/board"
           params={params}
-          search={{ ...filters, status: undefined }}
+          search={{ ...filters, status: undefined, sort: undefined }}
           activeOptions={{ includeSearch: false }}
           className={tab}
         >
